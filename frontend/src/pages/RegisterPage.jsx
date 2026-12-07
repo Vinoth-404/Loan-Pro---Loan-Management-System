@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowLeft, Loader2, UserPlus } from 'lucide-react'
 import AuthLayout from '../components/auth/AuthLayout'
@@ -8,7 +8,10 @@ import PasswordField from '../components/ui/PasswordField'
 import StatusBanner from '../components/ui/StatusBanner'
 import { useAuthForm } from '../hooks/useAuthForm'
 import { extractApiError } from '../services/api'
-import { registerCustomerAccount } from '../services/authService'
+import {
+  fetchRegistrationConfig,
+  registerCustomerAccount,
+} from '../services/authService'
 import {
   evaluatePasswordStrength,
   validateConfirmPassword,
@@ -32,12 +35,40 @@ const REGISTER_VALIDATORS = {
     validateConfirmPassword(allValues.password, value),
 }
 
+const CLIENT_TEST_OTP_BYPASS_HINT =
+  String(import.meta.env?.VITE_APP_ENV || '')
+    .trim()
+    .toLowerCase() === 'test' &&
+  String(import.meta.env?.VITE_ALLOW_OTP_BYPASS || '')
+    .trim()
+    .toLowerCase() === 'true'
+
 export default function RegisterPage() {
+  const [isOtpRequired, setIsOtpRequired] = useState(!CLIENT_TEST_OTP_BYPASS_HINT)
   const [otpStatus, setOtpStatus] = useState('idle') // 'idle' | 'sent' | 'verified'
   const [otpFeedback, setOtpFeedback] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
   const [apiError, setApiError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let active = true
+
+    fetchRegistrationConfig(controller.signal)
+      .then((config) => {
+        if (!active || typeof config?.otpRequired !== 'boolean') return
+        setIsOtpRequired(config.otpRequired)
+      })
+      .catch(() => {
+        // Fail closed unless the client build explicitly enabled test hints.
+      })
+
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [])
 
   const {
     values,
@@ -106,17 +137,14 @@ export default function RegisterPage() {
     setStatusMessage('')
     setApiError('')
 
-    const isValid = validateAll([
-      'fullName',
-      'username',
-      'mobile',
-      'otp',
-      'password',
-      'confirmPassword',
-    ])
+    const fieldsToValidate = isOtpRequired
+      ? ['fullName', 'username', 'mobile', 'otp', 'password', 'confirmPassword']
+      : ['fullName', 'username', 'mobile', 'password', 'confirmPassword']
+
+    const isValid = validateAll(fieldsToValidate)
     if (!isValid) return
 
-    if (otpStatus !== 'verified') {
+    if (isOtpRequired && otpStatus !== 'verified') {
       setFieldError(
         'otp',
         'Please click Verify OTP to complete OTP verification.'
@@ -126,14 +154,18 @@ export default function RegisterPage() {
 
     setIsSubmitting(true)
     try {
-      const response = await registerCustomerAccount({
+      const payload = {
         fullName: values.fullName.trim(),
         username: values.username.trim(),
         mobile: values.mobile.trim(),
-        otp: values.otp.trim(),
-        otpVerified: true,
         password: values.password,
-      })
+      }
+      if (isOtpRequired) {
+        payload.otp = values.otp.trim()
+        payload.otpVerified = true
+      }
+
+      const response = await registerCustomerAccount(payload)
       setStatusMessage(
         `${response.message} Your Customer ID is ${response.customer?.customerCode || ''}.`
       )
@@ -220,18 +252,20 @@ export default function RegisterPage() {
           inputRef={registerRef('mobile')}
         />
 
-        <OtpVerificationSection
-          id="register-otp"
-          otpValue={values.otp}
-          onOtpChange={handleOtpInputChange}
-          onOtpBlur={handleBlur('otp')}
-          otpError={errors.otp}
-          status={otpStatus}
-          onSendOtp={handleSendOtp}
-          onVerifyOtp={handleVerifyOtp}
-          feedback={otpFeedback}
-          inputRef={registerRef('otp')}
-        />
+        {isOtpRequired ? (
+          <OtpVerificationSection
+            id="register-otp"
+            otpValue={values.otp}
+            onOtpChange={handleOtpInputChange}
+            onOtpBlur={handleBlur('otp')}
+            otpError={errors.otp}
+            status={otpStatus}
+            onSendOtp={handleSendOtp}
+            onVerifyOtp={handleVerifyOtp}
+            feedback={otpFeedback}
+            inputRef={registerRef('otp')}
+          />
+        ) : null}
 
         <PasswordField
           id="register-password"

@@ -4,6 +4,7 @@ const { authenticate } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
+router.get('/register-config', authController.getRegistrationConfig);
 router.post('/register', authController.registerCustomer);
 router.post('/login', authController.login);
 router.post('/refresh', authController.refresh);

@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const fs = require('fs/promises');
 const path = require('path');
 const bcrypt = require('bcrypt');
+const env = require('../config/env');
 const { pool } = require('../config/db');
 const aadhaarKycService = require('./aadhaarKycService');
 const companyModel = require('../models/companyModel');
@@ -389,6 +390,14 @@ async function resolveAutoCustomerUsername(mobileNumber, conn) {
   return candidate;
 }
 
+function getRegistrationConfig() {
+  const otpBypassEnabled = env.isOtpBypassEnabled();
+  return {
+    otpRequired: !otpBypassEnabled,
+    otpBypassEnabled,
+  };
+}
+
 async function registerPublicCustomer({
   fullName,
   username,
@@ -399,7 +408,11 @@ async function registerPublicCustomer({
   ipAddress,
   userAgent,
 }) {
-  if (!otpVerified || !/^\d{6}$/.test(String(otp || '').trim())) {
+  const otpBypassEnabled = env.isOtpBypassEnabled();
+  if (
+    !otpBypassEnabled &&
+    (!otpVerified || !/^\d{6}$/.test(String(otp || '').trim()))
+  ) {
     throw new AppError('Please complete 6-digit OTP verification first.', 400);
   }
 
@@ -476,6 +489,7 @@ async function registerPublicCustomer({
           source: 'public_registration',
           customerCode,
           username: validated.personal.username,
+          otpBypassed: otpBypassEnabled,
         },
         ipAddress,
         userAgent,
@@ -1544,6 +1558,7 @@ async function assignCollector({
 }
 
 module.exports = {
+  getRegistrationConfig,
   registerPublicCustomer,
   getCustomerList,
   getCustomerProfile,

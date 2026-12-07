@@ -2,11 +2,16 @@ const dotenv = require('dotenv');
 
 dotenv.config();
 
-const nodeEnv = process.env.NODE_ENV || 'development';
+const nodeEnv = String(process.env.NODE_ENV || 'development').trim();
+const appEnv = String(process.env.APP_ENV || '').trim().toLowerCase();
+const allowOtpBypass =
+  String(process.env.ALLOW_OTP_BYPASS || '').trim().toLowerCase() === 'true';
 
 const env = {
   port: Number(process.env.PORT) || 5000,
   nodeEnv,
+  appEnv,
+  allowOtpBypass,
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
   db: {
     host: process.env.DB_HOST || 'localhost',
@@ -39,5 +44,26 @@ const env = {
   uidaiTrustedCertSha256: process.env.UIDAI_TRUSTED_CERT_SHA256 || '',
   kycPhotoMatchThreshold: Number(process.env.KYC_PHOTO_MATCH_THRESHOLD) || 0.55,
 };
+
+function isOtpBypassEnabled(config = env) {
+  const normalizedAppEnv = String(config?.appEnv || '')
+    .trim()
+    .toLowerCase();
+  const normalizedNodeEnv = String(config?.nodeEnv || '')
+    .trim()
+    .toLowerCase();
+  const bypassFlag = Boolean(config?.allowOtpBypass);
+
+  if (!bypassFlag || normalizedAppEnv === 'production') {
+    return false;
+  }
+
+  return (
+    normalizedAppEnv === 'test' ||
+    (!normalizedAppEnv && normalizedNodeEnv === 'test')
+  );
+}
+
+env.isOtpBypassEnabled = isOtpBypassEnabled;
 
 module.exports = env;
