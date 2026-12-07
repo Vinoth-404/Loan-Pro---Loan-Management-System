@@ -6,19 +6,12 @@ const {
   parseCookies,
 } = require('../utils/tokens');
 
-async function getRegistrationConfig(req, res) {
-  const config = customerService.getRegistrationConfig();
-  res.json(config);
-}
-
 async function registerCustomer(req, res) {
   const data = await customerService.registerPublicCustomer({
     fullName: req.body?.fullName,
     username: req.body?.username,
     mobile: req.body?.mobile,
     password: req.body?.password,
-    otp: req.body?.otp,
-    otpVerified: Boolean(req.body?.otpVerified),
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
@@ -104,7 +97,6 @@ async function me(req, res) {
 }
 
 module.exports = {
-  getRegistrationConfig,
   registerCustomer,
   login,
   refresh,

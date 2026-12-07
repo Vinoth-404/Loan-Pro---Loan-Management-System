@@ -18,7 +18,6 @@ const {
   seedRolesAndPermissions,
 } = require('../src/config/schema');
 const app = require('../src/app');
-const env = require('../src/config/env');
 const {
   assertSafeTestDatabase,
   safeResetTestDatabase,
@@ -188,21 +187,7 @@ let publicCustomerId;
 let publicCustomerUserId;
 let adminCustomerId;
 
-test('1. Public customer registration validates OTP, avoids duplicate accounts, integrates with Customer list, and allows login', async () => {
-  const unverifiedRes = await fetch(`${baseUrl}/auth/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      fullName: 'Public Borrower',
-      username: 'pub_borrower',
-      mobile: '9876501111',
-      otp: '123456',
-      otpVerified: false,
-      password: 'Strong@123',
-    }),
-  });
-  assert.equal(unverifiedRes.status, 400);
-
+test('1. Public customer registration validates fields, avoids duplicate accounts, integrates with Customer list, and allows login', async () => {
   const regRes = await fetch(`${baseUrl}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -210,8 +195,6 @@ test('1. Public customer registration validates OTP, avoids duplicate accounts, 
       fullName: 'Public Borrower',
       username: 'pub_borrower',
       mobile: '9876501111',
-      otp: '123456',
-      otpVerified: true,
       password: 'Strong@123',
     }),
   });
@@ -231,8 +214,6 @@ test('1. Public customer registration validates OTP, avoids duplicate accounts, 
       fullName: 'Another User',
       username: 'other_user',
       mobile: '9876501111',
-      otp: '123456',
-      otpVerified: true,
       password: 'Strong@123',
     }),
   });
@@ -944,126 +925,66 @@ test('6. Assignment via Add/Edit Customer, removal (unassign), monitoring counts
   );
 });
 
-test('7. Test-only OTP bypass config, enforcement, and production guardrails', async () => {
-  const originalNodeEnv = env.nodeEnv;
-  const originalAppEnv = env.appEnv;
-  const originalAllowOtpBypass = env.allowOtpBypass;
+test('7. Direct customer registration enforces validation, duplicate checks, password hashing, and Customer role', async () => {
+  // Invalid mobile rejected (400)
+  const badMobileRes = await fetch(`${baseUrl}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Bad Mobile User',
+      username: 'bad_mobile_user',
+      mobile: '12345',
+      password: 'Customer@123',
+    }),
+  });
+  assert.equal(badMobileRes.status, 400);
 
-  try {
-    // 1. Default config keeps OTP mandatory even when client claims otpVerified: true
-    env.nodeEnv = 'development';
-    env.appEnv = 'development';
-    env.allowOtpBypass = false;
+  // Weak password rejected (400)
+  const weakPassRes = await fetch(`${baseUrl}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Weak Pass Test',
+      username: 'weak_test_1',
+      mobile: '9876500113',
+      password: 'weak',
+    }),
+  });
+  assert.equal(weakPassRes.status, 400);
 
-    const defaultCfgRes = await fetch(`${baseUrl}/auth/register-config`);
-    assert.equal(defaultCfgRes.status, 200);
-    assert.deepEqual(await defaultCfgRes.json(), {
-      otpRequired: true,
-      otpBypassEnabled: false,
-    });
+  // Direct registration without OTP succeeds (201) and cannot escalate role
+  const directRegRes = await fetch(`${baseUrl}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Direct Registration Customer',
+      username: 'direct_reg_user',
+      mobile: '9876500114',
+      password: 'Customer@123',
+      role: 'Admin',
+    }),
+  });
+  assert.equal(directRegRes.status, 201);
+  const directRegBody = await directRegRes.json();
+  assert.equal(directRegBody.customer.fullName, 'Direct Registration Customer');
+  assert.equal(directRegBody.customer.accountStatus, 'Active');
+  assert.equal(directRegBody.customer.kycStatus, 'Not Submitted');
 
-    const spoofBlockedRes = await fetch(`${baseUrl}/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fullName: 'Spoof Blocked User',
-        username: 'spoof_blocked_1',
-        mobile: '9876500111',
-        otpVerified: true,
-        password: 'Customer@123',
-      }),
-    });
-    assert.equal(spoofBlockedRes.status, 400);
+  // Duplicate username rejected (409)
+  const dupUserRes = await fetch(`${baseUrl}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Duplicate Username Test',
+      username: 'direct_reg_user',
+      mobile: '9876500115',
+      password: 'Customer@123',
+    }),
+  });
+  assert.equal(dupUserRes.status, 409);
 
-    // 2. Production MUST always enforce OTP even if ALLOW_OTP_BYPASS=true (APP_ENV=production or unset)
-    for (const prodAppEnv of ['production', '']) {
-      env.nodeEnv = 'production';
-      env.appEnv = prodAppEnv;
-      env.allowOtpBypass = true;
-
-      const prodCfgRes = await fetch(`${baseUrl}/auth/register-config`);
-      assert.equal(prodCfgRes.status, 200);
-      assert.deepEqual(await prodCfgRes.json(), {
-        otpRequired: true,
-        otpBypassEnabled: false,
-      });
-
-      const prodRegRes = await fetch(`${baseUrl}/auth/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: 'Prod Bypass Blocked',
-          username: 'prod_blocked_1',
-          mobile: '9876500112',
-          otpVerified: true,
-          password: 'Customer@123',
-        }),
-      });
-      assert.equal(prodRegRes.status, 400);
-    }
-
-    // 3. Explicit TEST environment (Render TEST style: NODE_ENV=production + APP_ENV=test + ALLOW_OTP_BYPASS=true)
-    env.nodeEnv = 'production';
-    env.appEnv = 'test';
-    env.allowOtpBypass = true;
-
-    const testCfgRes = await fetch(`${baseUrl}/auth/register-config`);
-    assert.equal(testCfgRes.status, 200);
-    assert.deepEqual(await testCfgRes.json(), {
-      otpRequired: false,
-      otpBypassEnabled: true,
-    });
-
-    // Weak password still rejected when OTP bypass is enabled
-    const weakPassRes = await fetch(`${baseUrl}/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fullName: 'Weak Pass Test',
-        username: 'weak_test_1',
-        mobile: '9876500113',
-        password: 'weak',
-      }),
-    });
-    assert.equal(weakPassRes.status, 400);
-
-    // Registration without OTP succeeds in TEST
-    const testRegRes = await fetch(`${baseUrl}/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fullName: 'Test No Otp Customer',
-        username: 'test_no_otp_user',
-        mobile: '9876500114',
-        password: 'Customer@123',
-      }),
-    });
-    assert.equal(testRegRes.status, 201);
-    const testRegBody = await testRegRes.json();
-    assert.equal(testRegBody.customer.fullName, 'Test No Otp Customer');
-    assert.equal(testRegBody.customer.accountStatus, 'Active');
-    assert.equal(testRegBody.customer.kycStatus, 'Not Submitted');
-
-    // Duplicate username still blocked in TEST bypass mode
-    const dupUserRes = await fetch(`${baseUrl}/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fullName: 'Duplicate Username Test',
-        username: 'test_no_otp_user',
-        mobile: '9876500115',
-        password: 'Customer@123',
-      }),
-    });
-    assert.equal(dupUserRes.status, 409);
-
-    // Customer registered without OTP can sign in normally
-    const loginTestUser = await loginAs('test_no_otp_user', 'Customer@123');
-    assert.equal(loginTestUser.user.role, 'Customer');
-    assert.equal(loginTestUser.user.username, 'test_no_otp_user');
-  } finally {
-    env.nodeEnv = originalNodeEnv;
-    env.appEnv = originalAppEnv;
-    env.allowOtpBypass = originalAllowOtpBypass;
-  }
+  // Registered customer can sign in and always has Customer role
+  const loginTestUser = await loginAs('direct_reg_user', 'Customer@123');
+  assert.equal(loginTestUser.user.role, 'Customer');
+  assert.equal(loginTestUser.user.username, 'direct_reg_user');
 });

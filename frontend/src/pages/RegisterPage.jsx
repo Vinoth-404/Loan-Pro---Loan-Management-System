@@ -1,23 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowLeft, Loader2, UserPlus } from 'lucide-react'
 import AuthLayout from '../components/auth/AuthLayout'
 import FormField from '../components/ui/FormField'
-import OtpVerificationSection from '../components/ui/OtpVerificationSection'
 import PasswordField from '../components/ui/PasswordField'
 import StatusBanner from '../components/ui/StatusBanner'
 import { useAuthForm } from '../hooks/useAuthForm'
 import { extractApiError } from '../services/api'
-import {
-  fetchRegistrationConfig,
-  registerCustomerAccount,
-} from '../services/authService'
+import { registerCustomerAccount } from '../services/authService'
 import {
   evaluatePasswordStrength,
   validateConfirmPassword,
   validateFullName,
   validateIndianMobile,
-  validateOtp,
   validateUsername,
 } from '../utils/authValidation'
 
@@ -25,7 +20,6 @@ const REGISTER_VALIDATORS = {
   fullName: (value) => validateFullName(value),
   username: (value) => validateUsername(value),
   mobile: (value) => validateIndianMobile(value),
-  otp: (value) => validateOtp(value),
   password: (value) => {
     if (!value) return 'Password is required.'
     const check = evaluatePasswordStrength(value)
@@ -35,40 +29,10 @@ const REGISTER_VALIDATORS = {
     validateConfirmPassword(allValues.password, value),
 }
 
-const CLIENT_TEST_OTP_BYPASS_HINT =
-  String(import.meta.env?.VITE_APP_ENV || '')
-    .trim()
-    .toLowerCase() === 'test' &&
-  String(import.meta.env?.VITE_ALLOW_OTP_BYPASS || '')
-    .trim()
-    .toLowerCase() === 'true'
-
 export default function RegisterPage() {
-  const [isOtpRequired, setIsOtpRequired] = useState(!CLIENT_TEST_OTP_BYPASS_HINT)
-  const [otpStatus, setOtpStatus] = useState('idle') // 'idle' | 'sent' | 'verified'
-  const [otpFeedback, setOtpFeedback] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
   const [apiError, setApiError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    let active = true
-
-    fetchRegistrationConfig(controller.signal)
-      .then((config) => {
-        if (!active || typeof config?.otpRequired !== 'boolean') return
-        setIsOtpRequired(config.otpRequired)
-      })
-      .catch(() => {
-        // Fail closed unless the client build explicitly enabled test hints.
-      })
-
-    return () => {
-      active = false
-      controller.abort()
-    }
-  }, [])
 
   const {
     values,
@@ -76,60 +40,17 @@ export default function RegisterPage() {
     registerRef,
     handleChange,
     handleBlur,
-    setFieldError,
-    validateSingle,
     validateAll,
   } = useAuthForm(
     {
       fullName: '',
       username: '',
       mobile: '',
-      otp: '',
       password: '',
       confirmPassword: '',
     },
     REGISTER_VALIDATORS
   )
-
-  const handleMobileChange = (event) => {
-    handleChange('mobile')(event)
-    if (otpStatus !== 'idle') {
-      setOtpStatus('idle')
-      setOtpFeedback('')
-    }
-  }
-
-  const handleOtpInputChange = (nextOtp) => {
-    handleChange('otp')(nextOtp)
-    if (otpStatus === 'verified') {
-      setOtpStatus('sent')
-      setOtpFeedback('')
-    }
-  }
-
-  const handleSendOtp = () => {
-    setStatusMessage('')
-    if (!validateSingle('mobile')) {
-      setOtpFeedback('Enter a valid 10-digit Indian mobile number first.')
-      return
-    }
-    setOtpStatus('sent')
-    setOtpFeedback(
-      'OTP preview dispatched (UI only — SMS gateway is not connected yet).'
-    )
-  }
-
-  const handleVerifyOtp = () => {
-    setStatusMessage('')
-    if (!validateSingle('otp')) {
-      setOtpFeedback('')
-      return
-    }
-    setOtpStatus('verified')
-    setOtpFeedback(
-      'OTP verified in UI preview (backend verification is not connected yet).'
-    )
-  }
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -137,35 +58,23 @@ export default function RegisterPage() {
     setStatusMessage('')
     setApiError('')
 
-    const fieldsToValidate = isOtpRequired
-      ? ['fullName', 'username', 'mobile', 'otp', 'password', 'confirmPassword']
-      : ['fullName', 'username', 'mobile', 'password', 'confirmPassword']
-
-    const isValid = validateAll(fieldsToValidate)
+    const isValid = validateAll([
+      'fullName',
+      'username',
+      'mobile',
+      'password',
+      'confirmPassword',
+    ])
     if (!isValid) return
-
-    if (isOtpRequired && otpStatus !== 'verified') {
-      setFieldError(
-        'otp',
-        'Please click Verify OTP to complete OTP verification.'
-      )
-      return
-    }
 
     setIsSubmitting(true)
     try {
-      const payload = {
+      const response = await registerCustomerAccount({
         fullName: values.fullName.trim(),
         username: values.username.trim(),
         mobile: values.mobile.trim(),
         password: values.password,
-      }
-      if (isOtpRequired) {
-        payload.otp = values.otp.trim()
-        payload.otpVerified = true
-      }
-
-      const response = await registerCustomerAccount(payload)
+      })
       setStatusMessage(
         `${response.message} Your Customer ID is ${response.customer?.customerCode || ''}.`
       )
@@ -242,7 +151,7 @@ export default function RegisterPage() {
           type="tel"
           inputMode="tel"
           value={values.mobile}
-          onChange={handleMobileChange}
+          onChange={handleChange('mobile')}
           onBlur={handleBlur('mobile')}
           error={errors.mobile}
           hint="10-digit Indian mobile number (starts with 6–9)."
@@ -251,21 +160,6 @@ export default function RegisterPage() {
           enterKeyHint="next"
           inputRef={registerRef('mobile')}
         />
-
-        {isOtpRequired ? (
-          <OtpVerificationSection
-            id="register-otp"
-            otpValue={values.otp}
-            onOtpChange={handleOtpInputChange}
-            onOtpBlur={handleBlur('otp')}
-            otpError={errors.otp}
-            status={otpStatus}
-            onSendOtp={handleSendOtp}
-            onVerifyOtp={handleVerifyOtp}
-            feedback={otpFeedback}
-            inputRef={registerRef('otp')}
-          />
-        ) : null}
 
         <PasswordField
           id="register-password"

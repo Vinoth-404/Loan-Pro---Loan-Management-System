@@ -19,11 +19,6 @@ export async function login({ identifier, password, rememberMe = false }) {
   return data
 }
 
-export async function fetchRegistrationConfig(signal) {
-  const { data } = await api.get('/auth/register-config', { signal })
-  return data
-}
-
 export async function registerCustomerAccount(payload) {
   const { data } = await api.post('/auth/register', payload)
   return data
