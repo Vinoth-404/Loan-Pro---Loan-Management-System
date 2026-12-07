@@ -1,0 +1,1360 @@
+const mysql = require('mysql2/promise');
+const env = require('./env');
+const { buildMysqlConnectionOptions, pool } = require('./db');
+const {
+  encryptDocumentNumber,
+  maskDocumentNumber,
+} = require('../utils/kycCrypto');
+const {
+  DEFAULT_ROLE_GRANTS,
+  PERMISSION_DEFINITIONS,
+  SYSTEM_ROLES,
+} = require('./permissionCatalog');
+const { syncHistoricalLoansAndCollections } = require('../models/accountModel');
+
+const SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS system_settings (
+    setting_key VARCHAR(100) NOT NULL,
+    setting_value VARCHAR(255) NOT NULL,
+    initialized_at TIMESTAMP NULL DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (setting_key)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS companies (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_name VARCHAR(150) NOT NULL,
+    branch_name VARCHAR(150) NULL,
+    mobile_number VARCHAR(15) NOT NULL,
+    email VARCHAR(150) NULL,
+    address TEXT NOT NULL,
+    logo_data MEDIUMTEXT NULL,
+    logo_mime_type VARCHAR(64) NULL,
+    is_setup_completed TINYINT(1) NOT NULL DEFAULT 1,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS roles (
+    role_name VARCHAR(80) NOT NULL,
+    role_code VARCHAR(80) NOT NULL,
+    description VARCHAR(255) NOT NULL DEFAULT '',
+    is_system TINYINT(1) NOT NULL DEFAULT 0,
+    is_configurable TINYINT(1) NOT NULL DEFAULT 1,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (role_name),
+    UNIQUE KEY uq_roles_code (role_code),
+    KEY idx_roles_system_active (is_system, is_active)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS users (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NULL,
+    staff_code VARCHAR(32) NULL,
+    full_name VARCHAR(120) NOT NULL,
+    username VARCHAR(50) NOT NULL,
+    mobile_number VARCHAR(15) NOT NULL,
+    email VARCHAR(150) NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    role VARCHAR(80) NOT NULL DEFAULT 'Customer',
+    status ENUM('Active', 'Inactive', 'Suspended') NOT NULL DEFAULT 'Active',
+    last_login_at TIMESTAMP NULL DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_users_staff_code (staff_code),
+    UNIQUE KEY uq_users_username (username),
+    UNIQUE KEY uq_users_mobile_number (mobile_number),
+    UNIQUE KEY uq_users_email (email),
+    KEY idx_users_role_status (role, status),
+    KEY idx_users_company_id (company_id),
+    CONSTRAINT fk_users_company
+      FOREIGN KEY (company_id) REFERENCES companies (id)
+      ON DELETE SET NULL,
+    CONSTRAINT fk_users_role
+      FOREIGN KEY (role) REFERENCES roles (role_name)
+      ON UPDATE CASCADE
+      ON DELETE RESTRICT
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS refresh_tokens (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id BIGINT UNSIGNED NOT NULL,
+    token_hash CHAR(64) NOT NULL,
+    expires_at DATETIME NOT NULL,
+    revoked_at DATETIME NULL DEFAULT NULL,
+    user_agent VARCHAR(255) NULL,
+    ip_address VARCHAR(45) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_refresh_tokens_hash (token_hash),
+    KEY idx_refresh_tokens_user_active (user_id, revoked_at, expires_at),
+    CONSTRAINT fk_refresh_tokens_user
+      FOREIGN KEY (user_id) REFERENCES users (id)
+      ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS master_interest_types (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name VARCHAR(100) NOT NULL,
+    code VARCHAR(50) NOT NULL,
+    description VARCHAR(255) NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_by BIGINT UNSIGNED NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_master_interest_types_name (name),
+    UNIQUE KEY uq_master_interest_types_code (code),
+    KEY idx_master_interest_types_active_name (is_active, name),
+    CONSTRAINT fk_interest_types_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_interest_types_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS master_repayment_frequencies (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name VARCHAR(100) NOT NULL,
+    code VARCHAR(50) NOT NULL,
+    interval_days INT UNSIGNED NULL,
+    description VARCHAR(255) NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_by BIGINT UNSIGNED NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_master_repayment_frequencies_name (name),
+    UNIQUE KEY uq_master_repayment_frequencies_code (code),
+    KEY idx_master_repayment_frequencies_active_name (is_active, name),
+    CONSTRAINT fk_repayment_freq_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_repayment_freq_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS master_loan_types (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name VARCHAR(100) NOT NULL,
+    code VARCHAR(50) NOT NULL,
+    default_interest_type_id BIGINT UNSIGNED NULL,
+    default_repayment_frequency_id BIGINT UNSIGNED NULL,
+    description VARCHAR(255) NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_by BIGINT UNSIGNED NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_master_loan_types_name (name),
+    UNIQUE KEY uq_master_loan_types_code (code),
+    KEY idx_master_loan_types_active_name (is_active, name),
+    KEY idx_master_loan_types_interest (default_interest_type_id),
+    KEY idx_master_loan_types_frequency (default_repayment_frequency_id),
+    CONSTRAINT fk_loan_types_interest FOREIGN KEY (default_interest_type_id) REFERENCES master_interest_types (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loan_types_frequency FOREIGN KEY (default_repayment_frequency_id) REFERENCES master_repayment_frequencies (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loan_types_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_loan_types_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS master_payment_methods (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name VARCHAR(100) NOT NULL,
+    code VARCHAR(50) NOT NULL,
+    description VARCHAR(255) NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_by BIGINT UNSIGNED NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_master_payment_methods_name (name),
+    UNIQUE KEY uq_master_payment_methods_code (code),
+    KEY idx_master_payment_methods_active_name (is_active, name),
+    CONSTRAINT fk_payment_methods_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_payment_methods_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS master_document_types (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name VARCHAR(100) NOT NULL,
+    code VARCHAR(50) NOT NULL,
+    is_mandatory TINYINT(1) NOT NULL DEFAULT 0,
+    description VARCHAR(255) NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_by BIGINT UNSIGNED NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_master_document_types_name (name),
+    UNIQUE KEY uq_master_document_types_code (code),
+    KEY idx_master_document_types_active_name (is_active, name),
+    CONSTRAINT fk_document_types_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_document_types_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS master_expense_categories (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name VARCHAR(100) NOT NULL,
+    code VARCHAR(50) NOT NULL,
+    description VARCHAR(255) NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_by BIGINT UNSIGNED NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_master_expense_categories_name (name),
+    UNIQUE KEY uq_master_expense_categories_code (code),
+    KEY idx_master_expense_categories_active_name (is_active, name),
+    CONSTRAINT fk_expense_categories_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_expense_categories_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS permissions (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    permission_key VARCHAR(80) NOT NULL,
+    module_key VARCHAR(40) NOT NULL,
+    module_label VARCHAR(80) NOT NULL,
+    action_key ENUM('view', 'create', 'edit', 'toggle_status', 'export') NOT NULL,
+    action_label VARCHAR(50) NOT NULL,
+    display_order INT UNSIGNED NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_permissions_key (permission_key),
+    UNIQUE KEY uq_permissions_module_action (module_key, action_key),
+    KEY idx_permissions_module (module_key, display_order)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS role_permissions (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    role_name VARCHAR(80) NOT NULL,
+    permission_id BIGINT UNSIGNED NOT NULL,
+    is_granted TINYINT(1) NOT NULL DEFAULT 0,
+    is_default TINYINT(1) NOT NULL DEFAULT 0,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_role_permissions_role_perm (role_name, permission_id),
+    KEY idx_role_permissions_role_granted (role_name, is_granted),
+    CONSTRAINT fk_role_permissions_role FOREIGN KEY (role_name) REFERENCES roles (role_name) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_role_permissions_permission FOREIGN KEY (permission_id) REFERENCES permissions (id) ON DELETE CASCADE,
+    CONSTRAINT fk_role_permissions_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS security_audit_logs (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    actor_user_id BIGINT UNSIGNED NULL,
+    event_type VARCHAR(60) NOT NULL,
+    target_role VARCHAR(80) NULL,
+    summary VARCHAR(255) NOT NULL,
+    details_json JSON NULL,
+    ip_address VARCHAR(45) NULL,
+    user_agent VARCHAR(255) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_audit_logs_event_time (event_type, created_at),
+    KEY idx_audit_logs_actor (actor_user_id, created_at),
+    CONSTRAINT fk_audit_logs_actor FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS customers (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id BIGINT UNSIGNED NOT NULL,
+    customer_code VARCHAR(30) NOT NULL,
+    email VARCHAR(150) NULL,
+    date_of_birth DATE NULL,
+    gender ENUM('Male', 'Female', 'Other', 'Prefer not to say') NULL,
+    door_number VARCHAR(60) NULL,
+    street VARCHAR(150) NULL,
+    area_village VARCHAR(150) NULL,
+    city VARCHAR(100) NULL,
+    district VARCHAR(100) NULL,
+    state VARCHAR(100) NULL,
+    pin_code VARCHAR(10) NULL,
+    occupation VARCHAR(120) NULL,
+    monthly_income DECIMAL(12, 2) NULL,
+    notes TEXT NULL,
+    kyc_status ENUM('Not Submitted', 'Pending Upload', 'Pending Verification', 'Pending', 'Processing', 'Pre-check Passed', 'Manual Review', 'Verified', 'Rejected', 'Failed') NOT NULL DEFAULT 'Not Submitted',
+    assigned_collector_id BIGINT UNSIGNED NULL,
+    assigned_at TIMESTAMP NULL DEFAULT NULL,
+    created_by BIGINT UNSIGNED NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_customers_user_id (user_id),
+    UNIQUE KEY uq_customers_code (customer_code),
+    KEY idx_customers_kyc_status (kyc_status),
+    KEY idx_customers_collector (assigned_collector_id),
+    KEY idx_customers_created_at (created_at),
+    CONSTRAINT fk_customers_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE CASCADE,
+    CONSTRAINT fk_customers_collector FOREIGN KEY (assigned_collector_id) REFERENCES users (id) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT fk_customers_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_customers_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS customer_kyc_documents (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    customer_id BIGINT UNSIGNED NOT NULL,
+    document_type_id BIGINT UNSIGNED NOT NULL,
+    document_number VARCHAR(80) NULL,
+    document_number_encrypted TEXT NULL,
+    document_number_masked VARCHAR(80) NULL,
+    file_name VARCHAR(255) NOT NULL,
+    mime_type VARCHAR(100) NOT NULL,
+    file_size INT UNSIGNED NOT NULL,
+    storage_key VARCHAR(255) NOT NULL,
+    back_file_name VARCHAR(255) NULL,
+    back_mime_type VARCHAR(100) NULL,
+    back_file_size INT UNSIGNED NULL,
+    back_storage_key VARCHAR(255) NULL,
+    verification_status ENUM('Pending Verification', 'Verified', 'Rejected') NOT NULL DEFAULT 'Pending Verification',
+    rejection_reason VARCHAR(500) NULL,
+    verified_by BIGINT UNSIGNED NULL,
+    verified_at TIMESTAMP NULL DEFAULT NULL,
+    created_by BIGINT UNSIGNED NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_kyc_customer_status (customer_id, verification_status),
+    KEY idx_kyc_doc_type (document_type_id),
+    CONSTRAINT fk_kyc_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE CASCADE,
+    CONSTRAINT fk_kyc_doc_type FOREIGN KEY (document_type_id) REFERENCES master_document_types (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_kyc_verified_by FOREIGN KEY (verified_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_kyc_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_kyc_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS customer_kyc_history (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    customer_id BIGINT UNSIGNED NOT NULL,
+    kyc_document_id BIGINT UNSIGNED NOT NULL,
+    action ENUM('UPLOADED', 'APPROVED', 'REJECTED') NOT NULL,
+    previous_status VARCHAR(40) NULL,
+    next_status VARCHAR(40) NOT NULL,
+    remarks VARCHAR(500) NULL,
+    actor_user_id BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_kyc_history_customer (customer_id, created_at),
+    KEY idx_kyc_history_doc (kyc_document_id, created_at),
+    CONSTRAINT fk_kyc_hist_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE CASCADE,
+    CONSTRAINT fk_kyc_hist_doc FOREIGN KEY (kyc_document_id) REFERENCES customer_kyc_documents (id) ON DELETE CASCADE,
+    CONSTRAINT fk_kyc_hist_actor FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS customer_collector_assignments (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    customer_id BIGINT UNSIGNED NOT NULL,
+    collector_id BIGINT UNSIGNED NULL,
+    previous_collector_id BIGINT UNSIGNED NULL,
+    reason VARCHAR(255) NOT NULL,
+    assigned_by BIGINT UNSIGNED NULL,
+    assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_collector_assign_customer (customer_id, assigned_at),
+    KEY idx_collector_assign_collector (collector_id),
+    CONSTRAINT fk_assign_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE CASCADE,
+    CONSTRAINT fk_assign_collector FOREIGN KEY (collector_id) REFERENCES users (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_assign_prev_collector FOREIGN KEY (previous_collector_id) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_assign_actor FOREIGN KEY (assigned_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS customer_audit_logs (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    customer_id BIGINT UNSIGNED NOT NULL,
+    actor_user_id BIGINT UNSIGNED NULL,
+    event_type VARCHAR(60) NOT NULL,
+    summary VARCHAR(255) NOT NULL,
+    details_json JSON NULL,
+    ip_address VARCHAR(45) NULL,
+    user_agent VARCHAR(255) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_cust_audit_customer_time (customer_id, created_at),
+    KEY idx_cust_audit_actor (actor_user_id, created_at),
+    CONSTRAINT fk_cust_audit_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE CASCADE,
+    CONSTRAINT fk_cust_audit_actor FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS loans (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    loan_code VARCHAR(30) NOT NULL,
+    customer_id BIGINT UNSIGNED NOT NULL,
+    loan_type_id BIGINT UNSIGNED NOT NULL,
+    interest_type_id BIGINT UNSIGNED NULL,
+    repayment_frequency_id BIGINT UNSIGNED NOT NULL,
+    assigned_collector_id BIGINT UNSIGNED NULL,
+    preferred_disbursement_method_id BIGINT UNSIGNED NULL,
+    principal_amount DECIMAL(14, 2) NOT NULL,
+    interest_calculation_type ENUM('Flat', 'Reducing Balance') NOT NULL,
+    interest_rate DECIMAL(8, 4) NOT NULL,
+    interest_rate_period ENUM('Daily', 'Monthly', 'Yearly') NOT NULL DEFAULT 'Yearly',
+    repayment_frequency_code VARCHAR(50) NOT NULL,
+    loan_tenure INT UNSIGNED NOT NULL,
+    number_of_installments INT UNSIGNED NOT NULL,
+    loan_start_date DATE NOT NULL,
+    first_repayment_date DATE NOT NULL,
+    maturity_date DATE NOT NULL,
+    processing_fee_type ENUM('flat', 'percentage') NOT NULL DEFAULT 'percentage',
+    processing_fee_rate DECIMAL(10, 4) NOT NULL DEFAULT 0.0000,
+    processing_fee_amount DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    late_fee_type ENUM('none', 'flat', 'percentage') NOT NULL DEFAULT 'none',
+    late_fee_value DECIMAL(10, 4) NOT NULL DEFAULT 0.0000,
+    guarantor_mode_snapshot ENUM('mandatory', 'optional', 'not_required') NOT NULL DEFAULT 'optional',
+    total_interest DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    total_payable DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    installment_amount DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    total_paid DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    outstanding_amount DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    overdue_amount DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    penalty_amount DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    status ENUM(
+      'Draft',
+      'Pending Approval',
+      'Approved',
+      'Disbursement Pending',
+      'Disbursed',
+      'Active',
+      'Rejected',
+      'Cancelled',
+      'Closed'
+    ) NOT NULL DEFAULT 'Draft',
+    rejection_reason VARCHAR(500) NULL,
+    cancellation_reason VARCHAR(500) NULL,
+    remarks VARCHAR(500) NULL,
+    submitted_by BIGINT UNSIGNED NULL,
+    submitted_at TIMESTAMP NULL DEFAULT NULL,
+    approved_by BIGINT UNSIGNED NULL,
+    approved_at TIMESTAMP NULL DEFAULT NULL,
+    rejected_by BIGINT UNSIGNED NULL,
+    rejected_at TIMESTAMP NULL DEFAULT NULL,
+    cancelled_by BIGINT UNSIGNED NULL,
+    cancelled_at TIMESTAMP NULL DEFAULT NULL,
+    disbursed_at TIMESTAMP NULL DEFAULT NULL,
+    activated_at TIMESTAMP NULL DEFAULT NULL,
+    terms_locked_at TIMESTAMP NULL DEFAULT NULL,
+    created_by BIGINT UNSIGNED NOT NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_loans_code (loan_code),
+    KEY idx_loans_customer (customer_id, status),
+    KEY idx_loans_type (loan_type_id),
+    KEY idx_loans_status (status, created_at),
+    KEY idx_loans_collector (assigned_collector_id),
+    KEY idx_loans_start_date (loan_start_date),
+    CONSTRAINT fk_loans_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loans_loan_type FOREIGN KEY (loan_type_id) REFERENCES master_loan_types (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loans_interest_type FOREIGN KEY (interest_type_id) REFERENCES master_interest_types (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loans_repay_freq FOREIGN KEY (repayment_frequency_id) REFERENCES master_repayment_frequencies (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loans_collector FOREIGN KEY (assigned_collector_id) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_loans_pref_method FOREIGN KEY (preferred_disbursement_method_id) REFERENCES master_payment_methods (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loans_submitted_by FOREIGN KEY (submitted_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_loans_approved_by FOREIGN KEY (approved_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_loans_rejected_by FOREIGN KEY (rejected_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_loans_cancelled_by FOREIGN KEY (cancelled_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_loans_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loans_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS loan_repayment_schedules (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    loan_id BIGINT UNSIGNED NOT NULL,
+    installment_number INT UNSIGNED NOT NULL,
+    due_date DATE NOT NULL,
+    opening_principal DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    principal_due DECIMAL(14, 2) NOT NULL,
+    interest_due DECIMAL(14, 2) NOT NULL,
+    total_due DECIMAL(14, 2) NOT NULL,
+    closing_principal DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    amount_paid DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    remaining_amount DECIMAL(14, 2) NOT NULL,
+    status ENUM('Upcoming', 'Due Today', 'Partial', 'Paid', 'Overdue', 'Waived') NOT NULL DEFAULT 'Upcoming',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_loan_schedule_installment (loan_id, installment_number),
+    KEY idx_loan_schedule_due (due_date, status),
+    CONSTRAINT fk_loan_sched_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE RESTRICT
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS loan_guarantors (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    loan_id BIGINT UNSIGNED NOT NULL,
+    full_name VARCHAR(120) NOT NULL,
+    mobile_number VARCHAR(15) NOT NULL,
+    relationship VARCHAR(80) NOT NULL,
+    address VARCHAR(500) NULL,
+    occupation VARCHAR(120) NULL,
+    monthly_income DECIMAL(12, 2) NULL,
+    id_document_type_id BIGINT UNSIGNED NULL,
+    id_number_encrypted TEXT NULL,
+    id_number_masked VARCHAR(80) NULL,
+    created_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_loan_guarantors_loan (loan_id),
+    CONSTRAINT fk_loan_guarantor_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loan_guarantor_doc_type FOREIGN KEY (id_document_type_id) REFERENCES master_document_types (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loan_guarantor_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS loan_collaterals (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    loan_id BIGINT UNSIGNED NOT NULL,
+    customer_id BIGINT UNSIGNED NOT NULL,
+    security_type VARCHAR(100) NOT NULL,
+    description VARCHAR(500) NOT NULL,
+    estimated_value DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    document_name VARCHAR(255) NULL,
+    mime_type VARCHAR(100) NULL,
+    file_size INT UNSIGNED NULL,
+    storage_key VARCHAR(255) NULL,
+    verification_status ENUM('Pending', 'Verified', 'Rejected') NOT NULL DEFAULT 'Pending',
+    verified_by BIGINT UNSIGNED NULL,
+    verified_at TIMESTAMP NULL DEFAULT NULL,
+    created_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_loan_collaterals_loan (loan_id),
+    KEY idx_loan_collaterals_customer (customer_id, created_at),
+    CONSTRAINT fk_loan_collat_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loan_collat_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loan_collat_verified_by FOREIGN KEY (verified_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_loan_collat_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS loan_disbursements (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    loan_id BIGINT UNSIGNED NOT NULL,
+    payment_method_id BIGINT UNSIGNED NOT NULL,
+    disbursed_amount DECIMAL(14, 2) NOT NULL,
+    processing_fee_deducted DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    net_disbursed_amount DECIMAL(14, 2) NOT NULL,
+    transaction_reference VARCHAR(120) NULL,
+    disbursement_date DATE NOT NULL,
+    proof_file_name VARCHAR(255) NULL,
+    proof_mime_type VARCHAR(100) NULL,
+    proof_file_size INT UNSIGNED NULL,
+    proof_storage_key VARCHAR(255) NULL,
+    remarks VARCHAR(500) NULL,
+    disbursed_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_loan_disbursements_loan (loan_id),
+    UNIQUE KEY uq_loan_disbursements_tx_ref (transaction_reference),
+    KEY idx_loan_disb_method (payment_method_id),
+    KEY idx_loan_disb_date (disbursement_date),
+    CONSTRAINT fk_loan_disb_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loan_disb_method FOREIGN KEY (payment_method_id) REFERENCES master_payment_methods (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loan_disb_actor FOREIGN KEY (disbursed_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS loan_audit_logs (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    loan_id BIGINT UNSIGNED NOT NULL,
+    actor_user_id BIGINT UNSIGNED NULL,
+    event_type VARCHAR(60) NOT NULL,
+    previous_status VARCHAR(40) NULL,
+    next_status VARCHAR(40) NULL,
+    summary VARCHAR(255) NOT NULL,
+    details_json JSON NULL,
+    ip_address VARCHAR(45) NULL,
+    user_agent VARCHAR(255) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_loan_audit_loan_time (loan_id, created_at),
+    KEY idx_loan_audit_actor (actor_user_id, created_at),
+    CONSTRAINT fk_loan_audit_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loan_audit_actor FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS collections (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    receipt_number VARCHAR(40) NOT NULL,
+    loan_id BIGINT UNSIGNED NOT NULL,
+    schedule_id BIGINT UNSIGNED NOT NULL,
+    customer_id BIGINT UNSIGNED NOT NULL,
+    payment_method_id BIGINT UNSIGNED NOT NULL,
+    loan_code VARCHAR(30) NOT NULL,
+    payment_method_name VARCHAR(100) NOT NULL,
+    installment_number INT UNSIGNED NOT NULL,
+    payment_date DATE NOT NULL,
+    principal_paid DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    interest_paid DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    penalty_paid DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    amount_paid DECIMAL(14, 2) NOT NULL,
+    total_paid DECIMAL(14, 2) NOT NULL,
+    remaining_installment_balance DECIMAL(14, 2) NOT NULL,
+    remaining_loan_balance DECIMAL(14, 2) NOT NULL,
+    transaction_reference VARCHAR(120) NULL,
+    idempotency_key VARCHAR(100) NULL,
+    recorded_by BIGINT UNSIGNED NULL,
+    collector_id_snapshot BIGINT UNSIGNED NULL,
+    company_name_snapshot VARCHAR(150) NOT NULL DEFAULT 'Loan Pro Management',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_collections_receipt (receipt_number),
+    UNIQUE KEY uq_collections_idempotency (idempotency_key),
+    KEY idx_collections_customer_time (customer_id, created_at),
+    KEY idx_collections_loan_inst (loan_id, installment_number),
+    KEY idx_collections_schedule (schedule_id),
+    KEY idx_collections_payment_date (payment_date, created_at),
+    KEY idx_collections_recorded_by (recorded_by, payment_date),
+    CONSTRAINT fk_collections_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_collections_schedule FOREIGN KEY (schedule_id) REFERENCES loan_repayment_schedules (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_collections_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_collections_method FOREIGN KEY (payment_method_id) REFERENCES master_payment_methods (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_collections_recorded_by FOREIGN KEY (recorded_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_collections_collector FOREIGN KEY (collector_id_snapshot) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS financial_accounts (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    account_name VARCHAR(120) NOT NULL,
+    account_code VARCHAR(40) NOT NULL,
+    account_type ENUM('Cash', 'Bank') NOT NULL,
+    payment_method_id BIGINT UNSIGNED NULL,
+    opening_balance DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    current_balance DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_by BIGINT UNSIGNED NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_financial_accounts_name (account_name),
+    UNIQUE KEY uq_financial_accounts_code (account_code),
+    KEY idx_financial_accounts_type_active (account_type, is_active),
+    KEY idx_financial_accounts_method (payment_method_id),
+    CONSTRAINT fk_fin_acc_method FOREIGN KEY (payment_method_id) REFERENCES master_payment_methods (id) ON DELETE SET NULL,
+    CONSTRAINT fk_fin_acc_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_fin_acc_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS account_transactions (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    transaction_code VARCHAR(40) NOT NULL,
+    transaction_date DATE NOT NULL,
+    transaction_type ENUM(
+      'Income',
+      'Expense',
+      'Principal Repayment',
+      'Loan Disbursement',
+      'Deposit',
+      'Withdrawal',
+      'Transfer'
+    ) NOT NULL,
+    category VARCHAR(100) NOT NULL,
+    description VARCHAR(255) NOT NULL DEFAULT '',
+    amount DECIMAL(14, 2) NOT NULL,
+    payment_method_id BIGINT UNSIGNED NULL,
+    payment_method_name VARCHAR(100) NOT NULL DEFAULT '',
+    account_id BIGINT UNSIGNED NOT NULL,
+    related_account_id BIGINT UNSIGNED NULL,
+    expense_category_id BIGINT UNSIGNED NULL,
+    source_type ENUM(
+      'manual',
+      'loan_disbursement',
+      'loan_processing_fee',
+      'collection_principal',
+      'collection_interest',
+      'transfer'
+    ) NOT NULL DEFAULT 'manual',
+    source_id BIGINT UNSIGNED NULL,
+    idempotency_key VARCHAR(100) NULL,
+    recorded_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_acc_txn_code (transaction_code),
+    UNIQUE KEY uq_acc_txn_source (source_type, source_id),
+    UNIQUE KEY uq_acc_txn_idempotency (idempotency_key),
+    KEY idx_acc_txn_date (transaction_date, id),
+    KEY idx_acc_txn_type (transaction_type, transaction_date),
+    KEY idx_acc_txn_account (account_id, transaction_date),
+    KEY idx_acc_txn_related_acc (related_account_id),
+    CONSTRAINT fk_acc_txn_method FOREIGN KEY (payment_method_id) REFERENCES master_payment_methods (id) ON DELETE SET NULL,
+    CONSTRAINT fk_acc_txn_account FOREIGN KEY (account_id) REFERENCES financial_accounts (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_acc_txn_related_acc FOREIGN KEY (related_account_id) REFERENCES financial_accounts (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_acc_txn_exp_cat FOREIGN KEY (expense_category_id) REFERENCES master_expense_categories (id) ON DELETE SET NULL,
+    CONSTRAINT fk_acc_txn_recorded_by FOREIGN KEY (recorded_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS account_audit_logs (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    transaction_id BIGINT UNSIGNED NULL,
+    account_id BIGINT UNSIGNED NULL,
+    actor_user_id BIGINT UNSIGNED NULL,
+    event_type VARCHAR(60) NOT NULL,
+    summary VARCHAR(255) NOT NULL,
+    details_json JSON NULL,
+    ip_address VARCHAR(45) NULL,
+    user_agent VARCHAR(255) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_acc_audit_txn (transaction_id, created_at),
+    KEY idx_acc_audit_actor (actor_user_id, created_at),
+    CONSTRAINT fk_acc_audit_txn FOREIGN KEY (transaction_id) REFERENCES account_transactions (id) ON DELETE SET NULL,
+    CONSTRAINT fk_acc_audit_acc FOREIGN KEY (account_id) REFERENCES financial_accounts (id) ON DELETE SET NULL,
+    CONSTRAINT fk_acc_audit_actor FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS aadhaar_kyc_verifications (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    customer_id BIGINT UNSIGNED NOT NULL,
+    consent_given TINYINT(1) NOT NULL DEFAULT 0,
+    consent_text VARCHAR(500) NOT NULL,
+    consent_at TIMESTAMP NULL DEFAULT NULL,
+    consent_by BIGINT UNSIGNED NULL,
+    aadhaar_number_masked VARCHAR(32) NULL,
+    aadhaar_reference_id VARCHAR(64) NULL,
+    aadhaar_file_name VARCHAR(255) NOT NULL,
+    aadhaar_mime_type VARCHAR(100) NOT NULL,
+    aadhaar_file_size INT UNSIGNED NOT NULL,
+    aadhaar_storage_key VARCHAR(255) NULL,
+    photo_file_name VARCHAR(255) NULL,
+    photo_mime_type VARCHAR(100) NULL,
+    photo_file_size INT UNSIGNED NULL,
+    photo_storage_key VARCHAR(255) NULL,
+    extracted_photo_storage_key VARCHAR(255) NULL,
+    qr_detected TINYINT(1) NOT NULL DEFAULT 0,
+    qr_version VARCHAR(20) NULL,
+    signature_verified TINYINT(1) NOT NULL DEFAULT 0,
+    authenticity_status ENUM('Not Verified', 'Verified', 'Invalid Signature', 'No QR Code', 'Integration Required') NOT NULL DEFAULT 'Not Verified',
+    authenticity_message VARCHAR(500) NULL,
+    certificate_name VARCHAR(255) NULL,
+    certificate_issuer VARCHAR(255) NULL,
+    certificate_valid_from DATETIME NULL,
+    certificate_valid_to DATETIME NULL,
+    certificate_status ENUM('Not Checked', 'Valid', 'Expired', 'Not Yet Valid', 'Untrusted', 'Wrong Purpose', 'Missing') NOT NULL DEFAULT 'Not Checked',
+    aadhaar_verified_name VARCHAR(150) NULL,
+    customer_registered_name VARCHAR(150) NOT NULL,
+    name_normalized_aadhaar VARCHAR(150) NULL,
+    name_normalized_customer VARCHAR(150) NULL,
+    name_match_status ENUM('Not Evaluated', 'Matched', 'Uncertain', 'Mismatch') NOT NULL DEFAULT 'Not Evaluated',
+    name_match_score DECIMAL(5, 4) NULL,
+    aadhaar_verified_dob VARCHAR(32) NULL,
+    customer_registered_dob DATE NULL,
+    dob_match_status ENUM('Not Evaluated', 'Matched', 'Uncertain', 'Mismatch') NOT NULL DEFAULT 'Not Evaluated',
+    photo_match_status ENUM('Not Evaluated', 'Matched', 'Uncertain', 'Mismatch', 'Face Not Detected', 'Unclear Photo', 'No Aadhaar Photo') NOT NULL DEFAULT 'Not Evaluated',
+    photo_confidence DECIMAL(5, 4) NULL,
+    photo_threshold_used DECIMAL(5, 4) NULL,
+    pdf_text_extracted TINYINT(1) NOT NULL DEFAULT 0,
+    extracted_text_name VARCHAR(150) NULL,
+    precheck_status ENUM('Not Evaluated', 'Pre-check Passed', 'Manual Review') NOT NULL DEFAULT 'Not Evaluated',
+    precheck_summary VARCHAR(500) NULL,
+    uidai_qr_status ENUM('Pending', 'Verified', 'Failed') NOT NULL DEFAULT 'Pending',
+    uidai_qr_verified_by BIGINT UNSIGNED NULL,
+    uidai_qr_verified_at TIMESTAMP NULL DEFAULT NULL,
+    uidai_qr_remarks VARCHAR(500) NULL,
+    kyc_status ENUM('Pending Upload', 'Pending', 'Processing', 'Pre-check Passed', 'Manual Review', 'Verified', 'Rejected', 'Failed') NOT NULL DEFAULT 'Pending Upload',
+    decision_reason VARCHAR(500) NULL,
+    reviewed_by BIGINT UNSIGNED NULL,
+    reviewed_at TIMESTAMP NULL DEFAULT NULL,
+    review_remarks VARCHAR(500) NULL,
+    documents_deleted_at TIMESTAMP NULL DEFAULT NULL,
+    retention_expires_at DATETIME NULL,
+    created_by BIGINT UNSIGNED NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_aadhaar_kyc_cust_status (customer_id, kyc_status),
+    KEY idx_aadhaar_kyc_created (created_at),
+    CONSTRAINT fk_aadhaar_kyc_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE CASCADE,
+    CONSTRAINT fk_aadhaar_kyc_consent_by FOREIGN KEY (consent_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_aadhaar_kyc_uidai_qr_by FOREIGN KEY (uidai_qr_verified_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_aadhaar_kyc_reviewed_by FOREIGN KEY (reviewed_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_aadhaar_kyc_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_aadhaar_kyc_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+];
+
+const MASTER_SEED_STATEMENTS = [
+  `INSERT IGNORE INTO master_interest_types (name, code, description, is_active) VALUES
+    ('Flat', 'FLAT', 'Interest calculated on the original principal amount for the full tenure.', 1),
+    ('Reducing Balance', 'REDUCING_BALANCE', 'Interest calculated on the remaining unpaid principal balance.', 1)`,
+
+  `INSERT IGNORE INTO master_repayment_frequencies (name, code, interval_days, description, is_active) VALUES
+    ('Daily', 'DAILY', 1, 'Daily installment collection schedule.', 1),
+    ('Weekly', 'WEEKLY', 7, 'Weekly installment collection schedule.', 1),
+    ('Monthly', 'MONTHLY', 30, 'Monthly installment collection schedule.', 1)`,
+
+  `INSERT IGNORE INTO master_payment_methods (name, code, description, is_active) VALUES
+    ('Cash', 'CASH', 'Physical cash disbursement or collection.', 1),
+    ('Bank', 'BANK', 'Bank transfer, NEFT, RTGS, IMPS, or cheque settlement.', 1),
+    ('UPI', 'UPI', 'Unified Payments Interface digital transfer.', 1)`,
+
+  `INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES
+    ('loan_guarantor_mode', 'optional'),
+    ('loan_processing_fee_type', 'percentage'),
+    ('loan_processing_fee_value', '0.00'),
+    ('loan_late_fee_type', 'none'),
+    ('loan_late_fee_value', '0.00'),
+    ('business_currency', 'INR'),
+    ('business_date_format', 'DD MMM YYYY'),
+    ('business_financial_year', 'April - March'),
+    ('kyc_photo_match_threshold', '0.55'),
+    ('kyc_photo_uncertain_low', '0.42'),
+    ('kyc_document_retention_days', '90')`,
+];
+
+async function seedEssentialMasterData(targetPool = pool) {
+  for (const sql of MASTER_SEED_STATEMENTS) {
+    await targetPool.query(sql);
+  }
+}
+
+async function getColumnType(targetPool, dbName, tableName, columnName) {
+  const [[row]] = await targetPool.query(
+    `SELECT DATA_TYPE AS dataType, CHARACTER_MAXIMUM_LENGTH AS maxLength, IS_NULLABLE AS isNullable
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?
+     LIMIT 1`,
+    [dbName, tableName, columnName]
+  );
+  return row || null;
+}
+
+async function hasForeignKey(targetPool, dbName, tableName, constraintName) {
+  const [[row]] = await targetPool.query(
+    `SELECT CONSTRAINT_NAME AS name
+     FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND CONSTRAINT_NAME = ? AND CONSTRAINT_TYPE = 'FOREIGN KEY'
+     LIMIT 1`,
+    [dbName, tableName, constraintName]
+  );
+  return Boolean(row);
+}
+
+async function hasIndex(targetPool, dbName, tableName, indexName) {
+  const [[row]] = await targetPool.query(
+    `SELECT INDEX_NAME AS name
+     FROM INFORMATION_SCHEMA.STATISTICS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND INDEX_NAME = ?
+     LIMIT 1`,
+    [dbName, tableName, indexName]
+  );
+  return Boolean(row);
+}
+
+/**
+ * Safely migrate pre-existing ENUM role columns (`users.role`, `roles.role_name`,
+ * `role_permissions.role_name`) to VARCHAR(80) with role_code and is_system
+ * support without altering or losing existing users or role permissions.
+ */
+async function migrateCustomRoleSchema(targetPool, dbName) {
+  const rolesNameCol = await getColumnType(targetPool, dbName, 'roles', 'role_name');
+  const roleCodeCol = await getColumnType(targetPool, dbName, 'roles', 'role_code');
+  const isSystemCol = await getColumnType(targetPool, dbName, 'roles', 'is_system');
+  const rpRoleCol = await getColumnType(
+    targetPool,
+    dbName,
+    'role_permissions',
+    'role_name'
+  );
+  const usersRoleCol = await getColumnType(targetPool, dbName, 'users', 'role');
+  const auditRoleCol = await getColumnType(
+    targetPool,
+    dbName,
+    'security_audit_logs',
+    'target_role'
+  );
+
+  const needsTypeAlter =
+    rolesNameCol?.dataType === 'enum' ||
+    rpRoleCol?.dataType === 'enum' ||
+    usersRoleCol?.dataType === 'enum';
+
+  if (needsTypeAlter) {
+    if (await hasForeignKey(targetPool, dbName, 'role_permissions', 'fk_role_permissions_role')) {
+      await targetPool.query(
+        'ALTER TABLE role_permissions DROP FOREIGN KEY fk_role_permissions_role'
+      );
+    }
+    if (await hasForeignKey(targetPool, dbName, 'users', 'fk_users_role')) {
+      await targetPool.query('ALTER TABLE users DROP FOREIGN KEY fk_users_role');
+    }
+  }
+
+  if (rolesNameCol?.dataType === 'enum') {
+    await targetPool.query(
+      'ALTER TABLE roles MODIFY COLUMN role_name VARCHAR(80) NOT NULL'
+    );
+  }
+
+  if (!roleCodeCol) {
+    await targetPool.query(
+      'ALTER TABLE roles ADD COLUMN role_code VARCHAR(80) NULL AFTER role_name'
+    );
+  }
+
+  if (!isSystemCol) {
+    await targetPool.query(
+      'ALTER TABLE roles ADD COLUMN is_system TINYINT(1) NOT NULL DEFAULT 0 AFTER description'
+    );
+  }
+
+  // Backfill code and is_system for existing system roles without overwriting permissions
+  for (const sysRole of SYSTEM_ROLES) {
+    await targetPool.query(
+      `UPDATE roles
+       SET role_code = CASE WHEN role_code IS NULL OR role_code = '' THEN ? ELSE role_code END,
+           is_system = 1
+       WHERE role_name = ?`,
+      [sysRole.roleCode, sysRole.roleName]
+    );
+  }
+
+  await targetPool.query(
+    `UPDATE roles
+     SET role_code = UPPER(REPLACE(TRIM(role_name), ' ', '_'))
+     WHERE role_code IS NULL OR role_code = ''`
+  );
+
+  await targetPool.query(
+    'ALTER TABLE roles MODIFY COLUMN role_code VARCHAR(80) NOT NULL'
+  );
+
+  if (!(await hasIndex(targetPool, dbName, 'roles', 'uq_roles_code'))) {
+    await targetPool.query(
+      'ALTER TABLE roles ADD UNIQUE KEY uq_roles_code (role_code)'
+    );
+  }
+
+  if (rpRoleCol?.dataType === 'enum') {
+    await targetPool.query(
+      'ALTER TABLE role_permissions MODIFY COLUMN role_name VARCHAR(80) NOT NULL'
+    );
+  }
+
+  if (usersRoleCol?.dataType === 'enum') {
+    await targetPool.query(
+      `ALTER TABLE users MODIFY COLUMN role VARCHAR(80) NOT NULL DEFAULT 'Customer'`
+    );
+  }
+
+  if (auditRoleCol && Number(auditRoleCol.maxLength || 0) < 80) {
+    await targetPool.query(
+      'ALTER TABLE security_audit_logs MODIFY COLUMN target_role VARCHAR(80) NULL'
+    );
+  }
+}
+
+async function ensureRoleForeignKeys(targetPool, dbName) {
+  if (!(await hasForeignKey(targetPool, dbName, 'role_permissions', 'fk_role_permissions_role'))) {
+    await targetPool.query(
+      `ALTER TABLE role_permissions
+       ADD CONSTRAINT fk_role_permissions_role
+       FOREIGN KEY (role_name) REFERENCES roles (role_name)
+       ON DELETE CASCADE ON UPDATE CASCADE`
+    );
+  }
+
+  if (!(await hasForeignKey(targetPool, dbName, 'users', 'fk_users_role'))) {
+    await targetPool.query(
+      `ALTER TABLE users
+       ADD CONSTRAINT fk_users_role
+       FOREIGN KEY (role) REFERENCES roles (role_name)
+       ON UPDATE CASCADE ON DELETE RESTRICT`
+    );
+  }
+}
+
+async function seedRolesAndPermissions(targetPool = pool) {
+  for (const role of SYSTEM_ROLES) {
+    await targetPool.query(
+      `INSERT IGNORE INTO roles (role_name, role_code, description, is_system, is_configurable, is_active)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        role.roleName,
+        role.roleCode,
+        role.description,
+        role.isSystem ? 1 : 0,
+        role.isConfigurable ? 1 : 0,
+        role.isActive ? 1 : 0,
+      ]
+    );
+  }
+
+  for (const perm of PERMISSION_DEFINITIONS) {
+    await targetPool.query(
+      `INSERT IGNORE INTO permissions (
+        permission_key, module_key, module_label, action_key, action_label, display_order
+      ) VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        perm.permissionKey,
+        perm.moduleKey,
+        perm.moduleLabel,
+        perm.actionKey,
+        perm.actionLabel,
+        perm.displayOrder,
+      ]
+    );
+  }
+
+  const [permRows] = await targetPool.query(
+    'SELECT id, permission_key FROM permissions'
+  );
+
+  for (const role of SYSTEM_ROLES) {
+    const defaultSet = DEFAULT_ROLE_GRANTS[role.roleName] || new Set();
+    for (const perm of permRows) {
+      const granted = defaultSet.has(perm.permission_key) ? 1 : 0;
+      await targetPool.query(
+        `INSERT IGNORE INTO role_permissions (role_name, permission_id, is_granted, is_default)
+         VALUES (?, ?, ?, ?)`,
+        [role.roleName, perm.id, granted, granted]
+      );
+    }
+  }
+}
+
+async function migrateCustomerKycSchema(targetPool, dbName) {
+  const migrations = [
+    [
+      'document_number_encrypted',
+      'ALTER TABLE customer_kyc_documents ADD COLUMN document_number_encrypted TEXT NULL AFTER document_number',
+    ],
+    [
+      'document_number_masked',
+      'ALTER TABLE customer_kyc_documents ADD COLUMN document_number_masked VARCHAR(80) NULL AFTER document_number_encrypted',
+    ],
+    [
+      'back_file_name',
+      'ALTER TABLE customer_kyc_documents ADD COLUMN back_file_name VARCHAR(255) NULL AFTER storage_key',
+    ],
+    [
+      'back_mime_type',
+      'ALTER TABLE customer_kyc_documents ADD COLUMN back_mime_type VARCHAR(100) NULL AFTER back_file_name',
+    ],
+    [
+      'back_file_size',
+      'ALTER TABLE customer_kyc_documents ADD COLUMN back_file_size INT UNSIGNED NULL AFTER back_mime_type',
+    ],
+    [
+      'back_storage_key',
+      'ALTER TABLE customer_kyc_documents ADD COLUMN back_storage_key VARCHAR(255) NULL AFTER back_file_size',
+    ],
+  ];
+
+  for (const [colName, alterSql] of migrations) {
+    const col = await getColumnType(
+      targetPool,
+      dbName,
+      'customer_kyc_documents',
+      colName
+    );
+    if (!col) {
+      await targetPool.query(alterSql);
+    }
+  }
+
+  // Encrypt any legacy plaintext document_number rows at rest without losing values
+  const [plaintextRows] = await targetPool.query(
+    `SELECT id, document_number
+     FROM customer_kyc_documents
+     WHERE document_number IS NOT NULL AND document_number <> ''
+       AND (document_number_encrypted IS NULL OR document_number_encrypted = '')`
+  );
+
+  for (const row of plaintextRows) {
+    const encrypted = encryptDocumentNumber(row.document_number);
+    const masked = maskDocumentNumber(row.document_number);
+    await targetPool.query(
+      `UPDATE customer_kyc_documents
+       SET document_number_encrypted = ?, document_number_masked = ?, document_number = NULL
+       WHERE id = ?`,
+      [encrypted, masked, row.id]
+    );
+  }
+
+  // Expand customers.kyc_status ENUM safely without altering existing rows
+  const [[kycColMeta]] = await targetPool.query(
+    `SELECT COLUMN_TYPE AS colType
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'customers' AND COLUMN_NAME = 'kyc_status'
+     LIMIT 1`,
+    [dbName]
+  );
+  if (kycColMeta && !String(kycColMeta.colType || '').includes('Pre-check Passed')) {
+    await targetPool.query(
+      `ALTER TABLE customers
+       MODIFY COLUMN kyc_status ENUM('Not Submitted', 'Pending Upload', 'Pending Verification', 'Pending', 'Processing', 'Pre-check Passed', 'Manual Review', 'Verified', 'Rejected', 'Failed') NOT NULL DEFAULT 'Not Submitted'`
+    );
+  }
+
+  const [[aadhaarKycStatusMeta]] = await targetPool.query(
+    `SELECT COLUMN_TYPE AS colType
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'aadhaar_kyc_verifications' AND COLUMN_NAME = 'kyc_status'
+     LIMIT 1`,
+    [dbName]
+  );
+  if (aadhaarKycStatusMeta && !String(aadhaarKycStatusMeta.colType || '').includes('Pre-check Passed')) {
+    await targetPool.query(
+      `ALTER TABLE aadhaar_kyc_verifications
+       MODIFY COLUMN kyc_status ENUM('Pending Upload', 'Pending', 'Processing', 'Pre-check Passed', 'Manual Review', 'Verified', 'Rejected', 'Failed') NOT NULL DEFAULT 'Pending Upload'`
+    );
+  }
+
+  const photoFileCol = await getColumnType(targetPool, dbName, 'aadhaar_kyc_verifications', 'photo_file_name');
+  if (photoFileCol && photoFileCol.isNullable === 'NO') {
+    await targetPool.query(
+      `ALTER TABLE aadhaar_kyc_verifications
+       MODIFY COLUMN photo_file_name VARCHAR(255) NULL,
+       MODIFY COLUMN photo_mime_type VARCHAR(100) NULL,
+       MODIFY COLUMN photo_file_size INT UNSIGNED NULL`
+    );
+  }
+
+  const aadhaarExtraCols = [
+    ['certificate_name', 'VARCHAR(255) NULL AFTER authenticity_message'],
+    ['certificate_issuer', 'VARCHAR(255) NULL AFTER certificate_name'],
+    ['certificate_valid_from', 'DATETIME NULL AFTER certificate_issuer'],
+    ['certificate_valid_to', 'DATETIME NULL AFTER certificate_valid_from'],
+    [
+      'certificate_status',
+      "ENUM('Not Checked', 'Valid', 'Expired', 'Not Yet Valid', 'Untrusted', 'Wrong Purpose', 'Missing') NOT NULL DEFAULT 'Not Checked' AFTER certificate_valid_to",
+    ],
+    ['aadhaar_verified_dob', 'VARCHAR(32) NULL AFTER name_match_score'],
+    ['customer_registered_dob', 'DATE NULL AFTER aadhaar_verified_dob'],
+    [
+      'dob_match_status',
+      "ENUM('Not Evaluated', 'Matched', 'Uncertain', 'Mismatch') NOT NULL DEFAULT 'Not Evaluated' AFTER customer_registered_dob",
+    ],
+    ['pdf_text_extracted', 'TINYINT(1) NOT NULL DEFAULT 0 AFTER photo_threshold_used'],
+    ['extracted_text_name', 'VARCHAR(150) NULL AFTER pdf_text_extracted'],
+    [
+      'precheck_status',
+      "ENUM('Not Evaluated', 'Pre-check Passed', 'Manual Review') NOT NULL DEFAULT 'Not Evaluated' AFTER extracted_text_name",
+    ],
+    ['precheck_summary', 'VARCHAR(500) NULL AFTER precheck_status'],
+    [
+      'uidai_qr_status',
+      "ENUM('Pending', 'Verified', 'Failed') NOT NULL DEFAULT 'Pending' AFTER precheck_summary",
+    ],
+    ['uidai_qr_verified_by', 'BIGINT UNSIGNED NULL AFTER uidai_qr_status'],
+    ['uidai_qr_verified_at', 'TIMESTAMP NULL DEFAULT NULL AFTER uidai_qr_verified_by'],
+    ['uidai_qr_remarks', 'VARCHAR(500) NULL AFTER uidai_qr_verified_at'],
+  ];
+
+  for (const [colName, colDef] of aadhaarExtraCols) {
+    const existingCol = await getColumnType(
+      targetPool,
+      dbName,
+      'aadhaar_kyc_verifications',
+      colName
+    );
+    if (!existingCol) {
+      await targetPool.query(
+        `ALTER TABLE aadhaar_kyc_verifications ADD COLUMN ${colName} ${colDef}`
+      );
+    }
+  }
+}
+
+async function backfillExistingCustomers(targetPool = pool) {
+  const [orphans] = await targetPool.query(
+    `SELECT u.id
+     FROM users u
+     LEFT JOIN customers c ON c.user_id = u.id
+     WHERE u.role = 'Customer' AND c.id IS NULL
+     ORDER BY u.id ASC`
+  );
+
+  for (const userRow of orphans) {
+    const [result] = await targetPool.query(
+      `INSERT IGNORE INTO customers (user_id, customer_code, kyc_status)
+       VALUES (?, ?, 'Not Submitted')`,
+      [userRow.id, `TMP_${userRow.id}`]
+    );
+    if (result.insertId) {
+      await targetPool.query(
+        `UPDATE customers
+         SET customer_code = CONCAT('CUST-', LPAD(id, 5, '0'))
+         WHERE id = ?`,
+        [result.insertId]
+      );
+    }
+  }
+}
+
+async function migrateStaffUsersSchema(targetPool, dbName) {
+  const staffCodeCol = await getColumnType(targetPool, dbName, 'users', 'staff_code');
+  if (!staffCodeCol) {
+    await targetPool.query(
+      'ALTER TABLE users ADD COLUMN staff_code VARCHAR(32) NULL AFTER company_id'
+    );
+  }
+  if (!(await hasIndex(targetPool, dbName, 'users', 'uq_users_staff_code'))) {
+    await targetPool.query(
+      'ALTER TABLE users ADD UNIQUE KEY uq_users_staff_code (staff_code)'
+    );
+  }
+
+  const emailCol = await getColumnType(targetPool, dbName, 'users', 'email');
+  if (!emailCol) {
+    await targetPool.query(
+      'ALTER TABLE users ADD COLUMN email VARCHAR(150) NULL AFTER mobile_number'
+    );
+  }
+  if (!(await hasIndex(targetPool, dbName, 'users', 'uq_users_email'))) {
+    await targetPool.query(
+      'ALTER TABLE users ADD UNIQUE KEY uq_users_email (email)'
+    );
+  }
+
+  await targetPool.query(
+    `UPDATE users
+     SET staff_code = CONCAT('STF-', LPAD(id, 5, '0'))
+     WHERE role <> 'Customer' AND (staff_code IS NULL OR staff_code = '')`
+  );
+}
+
+async function migrateCustomerAssignmentSchema(targetPool, dbName) {
+  const assignedAtCol = await getColumnType(
+    targetPool,
+    dbName,
+    'customers',
+    'assigned_at'
+  );
+  if (!assignedAtCol) {
+    await targetPool.query(
+      'ALTER TABLE customers ADD COLUMN assigned_at TIMESTAMP NULL DEFAULT NULL AFTER assigned_collector_id'
+    );
+  }
+
+  const assignmentCol = await getColumnType(
+    targetPool,
+    dbName,
+    'customer_collector_assignments',
+    'collector_id'
+  );
+  if (assignmentCol && assignmentCol.isNullable === 'NO') {
+    await targetPool.query(
+      'ALTER TABLE customer_collector_assignments MODIFY COLUMN collector_id BIGINT UNSIGNED NULL'
+    );
+  }
+
+  await targetPool.query(
+    `UPDATE customers c
+     SET c.assigned_at = COALESCE(
+       (SELECT MAX(a.assigned_at) FROM customer_collector_assignments a WHERE a.customer_id = c.id),
+       c.updated_at,
+       c.created_at
+     )
+     WHERE c.assigned_collector_id IS NOT NULL AND c.assigned_at IS NULL`
+  );
+}
+
+async function migrateCompanyProfileSchema(targetPool, dbName) {
+  const emailCol = await getColumnType(targetPool, dbName, 'companies', 'email');
+  if (!emailCol) {
+    await targetPool.query(
+      'ALTER TABLE companies ADD COLUMN email VARCHAR(150) NULL AFTER mobile_number'
+    );
+  }
+}
+
+/**
+ * Ensure the configured MySQL database, auth/setup/master tables,
+ * permanent initialization marker, and essential master defaults exist.
+ * Safe and idempotent on repeated startups.
+ */
+async function initializeDatabaseSchema(targetPool = pool, dbConfig = env.db) {
+  if (!dbConfig.user || !dbConfig.name) {
+    return { initialized: false, code: 'DB_CONFIG_INCOMPLETE' };
+  }
+
+  if (!/^[a-zA-Z0-9_]+$/.test(dbConfig.name)) {
+    return { initialized: false, code: 'DB_INVALID_NAME' };
+  }
+
+  let bootstrapConn;
+  try {
+    bootstrapConn = await mysql.createConnection(
+      buildMysqlConnectionOptions({
+        ...dbConfig,
+        database: undefined,
+      })
+    );
+
+    await bootstrapConn.query(
+      `CREATE DATABASE IF NOT EXISTS \`${dbConfig.name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+    );
+  } catch (error) {
+    return {
+      initialized: false,
+      code: error && error.code ? error.code : 'DB_BOOTSTRAP_FAILED',
+    };
+  } finally {
+    if (bootstrapConn) {
+      await bootstrapConn.end().catch(() => {});
+    }
+  }
+
+  try {
+    for (const sql of SCHEMA_STATEMENTS) {
+      await targetPool.query(sql);
+    }
+
+    await migrateCompanyProfileSchema(targetPool, dbConfig.name);
+    await migrateCustomRoleSchema(targetPool, dbConfig.name);
+    await migrateStaffUsersSchema(targetPool, dbConfig.name);
+    await migrateCustomerAssignmentSchema(targetPool, dbConfig.name);
+    await migrateCustomerKycSchema(targetPool, dbConfig.name);
+    await seedEssentialMasterData(targetPool);
+    await seedRolesAndPermissions(targetPool);
+    await ensureRoleForeignKeys(targetPool, dbConfig.name);
+    await backfillExistingCustomers(targetPool);
+    await syncHistoricalLoansAndCollections(targetPool);
+
+    // Seed the lock row if missing; if an Admin/Company already existed before
+    // this migration, preserve permanent initialization immediately.
+    const [[existingFlag]] = await targetPool.query(
+      `SELECT setting_value FROM system_settings WHERE setting_key = 'system_initialized' LIMIT 1`
+    );
+
+    if (!existingFlag) {
+      const [[adminRow]] = await targetPool.query(
+        `SELECT id FROM users WHERE role = 'Admin' LIMIT 1`
+      );
+      const [[companyRow]] = await targetPool.query(
+        `SELECT id FROM companies LIMIT 1`
+      );
+      const alreadySetup = Boolean(adminRow || companyRow);
+
+      await targetPool.query(
+        `INSERT IGNORE INTO system_settings (setting_key, setting_value, initialized_at)
+         VALUES ('system_initialized', ?, ?)`,
+        [alreadySetup ? 'true' : 'false', alreadySetup ? new Date() : null]
+      );
+    }
+
+    return { initialized: true };
+  } catch (error) {
+    return {
+      initialized: false,
+      code: error && error.code ? error.code : 'DB_SCHEMA_FAILED',
+    };
+  }
+}
+
+module.exports = {
+  initializeDatabaseSchema,
+  seedEssentialMasterData,
+  seedRolesAndPermissions,
+  SCHEMA_STATEMENTS,
+};

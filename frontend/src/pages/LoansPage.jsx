@@ -1,0 +1,428 @@
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Plus,
+  Search,
+  Wallet,
+  X,
+} from 'lucide-react'
+import AdminLayout from '../components/dashboard/AdminLayout'
+import LoanFormModal from '../components/loans/LoanFormModal'
+import { AppEmptyState, AppLoadingState } from '../components/ui/DataStates'
+import { APP_UI } from '../components/ui/layoutTokens'
+import StatusBanner from '../components/ui/StatusBanner'
+import { useAuth } from '../hooks/useAuth'
+import { extractApiError } from '../services/api'
+import { createLoan, listLoans } from '../services/loanService'
+import {
+  formatLoanDate,
+  INR_FORMATTER,
+  LOAN_STATUS_OPTIONS,
+} from '../utils/loanFormat'
+
+export default function LoansPage() {
+  const navigate = useNavigate()
+  const { user } = useAuth()
+
+  const [searchInput, setSearchInput] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [loanTypeFilter, setLoanTypeFilter] = useState('all')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [collectorFilter, setCollectorFilter] = useState('all')
+  const [page, setPage] = useState(1)
+
+  const [loans, setLoans] = useState([])
+  const [metadata, setMetadata] = useState({
+    loanTypes: [],
+    interestTypes: [],
+    repaymentFrequencies: [],
+    paymentMethods: [],
+    documentTypes: [],
+    collectors: [],
+    loanConfig: { guarantorMode: 'optional' },
+  })
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: 15,
+    total: 0,
+    totalPages: 1,
+  })
+
+  const [isLoading, setIsLoading] = useState(true)
+  const [errorMessage, setErrorMessage] = useState('')
+  const [actionBanner, setActionBanner] = useState(null)
+  const [modalSeq, setModalSeq] = useState({ open: false, seq: 0 })
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchInput.trim())
+      setPage(1)
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [searchInput])
+
+  useEffect(() => {
+    let active = true
+    const controller = new AbortController()
+
+    listLoans(
+      {
+        search: debouncedSearch,
+        loanTypeId: loanTypeFilter,
+        status: statusFilter,
+        assignedCollectorId: collectorFilter,
+        page,
+        limit: 15,
+      },
+      controller.signal,
+    )
+      .then((data) => {
+        if (!active) return
+        setLoans(data.items || [])
+        if (data.metadata) setMetadata(data.metadata)
+        setPagination(
+          data.pagination || { page: 1, limit: 15, total: 0, totalPages: 1 },
+        )
+        setErrorMessage('')
+      })
+      .catch((error) => {
+        if (
+          active &&
+          error.name !== 'CanceledError' &&
+          error.name !== 'AbortError'
+        ) {
+          setErrorMessage(extractApiError(error, 'Failed to load loan records.'))
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoading(false)
+      })
+
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [debouncedSearch, loanTypeFilter, statusFilter, collectorFilter, page])
+
+  const reloadLoans = async () => {
+    const data = await listLoans({
+      search: debouncedSearch,
+      loanTypeId: loanTypeFilter,
+      status: statusFilter,
+      assignedCollectorId: collectorFilter,
+      page,
+      limit: 15,
+    })
+    setLoans(data.items || [])
+    if (data.metadata) setMetadata(data.metadata)
+    setPagination(
+      data.pagination || { page: 1, limit: 15, total: 0, totalPages: 1 },
+    )
+  }
+
+  const handleCreateLoan = async (payload) => {
+    const response = await createLoan(payload)
+    setModalSeq((prev) => ({ ...prev, open: false }))
+    setActionBanner({
+      tone: 'info',
+      title: payload.submitForApproval
+        ? 'Submitted for Approval'
+        : 'Draft Saved',
+      message: response.message,
+    })
+    await reloadLoans()
+  }
+
+  const clearFilters = () => {
+    setSearchInput('')
+    setDebouncedSearch('')
+    setLoanTypeFilter('all')
+    setStatusFilter('all')
+    setCollectorFilter('all')
+    setPage(1)
+  }
+
+  const hasActiveFilters =
+    Boolean(debouncedSearch) ||
+    loanTypeFilter !== 'all' ||
+    statusFilter !== 'all' ||
+    collectorFilter !== 'all'
+
+  const canCreateLoan = user?.role !== 'Customer'
+
+  return (
+    <AdminLayout title="Loans">
+      <div className={APP_UI.pageContainer}>
+        {/* Page Heading + Add Loan */}
+        <div className={APP_UI.pageHeaderBar}>
+          <h2 className={APP_UI.pageTitle}>Loans</h2>
+
+          {canCreateLoan ? (
+            <button
+              type="button"
+              onClick={() =>
+                setModalSeq((prev) => ({ open: true, seq: prev.seq + 1 }))
+              }
+              className={APP_UI.btnPrimary}
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Add Loan
+            </button>
+          ) : null}
+        </div>
+
+        {errorMessage ? (
+          <StatusBanner
+            tone="error"
+            title="Unable to load loans"
+            message={errorMessage}
+          />
+        ) : null}
+
+        {actionBanner ? (
+          <StatusBanner
+            tone={actionBanner.tone}
+            title={actionBanner.title}
+            message={actionBanner.message}
+          />
+        ) : null}
+
+        {/* Search & Filters */}
+        <div className={APP_UI.filterBar}>
+          <div className="relative w-full min-w-[200px] sm:flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
+              aria-hidden="true"
+            />
+            <input
+              id="loan-search-input"
+              type="search"
+              aria-label="Search loans"
+              placeholder="Search..."
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              className={APP_UI.filterSearch}
+            />
+            {searchInput ? (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setSearchInput('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#111111]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+
+          <div className={APP_UI.filterGroup}>
+            <select
+              aria-label="Filter by Loan Type"
+              value={loanTypeFilter}
+              onChange={(e) => {
+                setLoanTypeFilter(e.target.value)
+                setPage(1)
+              }}
+              className={APP_UI.filterSelectAuto}
+            >
+              <option value="all">All Loan Types</option>
+              {(metadata.loanTypes || []).map((lt) => (
+                <option key={lt.id} value={lt.id}>
+                  {lt.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by Loan Status"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value)
+                setPage(1)
+              }}
+              className={APP_UI.filterSelectAuto}
+            >
+              <option value="all">All Statuses</option>
+              {LOAN_STATUS_OPTIONS.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by Assigned Collector"
+              value={collectorFilter}
+              onChange={(e) => {
+                setCollectorFilter(e.target.value)
+                setPage(1)
+              }}
+              className={APP_UI.filterSelectAuto}
+            >
+              <option value="all">All Collectors</option>
+              <option value="unassigned">Unassigned</option>
+              {(metadata.collectors || []).map((col) => (
+                <option key={col.id} value={col.id}>
+                  {col.fullName}
+                </option>
+              ))}
+            </select>
+
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className={APP_UI.filterReset}
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                Reset
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Loan Records Table */}
+        <section className={APP_UI.sectionCard}>
+          <div className="overflow-x-auto">
+            <table className={APP_UI.table}>
+              <thead>
+                <tr className={APP_UI.tableHeadRow}>
+                  <th className={APP_UI.tableHeadCell}>Customer Name</th>
+                  <th className={APP_UI.tableHeadCell}>Loan ID</th>
+                  <th className={APP_UI.tableHeadCell}>Loan Type</th>
+                  <th className={APP_UI.tableHeadCellRight}>Loan Amount</th>
+                  <th className={APP_UI.tableHeadCellRight}>Total Paid</th>
+                  <th className={APP_UI.tableHeadCellRight}>Balance Amount</th>
+                  <th className={APP_UI.tableHeadCellRight}>Overdue Amount</th>
+                  <th className={APP_UI.tableHeadCellCenter}>Installments</th>
+                  <th className={APP_UI.tableHeadCell}>Loan Date</th>
+                  <th className={APP_UI.tableHeadCellRight}>Actions</th>
+                </tr>
+              </thead>
+              <tbody className={APP_UI.tableBody}>
+                {isLoading ? (
+                  <tr>
+                    <td colSpan={10} className="p-0">
+                      <AppLoadingState message="Loading loans..." />
+                    </td>
+                  </tr>
+                ) : loans.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="p-0">
+                      <AppEmptyState
+                        icon={Wallet}
+                        message="No loan records found"
+                      />
+                    </td>
+                  </tr>
+                ) : (
+                  loans.map((loan) => (
+                    <tr key={loan.id} className={APP_UI.tableBodyRow}>
+                      <td className={APP_UI.tableCellStrong}>
+                        {loan.customerName}
+                      </td>
+                      <td className="truncate px-4 py-3 font-mono font-semibold text-[#111111]">
+                        {loan.loanCode}
+                      </td>
+                      <td className={APP_UI.tableCell}>
+                        {loan.loanTypeName}
+                      </td>
+                      <td className={APP_UI.tableCellAmount}>
+                        {INR_FORMATTER.format(loan.principalAmount)}
+                      </td>
+                      <td className="truncate px-4 py-3 text-right tabular-nums text-[#4B5563]">
+                        {INR_FORMATTER.format(loan.totalPaid)}
+                      </td>
+                      <td className={APP_UI.tableCellAmount}>
+                        {INR_FORMATTER.format(loan.outstandingAmount)}
+                      </td>
+                      <td className="truncate px-4 py-3 text-right tabular-nums text-[#111111]">
+                        {INR_FORMATTER.format(loan.overdueAmount)}
+                      </td>
+                      <td className="truncate px-4 py-3 text-center tabular-nums text-[#4B5563]">
+                        {loan.numberOfInstallments}
+                      </td>
+                      <td className={APP_UI.tableCell}>
+                        {formatLoanDate(loan.loanStartDate)}
+                      </td>
+                      <td className={APP_UI.tableCellActions}>
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/dashboard/loans/${loan.id}`)}
+                          className={APP_UI.rowBtn}
+                        >
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {pagination.total > 0 ? (
+            <div className={APP_UI.paginationBar}>
+              <p>
+                Showing{' '}
+                <span className="font-medium text-[#111111]">
+                  {(pagination.page - 1) * pagination.limit + 1}
+                </span>{' '}
+                to{' '}
+                <span className="font-medium text-[#111111]">
+                  {Math.min(pagination.page * pagination.limit, pagination.total)}
+                </span>{' '}
+                of{' '}
+                <span className="font-medium text-[#111111]">
+                  {pagination.total}
+                </span>{' '}
+                loans
+              </p>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={pagination.page <= 1}
+                  onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 font-medium text-[#111111] hover:border-[#111111] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  Previous
+                </button>
+                <span className="px-2 font-medium text-[#111111]">
+                  Page {pagination.page} of {pagination.totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={pagination.page >= pagination.totalPages}
+                  onClick={() =>
+                    setPage((prev) => Math.min(pagination.totalPages, prev + 1))
+                  }
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 font-medium text-[#111111] hover:border-[#111111] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </section>
+      </div>
+
+      {modalSeq.open ? (
+        <LoanFormModal
+          key={modalSeq.seq}
+          isOpen
+          mode="create"
+          metadata={metadata}
+          onClose={() => setModalSeq((prev) => ({ ...prev, open: false }))}
+          onSave={handleCreateLoan}
+        />
+      ) : null}
+    </AdminLayout>
+  )
+}

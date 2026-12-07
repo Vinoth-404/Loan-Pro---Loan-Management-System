@@ -1,0 +1,210 @@
+const bcrypt = require('bcrypt');
+const env = require('../config/env');
+const { pool } = require('../config/db');
+const refreshTokenModel = require('../models/refreshTokenModel');
+const userModel = require('../models/userModel');
+const {
+  hashToken,
+  parseDurationMs,
+  signAccessToken,
+  signRefreshToken,
+  verifyRefreshToken,
+} = require('../utils/tokens');
+const { AppError, normalizeIndianMobile } = require('../utils/validation');
+
+// Constant dummy hash used to equalize response timing when user lookup fails
+const DUMMY_BCRYPT_HASH =
+  '$2b$12$C6UzMDM.H6dfI/f/IKxGhu6D6p7x8U4Z9x8J7K6L5M4N3O2P1Q0R.';
+
+function sanitizeUser(user) {
+  return {
+    id: user.id,
+    companyId: user.company_id || null,
+    fullName: user.full_name,
+    username: user.username,
+    mobileNumber: user.mobile_number,
+    role: user.role,
+    status: user.status,
+  };
+}
+
+async function issueSessionTokens(user, { rememberMe, userAgent, ipAddress }, conn = pool) {
+  const refreshExpiresIn = rememberMe
+    ? env.jwt.refreshRememberExpiresIn
+    : env.jwt.refreshExpiresIn;
+  const refreshDurationMs = parseDurationMs(refreshExpiresIn);
+  const expiresAt = new Date(Date.now() + refreshDurationMs);
+
+  const accessToken = signAccessToken(user);
+  const refreshToken = signRefreshToken(user, refreshExpiresIn);
+  const tokenHash = hashToken(refreshToken);
+
+  await refreshTokenModel.createRefreshToken(
+    {
+      userId: user.id,
+      tokenHash,
+      expiresAt,
+      userAgent: userAgent ? String(userAgent).slice(0, 255) : null,
+      ipAddress: ipAddress ? String(ipAddress).slice(0, 45) : null,
+    },
+    conn
+  );
+
+  return {
+    accessToken,
+    expiresIn: env.jwt.accessExpiresIn,
+    refreshToken,
+    refreshCookieMaxAgeMs: rememberMe ? refreshDurationMs : null,
+  };
+}
+
+async function loginUser({
+  identifier,
+  password,
+  rememberMe = false,
+  userAgent,
+  ipAddress,
+}) {
+  const trimmedIdentifier = String(identifier || '').trim();
+  const rawPassword = String(password || '');
+
+  if (!trimmedIdentifier) {
+    throw new AppError('Username or mobile number is required.', 400);
+  }
+  if (!rawPassword) {
+    throw new AppError('Password is required.', 400);
+  }
+
+  const normalizedMobile = normalizeIndianMobile(trimmedIdentifier);
+  const user = await userModel.findUserByIdentifier(
+    trimmedIdentifier,
+    normalizedMobile
+  );
+
+  if (!user) {
+    await bcrypt.compare(rawPassword, DUMMY_BCRYPT_HASH);
+    throw new AppError('Invalid username/mobile number or password.', 401);
+  }
+
+  const passwordValid = await bcrypt.compare(rawPassword, user.password_hash);
+  if (!passwordValid) {
+    throw new AppError('Invalid username/mobile number or password.', 401);
+  }
+
+  if (user.status !== 'Active') {
+    throw new AppError(
+      `Your account is currently ${user.status.toLowerCase()}. Please contact an administrator.`,
+      403
+    );
+  }
+
+  await userModel.updateLastLogin(user.id);
+  const tokens = await issueSessionTokens(user, {
+    rememberMe: Boolean(rememberMe),
+    userAgent,
+    ipAddress,
+  });
+
+  return {
+    ...tokens,
+    user: sanitizeUser(user),
+  };
+}
+
+async function refreshSession({ rawRefreshToken, userAgent, ipAddress }) {
+  if (!rawRefreshToken) {
+    throw new AppError('Refresh session is missing.', 401);
+  }
+
+  let payload;
+  try {
+    payload = verifyRefreshToken(rawRefreshToken);
+  } catch {
+    throw new AppError('Invalid or expired refresh session.', 401);
+  }
+
+  const tokenHash = hashToken(rawRefreshToken);
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const storedToken = await refreshTokenModel.findRefreshTokenByHash(
+      tokenHash,
+      conn,
+      { forUpdate: true }
+    );
+
+    if (
+      !storedToken ||
+      storedToken.revoked_at !== null ||
+      new Date(storedToken.expires_at) <= new Date()
+    ) {
+      throw new AppError('Refresh session is invalid or expired.', 401);
+    }
+
+    const user = await userModel.findUserById(payload.sub, conn);
+    if (!user) {
+      throw new AppError('User account no longer exists.', 401);
+    }
+
+    if (user.status !== 'Active') {
+      await refreshTokenModel.revokeRefreshTokenByHash(tokenHash, conn);
+      await conn.commit();
+      throw new AppError(
+        `Your account is currently ${user.status.toLowerCase()}.`,
+        403
+      );
+    }
+
+    await refreshTokenModel.revokeRefreshTokenByHash(tokenHash, conn);
+
+    const remainingMs = new Date(storedToken.expires_at).getTime() - Date.now();
+    const isExtended =
+      remainingMs > parseDurationMs(env.jwt.refreshExpiresIn) + 60 * 1000;
+
+    const tokens = await issueSessionTokens(
+      user,
+      { rememberMe: isExtended, userAgent, ipAddress },
+      conn
+    );
+
+    await conn.commit();
+
+    return {
+      ...tokens,
+      user: sanitizeUser(user),
+    };
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    throw error;
+  } finally {
+    conn.release();
+  }
+}
+
+async function logoutSession(rawRefreshToken) {
+  if (!rawRefreshToken) return;
+  const tokenHash = hashToken(rawRefreshToken);
+  await refreshTokenModel.revokeRefreshTokenByHash(tokenHash);
+}
+
+async function getCurrentUser(userId) {
+  const user = await userModel.findUserById(userId);
+  if (!user) {
+    throw new AppError('User not found.', 404);
+  }
+  if (user.status !== 'Active') {
+    throw new AppError(
+      `Your account is currently ${user.status.toLowerCase()}.`,
+      403
+    );
+  }
+  return sanitizeUser(user);
+}
+
+module.exports = {
+  loginUser,
+  refreshSession,
+  logoutSession,
+  getCurrentUser,
+};

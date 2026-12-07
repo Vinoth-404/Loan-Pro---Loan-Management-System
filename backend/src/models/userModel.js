@@ -1,0 +1,134 @@
+const { pool } = require('../config/db');
+
+async function findAdminExists({ forUpdate = false } = {}, conn = pool) {
+  const lockClause = forUpdate ? ' FOR UPDATE' : '';
+  const [rows] = await conn.query(
+    `SELECT id FROM users WHERE role = 'Admin' LIMIT 1${lockClause}`
+  );
+  return rows.length > 0;
+}
+
+async function findUserByIdentifier(identifier, normalizedMobile, conn = pool) {
+  if (normalizedMobile) {
+    const [rows] = await conn.query(
+      `SELECT id, company_id, full_name, username, mobile_number, password_hash, role, status
+       FROM users
+       WHERE username = ? OR mobile_number = ?
+       LIMIT 1`,
+      [identifier, normalizedMobile]
+    );
+    return rows[0] || null;
+  }
+
+  const [rows] = await conn.query(
+    `SELECT id, company_id, full_name, username, mobile_number, password_hash, role, status
+     FROM users
+     WHERE username = ?
+     LIMIT 1`,
+    [identifier]
+  );
+  return rows[0] || null;
+}
+
+async function findUserById(id, conn = pool) {
+  const [rows] = await conn.query(
+    `SELECT id, company_id, full_name, username, mobile_number, role, status
+     FROM users
+     WHERE id = ?
+     LIMIT 1`,
+    [id]
+  );
+  return rows[0] || null;
+}
+
+async function findUserAuthById(id, conn = pool) {
+  const [rows] = await conn.query(
+    `SELECT id, company_id, full_name, username, mobile_number, password_hash, role, status
+     FROM users
+     WHERE id = ?
+     LIMIT 1`,
+    [id]
+  );
+  return rows[0] || null;
+}
+
+async function updateUserPassword(userId, passwordHash, conn = pool) {
+  const [result] = await conn.query(
+    'UPDATE users SET password_hash = ? WHERE id = ?',
+    [passwordHash, userId]
+  );
+  return result.affectedRows > 0;
+}
+
+async function createUser(
+  {
+    companyId,
+    fullName,
+    username,
+    mobileNumber,
+    passwordHash,
+    role = 'Customer',
+    status = 'Active',
+  },
+  conn = pool
+) {
+  const [result] = await conn.query(
+    `INSERT INTO users (
+      company_id, full_name, username, mobile_number, password_hash, role, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [companyId || null, fullName, username, mobileNumber, passwordHash, role, status]
+  );
+  return result.insertId;
+}
+
+async function updateLastLogin(userId, conn = pool) {
+  await conn.query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [
+    userId,
+  ]);
+}
+
+async function listUsers(conn = pool) {
+  const [rows] = await conn.query(
+    `SELECT id, company_id, full_name, username, mobile_number, role, status, created_at
+     FROM users
+     ORDER BY id ASC`
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    companyId: row.company_id || null,
+    fullName: row.full_name,
+    username: row.username,
+    mobileNumber: row.mobile_number,
+    role: row.role,
+    status: row.status,
+    createdAt: row.created_at,
+  }));
+}
+
+async function countActiveAdmins(conn = pool) {
+  const [[row]] = await conn.query(
+    `SELECT COUNT(*) AS cnt FROM users WHERE role = 'Admin' AND status = 'Active'`
+  );
+  return Number(row?.cnt || 0);
+}
+
+async function updateUserRole(userId, roleName, conn = pool) {
+  const [result] = await conn.query(
+    'UPDATE users SET role = ? WHERE id = ?',
+    [roleName, userId]
+  );
+  return result.affectedRows > 0;
+}
+
+module.exports = {
+  findAdminExists,
+  findUserByIdentifier,
+  findUserById,
+  findUserAuthById,
+  createUser,
+  updateLastLogin,
+  listUsers,
+  countActiveAdmins,
+  updateUserRole,
+  updateUserPassword,
+};

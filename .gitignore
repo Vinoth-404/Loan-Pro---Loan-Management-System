@@ -1,0 +1,82 @@
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Build outputs
+dist/
+dist-ssr/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Editor & OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+
+# Database files and backups
+*.sql
+*.sqlite
+*.sqlite3
+*.db
+backups/
+database-backups/
+
+# Uploaded documents and KYC files
+uploads/
+storage/
+private-uploads/
+
+# Secrets and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Test outputs
+coverage/
+playwright-report/
+test-results/
+
+# Backend sensitive files
+backend/.env
+backend/storage/
+backend/certs/
+
+# Frontend environment
+frontend/.env
+frontend/.env.*
+
+# Build and dependencies
+**/node_modules/
+**/dist/
+
+# Runtime data and backups
+**/uploads/
+**/backups/
+**/coverage/
+
+# Certificates and private keys
+*.cer
+*.crt
+*.pem
+*.key
+*.p12
+*.pfx

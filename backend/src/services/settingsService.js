@@ -1,0 +1,610 @@
+const crypto = require('crypto');
+const bcrypt = require('bcrypt');
+const env = require('../config/env');
+const { pool } = require('../config/db');
+const companyModel = require('../models/companyModel');
+const refreshTokenModel = require('../models/refreshTokenModel');
+const systemSettingsModel = require('../models/systemSettingsModel');
+const userModel = require('../models/userModel');
+const {
+  hashToken,
+  parseDurationMs,
+  signAccessToken,
+  signRefreshToken,
+} = require('../utils/tokens');
+const {
+  AppError,
+  normalizeIndianMobile,
+  validateStrongPassword,
+} = require('../utils/validation');
+
+const BCRYPT_SALT_ROUNDS = 12;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+const BACKUP_FORMAT = 'loan-pro-backup';
+const BACKUP_VERSION = 1;
+const REQUIRED_BACKUP_TABLES = [
+  'system_settings',
+  'companies',
+  'roles',
+  'permissions',
+  'role_permissions',
+  'users',
+];
+
+const CURRENCY_OPTIONS = [
+  { code: 'INR', symbol: '₹', label: '₹ INR (Indian Rupee)' },
+  { code: 'USD', symbol: '$', label: '$ USD (US Dollar)' },
+  { code: 'EUR', symbol: '€', label: '€ EUR (Euro)' },
+  { code: 'GBP', symbol: '£', label: '£ GBP (British Pound)' },
+  { code: 'AED', symbol: 'AED', label: 'AED (UAE Dirham)' },
+  { code: 'SGD', symbol: 'S$', label: 'S$ SGD (Singapore Dollar)' },
+];
+
+const DATE_FORMAT_OPTIONS = [
+  { value: 'DD MMM YYYY', label: 'DD MMM YYYY (04 Dec 2026)' },
+  { value: 'DD/MM/YYYY', label: 'DD/MM/YYYY (04/12/2026)' },
+  { value: 'MM/DD/YYYY', label: 'MM/DD/YYYY (12/04/2026)' },
+  { value: 'YYYY-MM-DD', label: 'YYYY-MM-DD (2026-12-04)' },
+];
+
+const FINANCIAL_YEAR_OPTIONS = [
+  { value: 'April - March', label: 'April - March (Apr 1 – Mar 31)' },
+  { value: 'January - December', label: 'January - December (Jan 1 – Dec 31)' },
+  { value: 'July - June', label: 'July - June (Jul 1 – Jun 30)' },
+  { value: 'October - September', label: 'October - September (Oct 1 – Sep 30)' },
+];
+
+function formatCompanyProfile(company) {
+  if (!company) {
+    return {
+      id: null,
+      companyName: '',
+      address: '',
+      mobileNumber: '',
+      email: '',
+    };
+  }
+  return {
+    id: company.id,
+    companyName: company.company_name || '',
+    address: company.address || '',
+    mobileNumber: company.mobile_number || '',
+    email: company.email || '',
+  };
+}
+
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+function formatLocalDate(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+function formatLocalDateTime(date) {
+  return `${formatLocalDate(date)} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
+
+function serializeBackupValue(val, dataType) {
+  if (val === null || val === undefined) return null;
+  if (Buffer.isBuffer(val)) {
+    return { __type: 'Buffer', base64: val.toString('base64') };
+  }
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return null;
+    return dataType === 'date' ? formatLocalDate(val) : formatLocalDateTime(val);
+  }
+  return val;
+}
+
+function deserializeBackupValue(val, dataType) {
+  if (val === null || val === undefined) return null;
+  if (
+    typeof val === 'object' &&
+    !Array.isArray(val) &&
+    val.__type === 'Buffer' &&
+    typeof val.base64 === 'string'
+  ) {
+    return Buffer.from(val.base64, 'base64');
+  }
+  if (dataType === 'json') {
+    return typeof val === 'string' ? val : JSON.stringify(val);
+  }
+  if ((dataType === 'datetime' || dataType === 'timestamp') && typeof val === 'string') {
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(val)) {
+      const parsed = new Date(val);
+      if (!Number.isNaN(parsed.getTime())) {
+        return formatLocalDateTime(parsed);
+      }
+    }
+  }
+  if (dataType === 'date' && typeof val === 'string') {
+    const match = val.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (match) return match[1];
+  }
+  return val;
+}
+
+function computeBackupChecksum(tables) {
+  const orderedTables = {};
+  for (const tableName of Object.keys(tables).sort()) {
+    orderedTables[tableName] = tables[tableName];
+  }
+  return crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        format: BACKUP_FORMAT,
+        version: BACKUP_VERSION,
+        tables: orderedTables,
+      })
+    )
+    .digest('hex');
+}
+
+async function getSchemaMetadata(conn) {
+  const [tableRows] = await conn.query(
+    `SELECT TABLE_NAME AS tableName
+     FROM INFORMATION_SCHEMA.TABLES
+     WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'
+     ORDER BY TABLE_NAME ASC`,
+    [env.db.name]
+  );
+
+  const [columnRows] = await conn.query(
+    `SELECT TABLE_NAME AS tableName, COLUMN_NAME AS columnName, DATA_TYPE AS dataType
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = ? AND EXTRA NOT IN ('VIRTUAL GENERATED', 'STORED GENERATED')
+     ORDER BY TABLE_NAME ASC, ORDINAL_POSITION ASC`,
+    [env.db.name]
+  );
+
+  const tableNames = tableRows.map((r) => r.tableName);
+  const columnsByTable = new Map();
+  for (const col of columnRows) {
+    if (!columnsByTable.has(col.tableName)) {
+      columnsByTable.set(col.tableName, new Map());
+    }
+    columnsByTable.get(col.tableName).set(col.columnName, col.dataType);
+  }
+
+  return { tableNames, columnsByTable };
+}
+
+async function getRuntimePreferences() {
+  const [company, businessSettings] = await Promise.all([
+    companyModel.findPrimaryCompany(),
+    systemSettingsModel.getBusinessSettings(),
+  ]);
+
+  return {
+    companyName: company?.company_name || 'Loan Pro Management',
+    ...businessSettings,
+  };
+}
+
+async function getAdminSettings() {
+  const [company, businessSettings] = await Promise.all([
+    companyModel.findPrimaryCompany(),
+    systemSettingsModel.getBusinessSettings(),
+  ]);
+
+  return {
+    companyProfile: formatCompanyProfile(company),
+    businessSettings,
+    options: {
+      currencies: CURRENCY_OPTIONS,
+      dateFormats: DATE_FORMAT_OPTIONS,
+      financialYears: FINANCIAL_YEAR_OPTIONS,
+    },
+  };
+}
+
+async function updateCompanyProfile(payload) {
+  const companyName = String(payload?.companyName || '').trim();
+  const address = String(payload?.address || '').trim();
+  const mobileNumber = normalizeIndianMobile(payload?.mobileNumber);
+  const rawEmail = String(payload?.email || '').trim().toLowerCase();
+
+  if (companyName.length < 2 || companyName.length > 150) {
+    throw new AppError(
+      'Company name must be between 2 and 150 characters.',
+      400
+    );
+  }
+  if (address.length < 5 || address.length > 1000) {
+    throw new AppError(
+      'Address must be between 5 and 1000 characters.',
+      400
+    );
+  }
+  if (!mobileNumber) {
+    throw new AppError(
+      'Enter a valid 10-digit Indian mobile number.',
+      400
+    );
+  }
+
+  let email = null;
+  if (rawEmail) {
+    if (rawEmail.length > 150 || !EMAIL_REGEX.test(rawEmail)) {
+      throw new AppError('Enter a valid email address.', 400);
+    }
+    email = rawEmail;
+  }
+
+  const updated = await companyModel.updatePrimaryCompany({
+    companyName,
+    address,
+    mobileNumber,
+    email,
+  });
+
+  if (!updated) {
+    throw new AppError('Company profile record was not found.', 404);
+  }
+
+  return formatCompanyProfile(updated);
+}
+
+async function updateBusinessSettings(payload) {
+  const currency = String(payload?.currency || '').trim().toUpperCase();
+  const dateFormat = String(payload?.dateFormat || '').trim();
+  const financialYear = String(payload?.financialYear || '').trim();
+
+  if (!systemSettingsModel.ALLOWED_CURRENCIES.includes(currency)) {
+    throw new AppError(
+      `Unsupported currency. Allowed: ${systemSettingsModel.ALLOWED_CURRENCIES.join(', ')}.`,
+      400
+    );
+  }
+  if (!systemSettingsModel.ALLOWED_DATE_FORMATS.includes(dateFormat)) {
+    throw new AppError(
+      `Unsupported date format. Allowed: ${systemSettingsModel.ALLOWED_DATE_FORMATS.join(', ')}.`,
+      400
+    );
+  }
+  if (!systemSettingsModel.ALLOWED_FINANCIAL_YEARS.includes(financialYear)) {
+    throw new AppError(
+      `Unsupported financial year. Allowed: ${systemSettingsModel.ALLOWED_FINANCIAL_YEARS.join(', ')}.`,
+      400
+    );
+  }
+
+  return systemSettingsModel.updateBusinessSettings({
+    currency,
+    dateFormat,
+    financialYear,
+  });
+}
+
+async function changeOwnPassword({
+  userId,
+  currentPassword,
+  newPassword,
+  confirmNewPassword,
+  userAgent,
+  ipAddress,
+}) {
+  const rawCurrent = String(currentPassword || '');
+  const rawNew = String(newPassword || '');
+  const rawConfirm = String(confirmNewPassword || '');
+
+  if (!rawCurrent) {
+    throw new AppError('Current password is required.', 400);
+  }
+  if (!rawNew) {
+    throw new AppError('New password is required.', 400);
+  }
+  if (!rawConfirm) {
+    throw new AppError('Confirm new password is required.', 400);
+  }
+  if (rawNew !== rawConfirm) {
+    throw new AppError(
+      'New password and confirm new password do not match.',
+      400
+    );
+  }
+
+  const strengthError = validateStrongPassword(rawNew);
+  if (strengthError) {
+    throw new AppError(strengthError, 400);
+  }
+
+  const user = await userModel.findUserAuthById(userId);
+  if (!user) {
+    throw new AppError('User account not found.', 404);
+  }
+  if (user.status !== 'Active') {
+    throw new AppError(
+      'Inactive or suspended accounts cannot change password.',
+      403
+    );
+  }
+
+  const matchesCurrent = await bcrypt.compare(rawCurrent, user.password_hash);
+  if (!matchesCurrent) {
+    throw new AppError('Current password is incorrect.', 401);
+  }
+
+  if (rawCurrent === rawNew) {
+    throw new AppError(
+      'New password must be different from the current password.',
+      400
+    );
+  }
+
+  const nextHash = await bcrypt.hash(rawNew, BCRYPT_SALT_ROUNDS);
+  const refreshDurationMs = parseDurationMs(env.jwt.refreshExpiresIn);
+  const expiresAt = new Date(Date.now() + refreshDurationMs);
+  const accessToken = signAccessToken(user);
+  const refreshToken = signRefreshToken(user, env.jwt.refreshExpiresIn);
+  const tokenHash = hashToken(refreshToken);
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await userModel.updateUserPassword(userId, nextHash, conn);
+    await refreshTokenModel.revokeAllUserRefreshTokens(userId, conn);
+    await refreshTokenModel.createRefreshToken(
+      {
+        userId: user.id,
+        tokenHash,
+        expiresAt,
+        userAgent: userAgent ? String(userAgent).slice(0, 255) : null,
+        ipAddress: ipAddress ? String(ipAddress).slice(0, 45) : null,
+      },
+      conn
+    );
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    throw error;
+  } finally {
+    conn.release();
+  }
+
+  return {
+    accessToken,
+    expiresIn: env.jwt.accessExpiresIn,
+    refreshToken,
+  };
+}
+
+async function createDatabaseBackup({ actorUsername = '' } = {}) {
+  const { tableNames, columnsByTable } = await getSchemaMetadata(pool);
+  const tables = {};
+  let totalRows = 0;
+
+  for (const tableName of tableNames) {
+    const [rows] = await pool.query('SELECT * FROM ??', [tableName]);
+    const colTypes = columnsByTable.get(tableName) || new Map();
+    tables[tableName] = rows.map((row) => {
+      const serialized = {};
+      for (const [colName, colVal] of Object.entries(row)) {
+        serialized[colName] = serializeBackupValue(
+          colVal,
+          colTypes.get(colName) || ''
+        );
+      }
+      return serialized;
+    });
+    totalRows += rows.length;
+  }
+
+  const now = new Date();
+  const payload = {
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    createdAt: now.toISOString(),
+    createdBy: actorUsername || 'Admin',
+    tableCount: tableNames.length,
+    totalRows,
+    checksum: computeBackupChecksum(tables),
+    tables,
+  };
+
+  const stamp = `${formatLocalDate(now)}-${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
+  return {
+    filename: `loan-pro-backup-${stamp}.json`,
+    mimeType: 'application/json; charset=utf-8',
+    buffer: Buffer.from(JSON.stringify(payload, null, 2), 'utf8'),
+    meta: {
+      tableCount: tableNames.length,
+      totalRows,
+      createdAt: payload.createdAt,
+    },
+  };
+}
+
+async function restoreDatabaseBackup({ backupInput, confirmRestore }) {
+  if (confirmRestore !== true) {
+    throw new AppError(
+      'Explicit confirmation is required before replacing database records.',
+      400
+    );
+  }
+
+  let parsed = backupInput;
+  if (typeof backupInput === 'string') {
+    try {
+      parsed = JSON.parse(backupInput);
+    } catch {
+      throw new AppError('Invalid backup file. Must be valid JSON.', 400);
+    }
+  }
+
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    Array.isArray(parsed) ||
+    parsed.format !== BACKUP_FORMAT ||
+    parsed.version !== BACKUP_VERSION ||
+    typeof parsed.checksum !== 'string' ||
+    !parsed.tables ||
+    typeof parsed.tables !== 'object' ||
+    Array.isArray(parsed.tables)
+  ) {
+    throw new AppError(
+      'Invalid backup file format. Please upload a genuine Loan Pro backup file.',
+      400
+    );
+  }
+
+  const expectedChecksum = computeBackupChecksum(parsed.tables);
+  if (parsed.checksum !== expectedChecksum) {
+    throw new AppError(
+      'Backup integrity check failed. File may be corrupted or modified.',
+      400
+    );
+  }
+
+  const { tableNames: schemaTables, columnsByTable } =
+    await getSchemaMetadata(pool);
+  const schemaTableSet = new Set(schemaTables);
+
+  for (const requiredTable of REQUIRED_BACKUP_TABLES) {
+    if (!Array.isArray(parsed.tables[requiredTable])) {
+      throw new AppError(
+        `Invalid backup file. Missing required table "${requiredTable}".`,
+        400
+      );
+    }
+  }
+
+  const settingsRows = parsed.tables.system_settings;
+  const initFlag = settingsRows.find(
+    (r) => r && r.setting_key === systemSettingsModel.INITIALIZED_SETTING_KEY
+  );
+  if (!initFlag || initFlag.setting_value !== 'true') {
+    throw new AppError(
+      'Backup cannot remove the permanent system initialization lock.',
+      400
+    );
+  }
+
+  if (parsed.tables.companies.length === 0) {
+    throw new AppError(
+      'Backup must contain at least one valid company profile record.',
+      400
+    );
+  }
+
+  const hasActiveAdmin = parsed.tables.users.some(
+    (u) => u && u.role === 'Admin' && u.status === 'Active'
+  );
+  if (!hasActiveAdmin) {
+    throw new AppError(
+      'Backup must contain at least one active Admin account.',
+      400
+    );
+  }
+
+  const backupTableNames = Object.keys(parsed.tables);
+  for (const tableName of backupTableNames) {
+    if (!schemaTableSet.has(tableName)) {
+      throw new AppError(
+        `Backup references unknown database table "${tableName}".`,
+        400
+      );
+    }
+    const rows = parsed.tables[tableName];
+    if (!Array.isArray(rows)) {
+      throw new AppError(
+        `Invalid rows array for table "${tableName}" in backup file.`,
+        400
+      );
+    }
+    const validColumns = columnsByTable.get(tableName) || new Map();
+    for (const row of rows) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) {
+        throw new AppError(
+          `Invalid row object in table "${tableName}".`,
+          400
+        );
+      }
+      for (const colName of Object.keys(row)) {
+        if (!validColumns.has(colName)) {
+          throw new AppError(
+            `Backup contains unknown column "${tableName}.${colName}".`,
+            400
+          );
+        }
+      }
+    }
+  }
+
+  const conn = await pool.getConnection();
+  let tablesRestored = 0;
+  let totalRowsRestored = 0;
+
+  try {
+    await conn.beginTransaction();
+    await conn.query('SET FOREIGN_KEY_CHECKS = 0');
+
+    // Clear existing rows with transactional DELETE (never TRUNCATE, which commits implicitly)
+    for (const tableName of schemaTables) {
+      await conn.query('DELETE FROM ??', [tableName]);
+    }
+
+    for (const tableName of backupTableNames) {
+      const rows = parsed.tables[tableName];
+      if (rows.length === 0) {
+        tablesRestored += 1;
+        continue;
+      }
+
+      const colTypes = columnsByTable.get(tableName) || new Map();
+      const columns = Array.from(colTypes.keys()).filter((c) =>
+        Object.prototype.hasOwnProperty.call(rows[0], c)
+      );
+      if (columns.length === 0) continue;
+
+      const chunkSize = 200;
+      for (let i = 0; i < rows.length; i += chunkSize) {
+        const chunk = rows.slice(i, i + chunkSize);
+        const valuesMatrix = chunk.map((row) =>
+          columns.map((colName) =>
+            deserializeBackupValue(row[colName], colTypes.get(colName) || '')
+          )
+        );
+        await conn.query('INSERT INTO ?? (??) VALUES ?', [
+          tableName,
+          columns,
+          valuesMatrix,
+        ]);
+      }
+
+      tablesRestored += 1;
+      totalRowsRestored += rows.length;
+    }
+
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    throw error;
+  } finally {
+    await conn.query('SET FOREIGN_KEY_CHECKS = 1').catch(() => {});
+    conn.release();
+  }
+
+  return {
+    tablesRestored,
+    totalRowsRestored,
+    restoredAt: new Date().toISOString(),
+  };
+}
+
+module.exports = {
+  CURRENCY_OPTIONS,
+  DATE_FORMAT_OPTIONS,
+  FINANCIAL_YEAR_OPTIONS,
+  getRuntimePreferences,
+  getAdminSettings,
+  updateCompanyProfile,
+  updateBusinessSettings,
+  changeOwnPassword,
+  createDatabaseBackup,
+  restoreDatabaseBackup,
+};

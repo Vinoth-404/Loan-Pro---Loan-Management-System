@@ -1,0 +1,30 @@
+const express = require('express');
+const accountRoutes = require('./accountRoutes');
+const authRoutes = require('./authRoutes');
+const collectionRoutes = require('./collectionRoutes');
+const customerRoutes = require('./customerRoutes');
+const dashboardRoutes = require('./dashboardRoutes');
+const healthRoutes = require('./healthRoutes');
+const loanRoutes = require('./loanRoutes');
+const masterDataRoutes = require('./masterDataRoutes');
+const reportRoutes = require('./reportRoutes');
+const settingsRoutes = require('./settingsRoutes');
+const setupRoutes = require('./setupRoutes');
+const staffRoutes = require('./staffRoutes');
+
+const router = express.Router();
+
+router.use('/health', healthRoutes);
+router.use('/setup', setupRoutes);
+router.use('/accounts', accountRoutes);
+router.use('/auth', authRoutes);
+router.use('/collections', collectionRoutes);
+router.use('/customers', customerRoutes);
+router.use('/dashboard', dashboardRoutes);
+router.use('/loans', loanRoutes);
+router.use('/master-data', masterDataRoutes);
+router.use('/reports', reportRoutes);
+router.use('/settings', settingsRoutes);
+router.use('/staff', staffRoutes);
+
+module.exports = router;
