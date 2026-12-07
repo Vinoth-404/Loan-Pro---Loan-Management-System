@@ -952,7 +952,7 @@ test('7. Direct customer registration enforces validation, duplicate checks, pas
   });
   assert.equal(weakPassRes.status, 400);
 
-  // Direct registration without OTP succeeds (201) and cannot escalate role
+  // Direct registration succeeds (201) and cannot escalate role
   const directRegRes = await fetch(`${baseUrl}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

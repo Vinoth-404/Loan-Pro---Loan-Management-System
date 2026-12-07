@@ -397,8 +397,6 @@ async function registerPublicCustomer({
   ipAddress,
   userAgent,
 }) {
-  // Extension point: add OTP or identity pre-verification here when re-enabled.
-
   const passwordError = validateStrongPassword(password);
   if (passwordError) {
     throw new AppError(passwordError, 400);

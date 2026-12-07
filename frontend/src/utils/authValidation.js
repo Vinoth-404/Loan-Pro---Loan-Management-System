@@ -90,15 +90,6 @@ export function validateConfirmPassword(
   return ''
 }
 
-export function validateOtp(value) {
-  const required = validateRequired(value, 'OTP code')
-  if (required) return required
-  if (!/^\d{6}$/.test(value.trim())) {
-    return 'Enter the 6-digit OTP code.'
-  }
-  return ''
-}
-
 export const ACCEPTED_LOGO_MIME_TYPES = [
   'image/png',
   'image/jpeg',
