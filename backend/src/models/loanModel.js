@@ -13,7 +13,42 @@ function formatDateOnly(val) {
   return String(val).slice(0, 10);
 }
 
+function toPaise(amount) {
+  const num = Number(amount || 0);
+  if (!Number.isFinite(num)) return 0;
+  return Math.round(num * 100);
+}
+
+function computeLoanBalances(row) {
+  const totalPayableFromRow = toPaise(row.total_payable);
+  const totalPayableFromSchedule = toPaise(row.schedule_total_due);
+  const principalPaise = toPaise(row.principal_amount);
+  const totalPayablePaise =
+    totalPayableFromRow > 0
+      ? totalPayableFromRow
+      : totalPayableFromSchedule > 0
+        ? totalPayableFromSchedule
+        : principalPaise;
+
+  const hasCollectionRows = Number(row.collection_row_count || 0) > 0;
+  const collectedPaidPaise = hasCollectionRows
+    ? Math.max(0, toPaise(row.collected_paid_amount))
+    : Math.max(0, toPaise(row.total_paid));
+
+  let outstandingPaise = 0;
+  if (row.status !== 'Rejected' && row.status !== 'Cancelled') {
+    outstandingPaise = Math.max(0, totalPayablePaise - collectedPaidPaise);
+  }
+
+  return {
+    totalPayable: Number((totalPayablePaise / 100).toFixed(2)),
+    totalPaid: Number((collectedPaidPaise / 100).toFixed(2)),
+    outstandingAmount: Number((outstandingPaise / 100).toFixed(2)),
+  };
+}
+
 function mapLoanSummaryRow(row) {
+  const balances = computeLoanBalances(row);
   return {
     id: row.id,
     loanCode: row.loan_code,
@@ -43,11 +78,11 @@ function mapLoanSummaryRow(row) {
     firstRepaymentDate: formatDateOnly(row.first_repayment_date),
     maturityDate: formatDateOnly(row.maturity_date),
     totalInterest: Number(row.total_interest),
-    totalPayable: Number(row.total_payable),
+    totalPayable: balances.totalPayable,
     installmentAmount: Number(row.installment_amount),
-    totalPaid: Number(row.total_paid),
-    pendingAmount: Number(row.outstanding_amount),
-    outstandingAmount: Number(row.outstanding_amount),
+    totalPaid: balances.totalPaid,
+    pendingAmount: balances.outstandingAmount,
+    outstandingAmount: balances.outstandingAmount,
     overdueAmount: Number(row.overdue_amount),
     penaltyAmount: Number(row.penalty_amount),
     status: row.status,
@@ -117,7 +152,10 @@ const LOAN_SELECT_SQL = `
     sub.full_name AS submitted_by_name,
     app.full_name AS approved_by_name,
     rej.full_name AS rejected_by_name,
-    can.full_name AS cancelled_by_name
+    can.full_name AS cancelled_by_name,
+    COALESCE(sched_agg.schedule_total_due, 0) AS schedule_total_due,
+    COALESCE(col_agg.collected_paid_amount, 0) AS collected_paid_amount,
+    COALESCE(col_agg.collection_row_count, 0) AS collection_row_count
   FROM loans l
   INNER JOIN customers c ON l.customer_id = c.id
   INNER JOIN users cu ON c.user_id = cu.id
@@ -132,6 +170,19 @@ const LOAN_SELECT_SQL = `
   LEFT JOIN users app ON l.approved_by = app.id
   LEFT JOIN users rej ON l.rejected_by = rej.id
   LEFT JOIN users can ON l.cancelled_by = can.id
+  LEFT JOIN (
+    SELECT loan_id, COALESCE(SUM(total_due), 0) AS schedule_total_due
+    FROM loan_repayment_schedules
+    GROUP BY loan_id
+  ) sched_agg ON l.id = sched_agg.loan_id
+  LEFT JOIN (
+    SELECT
+      loan_id,
+      COALESCE(SUM(amount_paid), 0) AS collected_paid_amount,
+      COUNT(*) AS collection_row_count
+    FROM collections
+    GROUP BY loan_id
+  ) col_agg ON l.id = col_agg.loan_id
 `;
 
 async function listLoans(
@@ -564,7 +615,7 @@ async function createLoanRecord(data, conn) {
       total_interest, total_payable, installment_amount,
       total_paid, outstanding_amount, overdue_amount, penalty_amount,
       status, remarks, submitted_by, submitted_at, created_by, updated_by
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, 0.00, 0.00, 0.00, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, 0.00, 0.00, ?, ?, ?, ?, ?, ?)`,
     [
       tempCode,
       data.customerId,
@@ -592,6 +643,7 @@ async function createLoanRecord(data, conn) {
       data.totalInterestDecimal,
       data.totalPayableDecimal,
       data.installmentAmountDecimal,
+      data.totalPayableDecimal,
       data.status,
       data.remarks || null,
       data.status === 'Pending Approval' ? data.createdBy : null,

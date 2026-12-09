@@ -799,6 +799,7 @@ async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) 
            total_interest = ?,
            total_payable = ?,
            installment_amount = ?,
+           outstanding_amount = ?,
            remarks = ?,
            updated_by = ?
        WHERE id = ?`,
@@ -825,6 +826,7 @@ async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) 
         calc.totalInterestDecimal,
         calc.totalPayableDecimal,
         calc.installmentAmountDecimal,
+        calc.totalPayableDecimal,
         trimOptional(payload?.remarks, 500) || null,
         auth.userId,
         parsedId,
@@ -1070,6 +1072,7 @@ async function rejectLoan({ loanId, payload, auth, ipAddress, userAgent }) {
     await conn.query(
       `UPDATE loans
        SET status = 'Rejected',
+           outstanding_amount = 0.00,
            rejection_reason = ?,
            rejected_by = ?,
            rejected_at = NOW(),
@@ -1145,6 +1148,7 @@ async function cancelLoan({ loanId, payload, auth, ipAddress, userAgent }) {
     await conn.query(
       `UPDATE loans
        SET status = 'Cancelled',
+           outstanding_amount = 0.00,
            cancellation_reason = ?,
            cancelled_by = ?,
            cancelled_at = NOW(),

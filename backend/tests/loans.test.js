@@ -18,6 +18,7 @@ const {
   seedRolesAndPermissions,
 } = require('../src/config/schema');
 const systemSettingsModel = require('../src/models/systemSettingsModel');
+const collectionService = require('../src/services/collectionService');
 const { computeLoanSchedule } = require('../src/utils/loanCalculator');
 const app = require('../src/app');
 const {
@@ -916,4 +917,234 @@ test('3. Rejection, cancellation, duplicate transaction ref, and role-based scop
     body: JSON.stringify({ customerId: c2Data.customer.id, principalAmount: '1000' }),
   });
   assert.equal(custCreateDenied.status, 403);
+});
+
+test('4. Outstanding balance calculation across unpaid, partial, fully paid, failed/pending, and interest-bearing loans', async () => {
+  const customerId = cleanupCustomerIds[0];
+  const [[adminUserRow]] = await dbConn.query(
+    `SELECT id FROM users WHERE username = 'loan_admin' LIMIT 1`
+  );
+  const adminUserId = adminUserRow.id;
+
+  // Scenario 1 & 5: ₹1,00,000 interest-bearing loan (12% yearly Flat, 12 monthly installments -> ₹1,12,000 payable) with ₹0 paid
+  const createHundredKRes = await fetch(`${baseUrl}/loans`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${managerToken}`,
+    },
+    body: JSON.stringify({
+      customerId,
+      loanTypeId,
+      principalAmount: '100000',
+      interestType: 'Flat',
+      interestTypeId: flatInterestId,
+      interestRate: '12',
+      interestRatePeriod: 'Yearly',
+      repaymentFrequencyId: monthlyFreqId,
+      loanTenure: 12,
+      numberOfInstallments: 12,
+      loanStartDate: '2026-08-01',
+      firstRepaymentDate: '2026-09-01',
+      preferredDisbursementMethodId: cashMethodId,
+      submitForApproval: true,
+    }),
+  });
+  assert.equal(createHundredKRes.status, 201);
+  const createdLoan = await createHundredKRes.json();
+  const hundredKLoanId = createdLoan.loan.id;
+  cleanupLoanIds.push(hundredKLoanId);
+
+  // Even before disbursement, Balance Amount equals full Total Payable (₹1,12,000), NOT ₹0 or ₹1,00,000
+  assert.equal(createdLoan.loan.principalAmount, 100000);
+  assert.equal(createdLoan.loan.totalPayable, 112000);
+  assert.equal(createdLoan.loan.totalPaid, 0);
+  assert.equal(createdLoan.loan.outstandingAmount, 112000);
+
+  // Also verify historical DB rows with stale outstanding_amount = 0.00 still report ₹1,12,000 cleanly on list & details
+  await dbConn.query(
+    'UPDATE loans SET outstanding_amount = 0.00 WHERE id = ?',
+    [hundredKLoanId]
+  );
+
+  const listZeroPaidRes = await fetch(
+    `${baseUrl}/loans?search=${createdLoan.loan.loanCode}`,
+    { headers: { Authorization: `Bearer ${adminToken}` } }
+  );
+  assert.equal(listZeroPaidRes.status, 200);
+  const listedUnpaid = (await listZeroPaidRes.json()).items[0];
+  assert.equal(listedUnpaid.principalAmount, 100000);
+  assert.equal(listedUnpaid.totalPayable, 112000);
+  assert.equal(listedUnpaid.totalPaid, 0);
+  assert.equal(listedUnpaid.outstandingAmount, 112000);
+
+  // Move to Approved -> Disbursement Pending -> Disbursed -> Active
+  await fetch(`${baseUrl}/loans/${hundredKLoanId}/approve`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({}),
+  });
+  await fetch(`${baseUrl}/loans/${hundredKLoanId}/disbursement-pending`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  await fetch(`${baseUrl}/loans/${hundredKLoanId}/disburse`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      paymentMethodId: cashMethodId,
+      disbursementDate: '2026-08-01',
+    }),
+  });
+  const actRes = await fetch(`${baseUrl}/loans/${hundredKLoanId}/activate`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(actRes.status, 200);
+  const activeDetail = await actRes.json();
+  const schedule = activeDetail.schedule;
+  assert.equal(schedule.length, 12);
+
+  // Scenario 2: Partial payment (₹5,000 on first installment while remaining installments remain Pending/Upcoming)
+  const partialPayRes = await fetch(`${baseUrl}/collections/payments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      scheduleId: schedule[0].id,
+      paymentAmount: '5000.00',
+      paymentDate: '2026-09-01',
+      paymentMethodId: cashMethodId,
+    }),
+  });
+  assert.equal(partialPayRes.status, 201);
+
+  // Scenario 4: Failed mid-transaction payment must NOT reduce outstanding balance
+  await assert.rejects(
+    () =>
+      collectionService.recordPayment({
+        payload: {
+          scheduleId: schedule[1].id,
+          paymentAmount: '4000.00',
+          paymentDate: '2026-09-01',
+          paymentMethodId: cashMethodId,
+          idempotencyKey: 'loan-balance-failed-tx',
+        },
+        auth: { userId: adminUserId, role: 'Admin' },
+        _afterInsertHook: async () => {
+          throw new Error('Simulated payment gateway failure');
+        },
+      }),
+    /Simulated payment gateway failure/
+  );
+
+  const listPartial = (
+    await (
+      await fetch(`${baseUrl}/loans?search=${createdLoan.loan.loanCode}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json()
+  ).items[0];
+  const detailPartial = (
+    await (
+      await fetch(`${baseUrl}/loans/${hundredKLoanId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json()
+  ).loan;
+  const custHistoryPartial = (
+    await (
+      await fetch(`${baseUrl}/customers/${customerId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json()
+  ).loanHistory.find((item) => item.id === hundredKLoanId);
+
+  assert.equal(listPartial.totalPaid, 5000);
+  assert.equal(listPartial.outstandingAmount, 107000);
+  assert.equal(detailPartial.totalPaid, 5000);
+  assert.equal(detailPartial.outstandingAmount, 107000);
+  assert.equal(custHistoryPartial.pendingAmount, 107000);
+
+  // Scenario 3: Fully paid loan across all 12 installments displays ₹0 balance
+  const refreshedDetail = await (
+    await fetch(`${baseUrl}/loans/${hundredKLoanId}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  for (const row of refreshedDetail.schedule) {
+    if (Number(row.remainingAmount) <= 0) continue;
+    const payRest = await fetch(`${baseUrl}/collections/payments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        scheduleId: row.id,
+        paymentAmount: String(row.remainingAmount),
+        paymentDate: '2026-09-02',
+        paymentMethodId: cashMethodId,
+      }),
+    });
+    assert.equal(payRest.status, 201);
+  }
+
+  const listClosed = (
+    await (
+      await fetch(`${baseUrl}/loans?search=${createdLoan.loan.loanCode}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json()
+  ).items[0];
+  const detailClosed = (
+    await (
+      await fetch(`${baseUrl}/loans/${hundredKLoanId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json()
+  ).loan;
+  assert.equal(listClosed.status, 'Closed');
+  assert.equal(listClosed.totalPaid, 112000);
+  assert.equal(listClosed.outstandingAmount, 0);
+  assert.equal(detailClosed.outstandingAmount, 0);
+
+  // Never negative balance even if recorded total_paid exceeds total_payable
+  await dbConn.query('UPDATE loans SET status = ? WHERE id = ?', [
+    'Active',
+    hundredKLoanId,
+  ]);
+  await dbConn.query(
+    `INSERT INTO collections (
+      receipt_number, loan_id, schedule_id, customer_id, payment_method_id,
+      loan_code, payment_method_name, installment_number, payment_date,
+      principal_paid, interest_paid, penalty_paid, amount_paid, total_paid,
+      remaining_installment_balance, remaining_loan_balance, recorded_by
+    ) VALUES (?, ?, ?, ?, ?, ?, 'Cash', 12, '2026-09-03', 100.00, 0.00, 0.00, 100.00, 100.00, 0.00, 0.00, ?)`,
+    [
+      'RCP-OVERPAY-1',
+      hundredKLoanId,
+      schedule[11].id,
+      customerId,
+      cashMethodId,
+      createdLoan.loan.loanCode,
+      adminUserId,
+    ]
+  );
+  const overpaidLoan = (
+    await (
+      await fetch(`${baseUrl}/loans/${hundredKLoanId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json()
+  ).loan;
+  assert.equal(overpaidLoan.outstandingAmount, 0);
 });

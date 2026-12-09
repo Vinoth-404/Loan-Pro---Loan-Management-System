@@ -286,20 +286,52 @@ export default function LoansPage() {
 
         {/* Loan Records Table */}
         <section className={APP_UI.sectionCard}>
-          <div className="overflow-x-auto">
-            <table className={APP_UI.table}>
+          <div className="w-full overflow-x-auto">
+            <table className="w-full min-w-[1260px] table-fixed border-collapse text-center">
+              <colgroup>
+                <col className="w-[17%]" />
+                <col className="w-[9.5%]" />
+                <col className="w-[11%]" />
+                <col className="w-[11%]" />
+                <col className="w-[10%]" />
+                <col className="w-[11.5%]" />
+                <col className="w-[11.5%]" />
+                <col className="w-[9%]" />
+                <col className="w-[10%]" />
+                <col className="w-[9.5%]" />
+              </colgroup>
               <thead>
                 <tr className={APP_UI.tableHeadRow}>
-                  <th className={APP_UI.tableHeadCell}>Customer Name</th>
-                  <th className={APP_UI.tableHeadCell}>Loan ID</th>
-                  <th className={APP_UI.tableHeadCell}>Loan Type</th>
-                  <th className={APP_UI.tableHeadCellRight}>Loan Amount</th>
-                  <th className={APP_UI.tableHeadCellRight}>Total Paid</th>
-                  <th className={APP_UI.tableHeadCellRight}>Balance Amount</th>
-                  <th className={APP_UI.tableHeadCellRight}>Overdue Amount</th>
-                  <th className={APP_UI.tableHeadCellCenter}>Installments</th>
-                  <th className={APP_UI.tableHeadCell}>Loan Date</th>
-                  <th className={APP_UI.tableHeadCellRight}>Actions</th>
+                  <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                    Customer Name
+                  </th>
+                  <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                    Loan ID
+                  </th>
+                  <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                    Loan Type
+                  </th>
+                  <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                    Loan Amount
+                  </th>
+                  <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                    Total Paid
+                  </th>
+                  <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                    Balance Amount
+                  </th>
+                  <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                    Overdue Amount
+                  </th>
+                  <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                    Installments
+                  </th>
+                  <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                    Loan Date
+                  </th>
+                  <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                    Actions
+                  </th>
                 </tr>
               </thead>
               <tbody className={APP_UI.tableBody}>
@@ -320,43 +352,52 @@ export default function LoansPage() {
                   </tr>
                 ) : (
                   loans.map((loan) => (
-                    <tr key={loan.id} className={APP_UI.tableBodyRow}>
-                      <td className={APP_UI.tableCellStrong}>
-                        {loan.customerName}
+                    <tr
+                      key={loan.id}
+                      className="h-14 transition-colors hover:bg-[#FAFAFA]"
+                    >
+                      <td className="px-4 py-3 text-center align-middle font-medium text-[#111111]">
+                        <span className="inline-block leading-snug">
+                          {loan.customerName}
+                        </span>
                       </td>
-                      <td className="truncate px-4 py-3 font-mono font-semibold text-[#111111]">
+                      <td className="whitespace-nowrap px-4 py-3 text-center align-middle font-mono font-semibold text-[#111111]">
                         {loan.loanCode}
                       </td>
-                      <td className={APP_UI.tableCell}>
-                        {loan.loanTypeName}
+                      <td className="px-4 py-3 text-center align-middle text-[#4B5563]">
+                        <span className="inline-block leading-snug">
+                          {loan.loanTypeName}
+                        </span>
                       </td>
-                      <td className={APP_UI.tableCellAmount}>
+                      <td className="whitespace-nowrap px-4 py-3 text-center align-middle font-semibold tabular-nums text-[#111111]">
                         {INR_FORMATTER.format(loan.principalAmount)}
                       </td>
-                      <td className="truncate px-4 py-3 text-right tabular-nums text-[#4B5563]">
+                      <td className="whitespace-nowrap px-4 py-3 text-center align-middle tabular-nums text-[#4B5563]">
                         {INR_FORMATTER.format(loan.totalPaid)}
                       </td>
-                      <td className={APP_UI.tableCellAmount}>
+                      <td className="whitespace-nowrap px-4 py-3 text-center align-middle font-semibold tabular-nums text-[#111111]">
                         {INR_FORMATTER.format(loan.outstandingAmount)}
                       </td>
-                      <td className="truncate px-4 py-3 text-right tabular-nums text-[#111111]">
+                      <td className="whitespace-nowrap px-4 py-3 text-center align-middle font-medium tabular-nums text-[#111111]">
                         {INR_FORMATTER.format(loan.overdueAmount)}
                       </td>
-                      <td className="truncate px-4 py-3 text-center tabular-nums text-[#4B5563]">
+                      <td className="whitespace-nowrap px-4 py-3 text-center align-middle tabular-nums text-[#4B5563]">
                         {loan.numberOfInstallments}
                       </td>
-                      <td className={APP_UI.tableCell}>
+                      <td className="whitespace-nowrap px-4 py-3 text-center align-middle tabular-nums text-[#4B5563]">
                         {formatLoanDate(loan.loanStartDate)}
                       </td>
-                      <td className={APP_UI.tableCellActions}>
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/dashboard/loans/${loan.id}`)}
-                          className={APP_UI.rowBtn}
-                        >
-                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                          View
-                        </button>
+                      <td className="whitespace-nowrap px-4 py-3 text-center align-middle">
+                        <div className="flex justify-center">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/dashboard/loans/${loan.id}`)}
+                            className={APP_UI.rowBtn}
+                          >
+                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                            View
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))

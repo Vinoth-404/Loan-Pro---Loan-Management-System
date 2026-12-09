@@ -1333,28 +1333,54 @@ async function listFutureModulePlaceholders(customerId, conn = pool) {
         `SELECT
            l.*,
            mlt.name AS loan_type_name,
-           mit.name AS interest_type_name
+           mit.name AS interest_type_name,
+           COALESCE(col_agg.collected_paid_amount, 0) AS collected_paid_amount,
+           COALESCE(col_agg.collection_row_count, 0) AS collection_row_count
          FROM loans l
          LEFT JOIN master_loan_types mlt ON l.loan_type_id = mlt.id
          LEFT JOIN master_interest_types mit ON l.interest_type_id = mit.id
+         LEFT JOIN (
+           SELECT
+             loan_id,
+             COALESCE(SUM(amount_paid), 0) AS collected_paid_amount,
+             COUNT(*) AS collection_row_count
+           FROM collections
+           GROUP BY loan_id
+         ) col_agg ON l.id = col_agg.loan_id
          WHERE l.customer_id = ?
          ORDER BY l.created_at DESC
          LIMIT 100`,
         [customerId]
       );
-      loanHistory = loanRows.map((row) => ({
-        id: row.id ?? null,
-        loanId: pickString(row, ['loan_code', 'loan_number', 'loan_id']) || (row.id ? `LN-${row.id}` : ''),
-        loanType: pickString(row, ['loan_type_name', 'loan_type']),
-        loanAmount: pickFiniteNumber(row, ['loan_amount', 'principal_amount', 'sanctioned_amount']),
-        loanStartDate: row.loan_start_date || row.start_date || row.disbursement_date || row.created_at || null,
-        interestType: pickString(row, ['interest_calculation_type', 'interest_type_name', 'interest_type']),
-        interestRate: pickFiniteNumber(row, ['interest_rate', 'rate_of_interest']),
-        pendingAmount: pickFiniteNumber(row, ['outstanding_amount', 'pending_amount', 'balance_amount']),
-        overdueAmount: pickFiniteNumber(row, ['overdue_amount']),
-        penalty: pickFiniteNumber(row, ['penalty_amount', 'outstanding_penalty', 'penalty']),
-        loanStatus: pickString(row, ['status', 'loan_status']),
-      }));
+      loanHistory = loanRows.map((row) => {
+        const loanStatus = pickString(row, ['status', 'loan_status']);
+        const totalPayableVal =
+          pickFiniteNumber(row, ['total_payable', 'principal_amount', 'loan_amount', 'sanctioned_amount']) ?? 0;
+        const paidVal =
+          Number(row.collection_row_count || 0) > 0
+            ? Math.max(0, Number(row.collected_paid_amount || 0))
+            : Math.max(0, pickFiniteNumber(row, ['total_paid']) ?? 0);
+        const computedBalance =
+          loanStatus === 'Rejected' || loanStatus === 'Cancelled'
+            ? 0
+            : Math.max(0, Number((totalPayableVal - paidVal).toFixed(2)));
+        return {
+          id: row.id ?? null,
+          loanId: pickString(row, ['loan_code', 'loan_number', 'loan_id']) || (row.id ? `LN-${row.id}` : ''),
+          loanType: pickString(row, ['loan_type_name', 'loan_type']),
+          loanAmount: pickFiniteNumber(row, ['loan_amount', 'principal_amount', 'sanctioned_amount']),
+          loanStartDate: row.loan_start_date || row.start_date || row.disbursement_date || row.created_at || null,
+          interestType: pickString(row, ['interest_calculation_type', 'interest_type_name', 'interest_type']),
+          interestRate: pickFiniteNumber(row, ['interest_rate', 'rate_of_interest']),
+          pendingAmount:
+            row.total_payable !== undefined
+              ? computedBalance
+              : pickFiniteNumber(row, ['outstanding_amount', 'pending_amount', 'balance_amount']),
+          overdueAmount: pickFiniteNumber(row, ['overdue_amount']),
+          penalty: pickFiniteNumber(row, ['penalty_amount', 'outstanding_penalty', 'penalty']),
+          loanStatus,
+        };
+      });
 
       const fundedRows = loanHistory.filter((r) =>
         ['Disbursed', 'Active', 'Closed'].includes(r.loanStatus)
