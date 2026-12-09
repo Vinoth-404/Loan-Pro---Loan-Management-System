@@ -43,6 +43,7 @@ import {
   uploadKycDocument,
   verifyKycDocument,
 } from '../services/customerService'
+import { formatKycStatusLabel } from '../utils/kycValidation'
 import {
   formatLoanDateTime as formatDateTime,
   INR_FORMATTER,
@@ -374,7 +375,7 @@ export default function CustomerProfilePage() {
         url: objectUrl,
         fileName,
         mimeType,
-        documentTypeName: `Aadhaar Offline KYC (${kind === 'extracted_photo' ? 'QR Extracted Photo' : kind === 'photo' ? 'Customer Photo' : 'Aadhaar Document'})`,
+        documentTypeName: `Aadhaar KYC (${kind === 'photo' ? 'Customer Photo' : 'Aadhaar Document'})`,
       })
     } catch (error) {
       setErrorMessage(
@@ -477,7 +478,7 @@ export default function CustomerProfilePage() {
                             : 'border border-[#111111] bg-white text-[#111111]'
                       }`}
                     >
-                      KYC: {customer.kycStatus}
+                      KYC: {formatKycStatusLabel(customer.kycStatus)}
                     </span>
                   </div>
 
