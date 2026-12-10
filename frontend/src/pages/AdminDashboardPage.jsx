@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import {
   CalendarCheck,
   Clock,
-  Inbox,
   IndianRupee,
   RefreshCw,
   Users,
@@ -15,12 +15,13 @@ import StatusBanner from '../components/ui/StatusBanner'
 import { extractApiError } from '../services/api'
 import { getAdminDashboardOverview } from '../services/dashboardService'
 import {
-  formatLoanDate as formatDateOnly,
   formatLoanDateTime as formatDateTime,
   INR_FORMATTER,
 } from '../utils/loanFormat'
 
 const COUNT_FORMATTER = new Intl.NumberFormat('en-IN')
+const DASHBOARD_REFRESH_INTERVAL_MS = 30000
+const FOCUS_REFRESH_COOLDOWN_MS = 2000
 
 function OverviewCard({ label, value, icon: Icon, isLoading }) {
   return (
@@ -46,32 +47,79 @@ function OverviewCard({ label, value, icon: Icon, isLoading }) {
 }
 
 export default function AdminDashboardPage() {
+  const location = useLocation()
   const [dashboardData, setDashboardData] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
+  const [isRefreshing, setIsRefreshing] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
 
-  const handleRefresh = useCallback(async () => {
-    setIsLoading(true)
-    setErrorMessage('')
+  const mountedRef = useRef(true)
+  const inFlightControllerRef = useRef(null)
+  const lastFetchedAtRef = useRef(0)
+
+  const loadDashboard = useCallback(async ({ background = false } = {}) => {
+    if (inFlightControllerRef.current) {
+      inFlightControllerRef.current.abort()
+    }
+    const controller = new AbortController()
+    inFlightControllerRef.current = controller
+
+    if (background) {
+      setIsRefreshing(true)
+    } else {
+      setIsLoading(true)
+    }
+
     try {
-      const data = await getAdminDashboardOverview()
+      const data = await getAdminDashboardOverview(controller.signal)
+      if (!mountedRef.current || controller.signal.aborted) return
+      lastFetchedAtRef.current = Date.now()
       setDashboardData(data)
+      setErrorMessage('')
     } catch (error) {
-      setErrorMessage(
-        extractApiError(error, 'Failed to load dashboard overview.')
-      )
+      if (
+        mountedRef.current &&
+        error.name !== 'CanceledError' &&
+        error.name !== 'AbortError'
+      ) {
+        setErrorMessage(
+          extractApiError(error, 'Failed to load dashboard overview.')
+        )
+      }
     } finally {
-      setIsLoading(false)
+      if (inFlightControllerRef.current === controller) {
+        inFlightControllerRef.current = null
+      }
+      if (mountedRef.current) {
+        setIsLoading(false)
+        setIsRefreshing(false)
+      }
     }
   }, [])
 
+  const handleRefresh = useCallback(() => {
+    loadDashboard({ background: Boolean(dashboardData) })
+  }, [loadDashboard, dashboardData])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (inFlightControllerRef.current) {
+        inFlightControllerRef.current.abort()
+      }
+    }
+  }, [])
+
+  // Fetch latest data on initial mount and whenever Admin navigates back to Dashboard
   useEffect(() => {
     let active = true
     const controller = new AbortController()
 
     getAdminDashboardOverview(controller.signal)
       .then((data) => {
-        if (!active) return
+        if (!active || controller.signal.aborted) return
+        lastFetchedAtRef.current = Date.now()
         setDashboardData(data)
         setErrorMessage('')
       })
@@ -89,6 +137,7 @@ export default function AdminDashboardPage() {
       .finally(() => {
         if (active) {
           setIsLoading(false)
+          setIsRefreshing(false)
         }
       })
 
@@ -96,7 +145,49 @@ export default function AdminDashboardPage() {
       active = false
       controller.abort()
     }
-  }, [])
+  }, [location.key])
+
+  // Refresh when browser tab becomes visible/focused, on loan status events, and every 30s in background
+  useEffect(() => {
+    const refreshIfStale = () => {
+      if (document.visibilityState === 'hidden') return
+      if (Date.now() - lastFetchedAtRef.current < FOCUS_REFRESH_COOLDOWN_MS) {
+        return
+      }
+      loadDashboard({ background: true })
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshIfStale()
+      }
+    }
+
+    const handleWindowFocus = () => {
+      refreshIfStale()
+    }
+
+    const handleDashboardSyncEvent = () => {
+      loadDashboard({ background: true })
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    window.addEventListener('focus', handleWindowFocus)
+    window.addEventListener('lpm:dashboard-refresh', handleDashboardSyncEvent)
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadDashboard({ background: true })
+      }
+    }, DASHBOARD_REFRESH_INTERVAL_MS)
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      window.removeEventListener('focus', handleWindowFocus)
+      window.removeEventListener('lpm:dashboard-refresh', handleDashboardSyncEvent)
+      window.clearInterval(intervalId)
+    }
+  }, [loadDashboard])
 
   const summary = dashboardData?.summary || {
     totalCustomers: 0,
@@ -105,7 +196,6 @@ export default function AdminDashboardPage() {
     todaysCollection: 0,
   }
   const recentActivity = dashboardData?.recentActivity || []
-  const upcomingCollections = dashboardData?.upcomingCollections || []
   const company = dashboardData?.company
 
   return (
@@ -122,11 +212,11 @@ export default function AdminDashboardPage() {
           <button
             type="button"
             onClick={handleRefresh}
-            disabled={isLoading}
+            disabled={isLoading || isRefreshing}
             className={APP_UI.btnSecondary}
           >
             <RefreshCw
-              className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`}
+              className={`h-4 w-4 ${isLoading || isRefreshing ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
             Refresh
@@ -171,162 +261,86 @@ export default function AdminDashboardPage() {
           </div>
         </section>
 
-        {/* Recent Activity & Upcoming Collections */}
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-          {/* Recent Activity */}
-          <section
-            aria-labelledby="recent-activity-heading"
-            className={APP_UI.sectionCard}
-          >
-            <div className={APP_UI.sectionCardHeader}>
-              <h2
-                id="recent-activity-heading"
-                className="text-sm font-semibold text-[#111111]"
-              >
-                Recent Activity
-              </h2>
-            </div>
+        {/* Recent Activity (Full Width) */}
+        <section
+          aria-labelledby="recent-activity-heading"
+          className={APP_UI.sectionCard}
+        >
+          <div className={APP_UI.sectionCardHeader}>
+            <h2
+              id="recent-activity-heading"
+              className="text-sm font-semibold text-[#111111]"
+            >
+              Recent Activity
+            </h2>
+          </div>
 
-            <div className="overflow-x-auto">
-              <table className={APP_UI.table}>
-                <thead>
-                  <tr className={APP_UI.tableHeadRow}>
-                    <th scope="col" className={APP_UI.tableHeadCell}>
-                      Activity
-                    </th>
-                    <th scope="col" className={APP_UI.tableHeadCell}>
-                      User
-                    </th>
-                    <th scope="col" className={APP_UI.tableHeadCell}>
-                      Role
-                    </th>
-                    <th scope="col" className={APP_UI.tableHeadCell}>
-                      Timestamp
-                    </th>
+          <div className="w-full overflow-x-auto">
+            <table className="w-full min-w-[680px] table-fixed border-collapse text-left">
+              <colgroup>
+                <col className="w-[24%]" />
+                <col className="w-[34%]" />
+                <col className="w-[18%]" />
+                <col className="w-[24%]" />
+              </colgroup>
+              <thead>
+                <tr className={APP_UI.tableHeadRow}>
+                  <th scope="col" className="whitespace-nowrap px-5 py-3 text-left font-medium">
+                    Activity
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-5 py-3 text-left font-medium">
+                    User
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-5 py-3 text-left font-medium">
+                    Role
+                  </th>
+                  <th scope="col" className="whitespace-nowrap px-5 py-3 text-right font-medium">
+                    Timestamp
+                  </th>
+                </tr>
+              </thead>
+              <tbody className={APP_UI.tableBody}>
+                {isLoading && !dashboardData ? (
+                  <tr>
+                    <td colSpan={4} className="p-0">
+                      <AppLoadingState message="Loading recent activity..." />
+                    </td>
                   </tr>
-                </thead>
-                <tbody className={APP_UI.tableBody}>
-                  {isLoading && !dashboardData ? (
-                    <tr>
-                      <td colSpan={4} className="p-0">
-                        <AppLoadingState message="Loading recent activity..." />
-                      </td>
-                    </tr>
-                  ) : recentActivity.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="p-0">
-                        <AppEmptyState icon={Clock} message="No recent activity" />
-                      </td>
-                    </tr>
-                  ) : (
-                    recentActivity.map((item) => (
-                      <tr key={item.id} className={APP_UI.tableBodyRow}>
-                        <td className={APP_UI.tableCellStrong}>
-                          {item.activity}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-[#111111]">
-                          <div className="truncate font-medium">
-                            {item.actorName}
-                          </div>
-                          <div className="truncate text-[#6B7280]">
-                            @{item.actorUsername}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="inline-flex max-w-full truncate rounded-md border border-[#E5E7EB] bg-[#FAFAFA] px-2 py-0.5 text-[11px] font-medium text-[#111111]">
-                            {item.role}
-                          </span>
-                        </td>
-                        <td className={APP_UI.tableCell}>
-                          {formatDateTime(item.timestamp)}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          {/* Upcoming Collections */}
-          <section
-            aria-labelledby="upcoming-collections-heading"
-            className={APP_UI.sectionCard}
-          >
-            <div className={APP_UI.sectionCardHeader}>
-              <h2
-                id="upcoming-collections-heading"
-                className="text-sm font-semibold text-[#111111]"
-              >
-                Upcoming Collections
-              </h2>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className={APP_UI.table}>
-                <thead>
-                  <tr className={APP_UI.tableHeadRow}>
-                    <th scope="col" className={APP_UI.tableHeadCell}>
-                      Customer
-                    </th>
-                    <th scope="col" className={APP_UI.tableHeadCell}>
-                      Loan Ref
-                    </th>
-                    <th scope="col" className={APP_UI.tableHeadCell}>
-                      Due Date
-                    </th>
-                    <th scope="col" className={APP_UI.tableHeadCellRight}>
-                      Amount Due
-                    </th>
-                    <th scope="col" className={APP_UI.tableHeadCell}>
-                      Status
-                    </th>
+                ) : recentActivity.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="p-0">
+                      <AppEmptyState icon={Clock} message="No recent activity" />
+                    </td>
                   </tr>
-                </thead>
-                <tbody className={APP_UI.tableBody}>
-                  {isLoading && !dashboardData ? (
-                    <tr>
-                      <td colSpan={5} className="p-0">
-                        <AppLoadingState message="Loading upcoming collections..." />
+                ) : (
+                  recentActivity.map((item) => (
+                    <tr key={item.id} className={APP_UI.tableBodyRow}>
+                      <td className="px-5 py-3.5 align-middle font-medium text-[#111111]">
+                        {item.activity}
+                      </td>
+                      <td className="px-5 py-3.5 align-middle text-xs text-[#111111]">
+                        <div className="font-medium leading-snug">
+                          {item.actorName}
+                        </div>
+                        <div className="text-[#6B7280] leading-snug">
+                          @{item.actorUsername}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5 align-middle">
+                        <span className="inline-flex items-center rounded-md border border-[#E5E7EB] bg-[#FAFAFA] px-2.5 py-0.5 text-xs font-medium text-[#111111]">
+                          {item.role}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5 text-right align-middle tabular-nums text-[#4B5563]">
+                        {formatDateTime(item.timestamp)}
                       </td>
                     </tr>
-                  ) : upcomingCollections.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="p-0">
-                        <AppEmptyState
-                          icon={Inbox}
-                          message="No upcoming collections"
-                        />
-                      </td>
-                    </tr>
-                  ) : (
-                    upcomingCollections.map((item) => (
-                      <tr key={item.id} className={APP_UI.tableBodyRow}>
-                        <td className={APP_UI.tableCellStrong}>
-                          {item.customerName}
-                        </td>
-                        <td className="truncate px-4 py-3 font-mono text-xs text-[#4B5563]">
-                          {item.loanReference}
-                        </td>
-                        <td className={APP_UI.tableCell}>
-                          {formatDateOnly(item.dueDate)}
-                        </td>
-                        <td className={APP_UI.tableCellAmount}>
-                          {INR_FORMATTER.format(item.amountDue)}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="inline-flex max-w-full truncate rounded-md border border-[#E5E7EB] bg-[#FAFAFA] px-2 py-0.5 text-[11px] font-medium text-[#111111]">
-                            {item.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </div>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
       </div>
     </AdminLayout>
   )
