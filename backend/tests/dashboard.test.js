@@ -29,6 +29,7 @@ let baseUrl;
 let dbConn;
 
 let adminToken;
+let reviewerAdminToken;
 let managerToken;
 let collectorToken;
 let customerToken;
@@ -65,7 +66,7 @@ async function fetchDashboard() {
   return res.json();
 }
 
-async function createLoanInStatus(targetStatus, { creatorToken = managerToken, principal = '10000' } = {}) {
+async function createLoanInStatus(targetStatus, { creatorToken = adminToken, principal = '10000' } = {}) {
   const createRes = await fetch(`${baseUrl}/loans`, {
     method: 'POST',
     headers: {
@@ -102,7 +103,7 @@ async function createLoanInStatus(targetStatus, { creatorToken = managerToken, p
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
+        Authorization: `Bearer ${reviewerAdminToken}`,
       },
       body: JSON.stringify({ rejectionReason: 'Rejected for test verification' }),
     });
@@ -114,7 +115,7 @@ async function createLoanInStatus(targetStatus, { creatorToken = managerToken, p
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${adminToken}`,
+      Authorization: `Bearer ${reviewerAdminToken}`,
     },
     body: JSON.stringify({}),
   });
@@ -236,11 +237,21 @@ test.before(async () => {
     `SELECT id FROM master_payment_methods WHERE code = 'CASH' LIMIT 1`
   );
   cashMethodId = pm.id;
-
+await dbConn.query(
+  `INSERT INTO users (
+    staff_code, full_name, username, mobile_number,
+    email, password_hash, role, status
+  ) VALUES (
+    'STF-92004', 'Dash Reviewer', 'dash_admin_2',
+    '9876590005', 'dashadmin2@test.local', ?, 'Admin', 'Active'
+  )`,
+  [hash]
+);
   server = app.listen(0);
   baseUrl = `http://127.0.0.1:${server.address().port}/api`;
 
   adminToken = await loginAs('dash_admin');
+  reviewerAdminToken = await loginAs('dash_admin_2');
   managerToken = await loginAs('dash_mgr');
   collectorToken = await loginAs('dash_col');
   customerToken = await loginAs('dash_cust');
