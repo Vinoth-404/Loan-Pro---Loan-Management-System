@@ -1148,3 +1148,66 @@ test('4. Outstanding balance calculation across unpaid, partial, fully paid, fai
   ).loan;
   assert.equal(overpaidLoan.outstandingAmount, 0);
 });
+test('5. Admin can approve a loan created by the same Admin without automatic disbursement or activation', async () => {
+  const customerId = cleanupCustomerIds[0];
+  const { user: adminUser } = await loginAs(
+    'loan_admin',
+    'StrongPassword@123'
+  );
+
+  // Admin creates a loan
+  const createRes = await fetch(`${baseUrl}/loans`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      customerId,
+      loanTypeId,
+      principalAmount: '12000',
+      interestType: 'Flat',
+      interestTypeId: flatInterestId,
+      interestRate: '10',
+      interestRatePeriod: 'Yearly',
+      repaymentFrequencyId: monthlyFreqId,
+      loanTenure: 6,
+      numberOfInstallments: 6,
+      loanStartDate: '2026-09-01',
+      firstRepaymentDate: '2026-10-01',
+      preferredDisbursementMethodId: cashMethodId,
+      submitForApproval: true,
+    }),
+  });
+
+  assert.equal(createRes.status, 201);
+
+  const created = await createRes.json();
+  const loanId = created.loan.id;
+  cleanupLoanIds.push(loanId);
+
+  assert.equal(created.loan.status, 'Pending Approval');
+
+  // Same Admin approves their own loan
+  const approveRes = await fetch(`${baseUrl}/loans/${loanId}/approve`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ remarks: 'Admin self-approval test' }),
+  });
+
+  assert.equal(approveRes.status, 200);
+
+  const approved = await approveRes.json();
+
+  assert.equal(approved.loan.status, 'Approved');
+  assert.equal(Number(approved.loan.approvedById), Number(adminUser.id));
+  assert.ok(approved.loan.approvedAt);
+  assert.ok(approved.loan.termsLockedAt);
+
+  // Approval must not automatically disburse or activate the loan
+  assert.equal(approved.loan.disbursedAt, null);
+  assert.equal(approved.loan.activatedAt, null);
+});

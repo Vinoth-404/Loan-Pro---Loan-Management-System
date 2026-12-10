@@ -986,7 +986,10 @@ async function approveLoan({ loanId, payload, auth, ipAddress, userAgent }) {
       );
     }
 
-    if (Number(detail.loan.createdById) === Number(auth.userId)) {
+    if (
+      auth?.role !== 'Admin' &&
+      Number(detail.loan.createdById) === Number(auth.userId)
+    ) {
       throw new AppError(
         'Loan creator cannot approve their own loan. Another authorized Admin or Manager must review and approve it.',
         403

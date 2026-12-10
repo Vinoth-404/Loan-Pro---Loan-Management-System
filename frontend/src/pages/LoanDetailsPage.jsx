@@ -153,7 +153,9 @@ export default function LoanDetailsPage() {
   const auditLogs = detail?.auditLogs || []
 
   const isStaff = user?.role !== 'Customer'
-  const isCreator = Boolean(loan && user && Number(loan.createdById) === Number(user.id))
+  const isCreator = Boolean(
+    loan && user && user.role !== 'Admin' && Number(loan.createdById) === Number(user.id)
+  )
 
   const runDirectAction = async (fn, successTitle) => {
     if (busyAction) return
