@@ -98,7 +98,6 @@ function mapLoanDetailRow(row) {
     ...mapLoanSummaryRow(row),
     customerAccountStatus: row.customer_account_status || '',
     customerUserId: row.customer_user_id,
-    customerCollectorId: row.customer_collector_id || null,
     assignedCollectorMobile: row.collector_mobile || '',
     preferredDisbursementMethodId: row.preferred_disbursement_method_id || null,
     preferredDisbursementMethodName: row.preferred_method_name || '',
@@ -134,7 +133,6 @@ const LOAN_SELECT_SQL = `
   SELECT
     l.*,
     c.user_id AS customer_user_id,
-    c.assigned_collector_id AS customer_collector_id,
     c.customer_code,
     c.kyc_status AS customer_kyc_status,
     cu.full_name AS customer_name,
@@ -202,7 +200,7 @@ async function listLoans(
   const params = [];
 
   if (collectorUserId) {
-    conditions.push('COALESCE(l.assigned_collector_id, c.assigned_collector_id) = ?');
+    conditions.push('l.assigned_collector_id = ?');
     params.push(collectorUserId);
   }
 
@@ -230,11 +228,16 @@ async function listLoans(
   }
 
   if (assignedCollectorId && assignedCollectorId !== 'all') {
-    if (assignedCollectorId === 'unassigned') {
+    if (assignedCollectorId === 'assigned') {
+      conditions.push('l.assigned_collector_id IS NOT NULL');
+    } else if (assignedCollectorId === 'unassigned') {
       conditions.push('l.assigned_collector_id IS NULL');
     } else {
-      conditions.push('l.assigned_collector_id = ?');
-      params.push(Number(assignedCollectorId));
+      const parsedColId = Number(assignedCollectorId);
+      if (Number.isInteger(parsedColId) && parsedColId > 0) {
+        conditions.push('l.assigned_collector_id = ?');
+        params.push(parsedColId);
+      }
     }
   }
 
@@ -469,7 +472,9 @@ async function searchCustomersForLoan(
   const params = [];
 
   if (collectorUserId) {
-    conditions.push('c.assigned_collector_id = ?');
+    conditions.push(
+      'EXISTS (SELECT 1 FROM loans l WHERE l.customer_id = c.id AND l.assigned_collector_id = ?)'
+    );
     params.push(collectorUserId);
   }
 
@@ -486,14 +491,11 @@ async function searchCustomersForLoan(
        c.id,
        c.customer_code,
        c.kyc_status,
-       c.assigned_collector_id,
        u.full_name,
        u.mobile_number,
-       u.status AS account_status,
-       col.full_name AS collector_name
+       u.status AS account_status
      FROM customers c
      INNER JOIN users u ON c.user_id = u.id
-     LEFT JOIN users col ON c.assigned_collector_id = col.id
      WHERE ${conditions.join(' AND ')}
      ORDER BY c.id DESC
      LIMIT ?`,
@@ -507,8 +509,6 @@ async function searchCustomersForLoan(
     mobileNumber: r.mobile_number,
     kycStatus: r.kyc_status,
     accountStatus: r.account_status,
-    assignedCollectorId: r.assigned_collector_id || null,
-    assignedCollectorName: r.collector_name || '',
   }));
 }
 

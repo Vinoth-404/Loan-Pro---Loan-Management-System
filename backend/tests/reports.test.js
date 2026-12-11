@@ -47,6 +47,8 @@ let collectorBId;
 let customerToken;
 
 let loanTypeId;
+let flatInterestId;
+let monthlyFreqId;
 let cashPmId;
 let bankPmId;
 let bankAccId;
@@ -54,6 +56,7 @@ let cashAccId;
 let customer1Id;
 let customer2Id;
 let activeLoan1Id;
+let reportToday;
 
 async function loginAs(identifier, password = 'Strong@123') {
   const res = await fetch(`${baseUrl}/auth/login`, {
@@ -155,6 +158,8 @@ test.before(async () => {
   const [[monthlyFreq]] = await dbConn.query(
     "SELECT id FROM master_repayment_frequencies WHERE code = 'MONTHLY' LIMIT 1"
   );
+  flatInterestId = flatInt.id;
+  monthlyFreqId = monthlyFreq.id;
   const [[cashRow]] = await dbConn.query(
     "SELECT id FROM master_payment_methods WHERE code = 'CASH' LIMIT 1"
   );
@@ -210,6 +215,7 @@ test.before(async () => {
 
   // Deposit initial capital & add manual Income / Expense / Internal Transfer
   const today = getTodayYmd();
+  reportToday = today;
   await fetch(`${baseUrl}/accounts/deposit`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
@@ -316,6 +322,7 @@ test.before(async () => {
       numberOfInstallments: 2,
       loanStartDate: pastDue,
       firstRepaymentDate: pastDue,
+      assignedCollectorId: collectorAId,
       submitForApproval: true,
     }),
   });
@@ -385,6 +392,7 @@ test.before(async () => {
       numberOfInstallments: 2,
       loanStartDate: today,
       firstRepaymentDate: today,
+      assignedCollectorId: collectorBId,
       submitForApproval: true,
     }),
   });
@@ -605,4 +613,199 @@ test('2. Enforces RBAC, Collector scope boundaries, date presets, and Excel/PDF 
     method: 'POST',
     headers: { Authorization: `Bearer ${adminToken}` },
   });
+});
+
+test('3. Reports enforce loan-level assignment, preserve historical snapshots on reassignment, keep NULL snapshots Unassigned, and count distinct customers', async () => {
+  const today = reportToday;
+  const [todayY, todayM, todayD] = today.split('-').map(Number);
+  const pastDue = new Date(Date.UTC(todayY, todayM - 1, todayD - 2))
+    .toISOString()
+    .slice(0, 10);
+
+  // Create a second loan for Customer 1 assigned to Collector A (same customer, two loans for A)
+  const l3Res = await fetch(`${baseUrl}/loans`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      customerId: customer1Id,
+      loanTypeId,
+      principalAmount: '2000',
+      interestType: 'Flat',
+      interestTypeId: flatInterestId,
+      interestRate: '0',
+      interestRatePeriod: 'Monthly',
+      repaymentFrequencyId: monthlyFreqId,
+      loanTenure: 2,
+      numberOfInstallments: 2,
+      loanStartDate: pastDue,
+      firstRepaymentDate: pastDue,
+      assignedCollectorId: collectorAId,
+      submitForApproval: true,
+    }),
+  });
+  assert.equal(l3Res.status, 201);
+  const loan3Id = (await l3Res.json()).loan.id;
+  await fetch(`${baseUrl}/loans/${loan3Id}/approve`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  await fetch(`${baseUrl}/loans/${loan3Id}/disbursement-pending`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  await fetch(`${baseUrl}/loans/${loan3Id}/disburse`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      paymentMethodId: bankPmId,
+      transactionReference: 'REP-DISB-3',
+      disbursementDate: today,
+    }),
+  });
+  await fetch(`${baseUrl}/loans/${loan3Id}/activate`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+
+  // Assigned Customers metric must count DISTINCT customers (1 customer with 2 loans -> 1, not 2)
+  const perfDistinct = await (
+    await fetch(
+      `${baseUrl}/reports/collector-performance?collectorId=${collectorAId}`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    )
+  ).json();
+  assert.equal(perfDistinct.items[0].assignedCustomers, 1);
+  assert.equal(perfDistinct.items[0].assignedActiveLoans, 2);
+
+  // Create an Unassigned loan on Customer 1 (despite legacy customer collector A), record a payment (NULL snapshot), then assign to Collector B
+  const l4Res = await fetch(`${baseUrl}/loans`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      customerId: customer1Id,
+      loanTypeId,
+      principalAmount: '1000',
+      interestType: 'Flat',
+      interestTypeId: flatInterestId,
+      interestRate: '0',
+      interestRatePeriod: 'Monthly',
+      repaymentFrequencyId: monthlyFreqId,
+      loanTenure: 1,
+      numberOfInstallments: 1,
+      loanStartDate: pastDue,
+      firstRepaymentDate: today,
+      assignedCollectorId: null,
+      submitForApproval: true,
+    }),
+  });
+  assert.equal(l4Res.status, 201);
+  const loan4Id = (await l4Res.json()).loan.id;
+  await fetch(`${baseUrl}/loans/${loan4Id}/approve`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  await fetch(`${baseUrl}/loans/${loan4Id}/disbursement-pending`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  await fetch(`${baseUrl}/loans/${loan4Id}/disburse`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      paymentMethodId: bankPmId,
+      transactionReference: 'REP-DISB-4',
+      disbursementDate: today,
+    }),
+  });
+  const loan4Active = await (
+    await fetch(`${baseUrl}/loans/${loan4Id}/activate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  const loan4Code = loan4Active.loan.loanCode;
+
+  // Admin records payment while Loan 4 is Unassigned -> collector_id_snapshot = NULL
+  const payUnassigned = await fetch(`${baseUrl}/collections/payments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      scheduleId: loan4Active.schedule[0].id,
+      paymentAmount: '300',
+      paymentMethodId: cashPmId,
+      paymentDate: today,
+    }),
+  });
+  assert.equal(payUnassigned.status, 201);
+
+  // Reassign Loan 1 from Collector A -> Collector B, AND assign Loan 4 -> Collector B
+  await fetch(`${baseUrl}/loans/${activeLoan1Id}/collector`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ assignedCollectorId: collectorBId }),
+  });
+  await fetch(`${baseUrl}/loans/${loan4Id}/collector`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ assignedCollectorId: collectorBId }),
+  });
+
+  // Historical collection report keeps Loan 4's NULL snapshot as 'Unassigned' (no fallback to Loan 4's new Collector B)
+  const colRepAfter = await (
+    await fetch(`${baseUrl}/reports/collections?preset=today`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  const nullSnapRow = colRepAfter.items.find((r) => r.loanCode === loan4Code);
+  assert.ok(nullSnapRow);
+  assert.equal(nullSnapRow.collectorName, 'Unassigned');
+
+  // Historical performance keeps Loan 1's earlier 2200 payment under Collector A, and Collector B has 0 collected
+  const perfAAfter = await (
+    await fetch(
+      `${baseUrl}/reports/collector-performance?collectorId=${collectorAId}`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    )
+  ).json();
+  assert.equal(perfAAfter.items[0].totalAmountCollected, 2200);
+  assert.equal(perfAAfter.items[0].assignedActiveLoans, 1);
+
+  const perfBAfter = await (
+    await fetch(
+      `${baseUrl}/reports/collector-performance?collectorId=${collectorBId}`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    )
+  ).json();
+  assert.equal(perfBAfter.items[0].totalAmountCollected, 0);
+  assert.equal(perfBAfter.items[0].assignedCustomers, 2); // Customer 1 (via Loan 1 & Loan 4 -> distinct 1) + Customer 2 (via Loan 2) = 2
+
+  // Loan Report collector filter uses loans.assigned_collector_id
+  const loanRepColB = await (
+    await fetch(`${baseUrl}/reports/loans?collectorId=${collectorBId}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  assert.equal(loanRepColB.summary.totalLoans, 3);
+  assert.ok(loanRepColB.items.some((r) => r.loanCode === loan4Code));
 });

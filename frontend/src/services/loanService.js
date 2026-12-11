@@ -111,3 +111,8 @@ export async function applyLoanCorrection(loanId, payload) {
   const { data } = await api.post(`/loans/${loanId}/correction`, payload)
   return data
 }
+
+export async function assignLoanCollector(loanId, payload) {
+  const { data } = await api.patch(`/loans/${loanId}/collector`, payload)
+  return data
+}

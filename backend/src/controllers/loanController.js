@@ -225,6 +225,23 @@ async function applyCorrection(req, res) {
   });
 }
 
+async function assignCollector(req, res) {
+  const data = await loanService.assignLoanCollector({
+    loanId: req.params.id,
+    assignedCollectorId: req.body?.assignedCollectorId,
+    remarks: req.body?.remarks,
+    auth: req.auth,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.status(200).json({
+    message: data.loan.assignedCollectorName
+      ? `Collector "${data.loan.assignedCollectorName}" assigned to "${data.loan.loanCode}".`
+      : `Collector assignment removed for "${data.loan.loanCode}".`,
+    ...data,
+  });
+}
+
 module.exports = {
   getMeta,
   searchCustomers,
@@ -233,6 +250,7 @@ module.exports = {
   getLoanDetails,
   createLoan,
   updateLoanDraft,
+  assignCollector,
   submitLoan,
   approveLoan,
   rejectLoan,

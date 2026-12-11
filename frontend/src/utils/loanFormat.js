@@ -198,3 +198,36 @@ export function readFileAsUploadPayload(file) {
     reader.readAsDataURL(file)
   })
 }
+
+const TERMINAL_LOAN_STATUSES = new Set(['Rejected', 'Cancelled', 'Closed'])
+
+/**
+ * Merges a loan detail payload from an API mutation into existing page state.
+ * Uses newly returned actorPermissions when present and preserves previously
+ * loaded permissions when omitted by mutation endpoints.
+ */
+export function mergeLoanDetailState(previousDetail, nextResponse) {
+  if (!nextResponse || typeof nextResponse !== 'object') {
+    return previousDetail
+  }
+
+  const nextActorPermissions =
+    nextResponse.actorPermissions !== undefined &&
+    nextResponse.actorPermissions !== null
+      ? nextResponse.actorPermissions
+      : previousDetail?.actorPermissions
+
+  return nextActorPermissions !== undefined
+    ? { ...nextResponse, actorPermissions: nextActorPermissions }
+    : nextResponse
+}
+
+/**
+ * Returns true when the Manage Collector action should be shown for the current
+ * loan detail state and permissions.
+ */
+export function canManageLoanCollector(detail) {
+  if (!detail?.loan) return false
+  if (!detail?.actorPermissions?.canManageCollector) return false
+  return !TERMINAL_LOAN_STATUSES.has(detail.loan.status)
+}

@@ -1,10 +1,8 @@
 const { pool } = require('../config/db');
 const { formatDateOnly } = require('./loanModel');
 
-const EFFECTIVE_LOAN_COLLECTOR_EXPR =
-  'COALESCE(l.assigned_collector_id, c.assigned_collector_id)';
-const EFFECTIVE_COLLECTION_COLLECTOR_EXPR =
-  'COALESCE(col.collector_id_snapshot, l.assigned_collector_id, c.assigned_collector_id)';
+const EFFECTIVE_LOAN_COLLECTOR_EXPR = 'l.assigned_collector_id';
+const EFFECTIVE_COLLECTION_COLLECTOR_EXPR = 'col.collector_id_snapshot';
 
 async function getLoanReportData(
   {
@@ -12,6 +10,8 @@ async function getLoanReportData(
     dateTo = '',
     loanTypeId = 'all',
     status = 'all',
+    collectorId = 'all',
+    scopeCollectorId = null,
     page = 1,
     limit = 20,
   },
@@ -23,6 +23,23 @@ async function getLoanReportData(
 
   const whereParts = [];
   const params = [];
+
+  if (scopeCollectorId) {
+    whereParts.push(`${EFFECTIVE_LOAN_COLLECTOR_EXPR} = ?`);
+    params.push(Number(scopeCollectorId));
+  } else if (collectorId && collectorId !== 'all') {
+    if (collectorId === 'unassigned') {
+      whereParts.push(`${EFFECTIVE_LOAN_COLLECTOR_EXPR} IS NULL`);
+    } else if (collectorId === 'assigned') {
+      whereParts.push(`${EFFECTIVE_LOAN_COLLECTOR_EXPR} IS NOT NULL`);
+    } else {
+      const parsedCol = Number(collectorId);
+      if (Number.isInteger(parsedCol) && parsedCol > 0) {
+        whereParts.push(`${EFFECTIVE_LOAN_COLLECTOR_EXPR} = ?`);
+        params.push(parsedCol);
+      }
+    }
+  }
 
   if (dateFrom) {
     whereParts.push('COALESCE(ld.disbursement_date, l.loan_start_date) >= ?');
@@ -49,6 +66,7 @@ async function getLoanReportData(
     INNER JOIN customers c ON l.customer_id = c.id
     INNER JOIN users cu ON c.user_id = cu.id
     INNER JOIN master_loan_types mlt ON l.loan_type_id = mlt.id
+    LEFT JOIN users col_u ON l.assigned_collector_id = col_u.id
     LEFT JOIN loan_disbursements ld ON ld.loan_id = l.id
     LEFT JOIN (
       SELECT loan_id, COALESCE(SUM(principal_paid), 0) AS principal_paid_total
@@ -77,6 +95,8 @@ async function getLoanReportData(
        cu.full_name AS customer_name,
        mlt.name AS loan_type_name,
        l.principal_amount,
+       l.assigned_collector_id,
+       col_u.full_name AS assigned_collector_name,
        COALESCE(ld.disbursement_date, DATE(l.disbursed_at)) AS disbursed_date,
        l.status,
        l.outstanding_amount
@@ -87,9 +107,12 @@ async function getLoanReportData(
     [...params, safeLimit, offset]
   );
 
-  const [[loanTypesRows]] = await Promise.all([
+  const [[loanTypesRows], [collectorRows]] = await Promise.all([
     conn.query(
       'SELECT id, name FROM master_loan_types ORDER BY is_active DESC, name ASC'
+    ),
+    conn.query(
+      `SELECT id, full_name FROM users WHERE role = 'Collector' ORDER BY status ASC, full_name ASC`
     ),
   ]);
 
@@ -112,9 +135,14 @@ async function getLoanReportData(
       disbursedDate: r.disbursed_date ? formatDateOnly(r.disbursed_date) : '',
       loanStatus: r.status,
       outstandingBalance: Number(r.outstanding_amount || 0),
+      assignedCollectorId: r.assigned_collector_id || null,
+      assignedCollectorName: r.assigned_collector_name || 'Unassigned',
     })),
     metadata: {
       loanTypes: loanTypesRows.map((lt) => ({ id: lt.id, name: lt.name })),
+      collectors: scopeCollectorId
+        ? []
+        : collectorRows.map((c) => ({ id: c.id, fullName: c.full_name })),
     },
     pagination: {
       page: safePage,
@@ -145,7 +173,9 @@ async function getCollectionReportData(
   const effCollectorFilter = scopeCollectorId
     ? Number(scopeCollectorId)
     : collectorId && collectorId !== 'all'
-      ? Number(collectorId)
+      ? collectorId === 'unassigned'
+        ? 'unassigned'
+        : Number(collectorId)
       : null;
 
   // Schedule due / pending calculation within date window
@@ -169,7 +199,9 @@ async function getCollectionReportData(
     );
     schedParams.push(frequency.toUpperCase());
   }
-  if (effCollectorFilter) {
+  if (effCollectorFilter === 'unassigned') {
+    schedWhere.push(`${EFFECTIVE_LOAN_COLLECTOR_EXPR} IS NULL`);
+  } else if (effCollectorFilter) {
     schedWhere.push(`${EFFECTIVE_LOAN_COLLECTOR_EXPR} = ?`);
     schedParams.push(effCollectorFilter);
   }
@@ -214,7 +246,9 @@ async function getCollectionReportData(
     );
     colParams.push(frequency.toUpperCase());
   }
-  if (effCollectorFilter) {
+  if (effCollectorFilter === 'unassigned') {
+    colWhere.push(`${EFFECTIVE_COLLECTION_COLLECTOR_EXPR} IS NULL`);
+  } else if (effCollectorFilter) {
     colWhere.push(`${EFFECTIVE_COLLECTION_COLLECTOR_EXPR} = ?`);
     colParams.push(effCollectorFilter);
   }
@@ -320,7 +354,9 @@ async function getPendingOverdueReportData(
   const effCollectorFilter = scopeCollectorId
     ? Number(scopeCollectorId)
     : collectorId && collectorId !== 'all'
-      ? Number(collectorId)
+      ? collectorId === 'unassigned'
+        ? 'unassigned'
+        : Number(collectorId)
       : null;
 
   const baseWhere = ["l.status = 'Active'", 's.remaining_amount > 0'];
@@ -334,7 +370,9 @@ async function getPendingOverdueReportData(
     baseWhere.push('s.due_date <= ?');
     baseParams.push(dateTo);
   }
-  if (effCollectorFilter) {
+  if (effCollectorFilter === 'unassigned') {
+    baseWhere.push(`${EFFECTIVE_LOAN_COLLECTOR_EXPR} IS NULL`);
+  } else if (effCollectorFilter) {
     baseWhere.push(`${EFFECTIVE_LOAN_COLLECTOR_EXPR} = ?`);
     baseParams.push(effCollectorFilter);
   }
@@ -781,14 +819,23 @@ async function getCustomerReportData(
   const params = [];
 
   if (scopeCollectorId) {
-    whereParts.push('c.assigned_collector_id = ?');
+    whereParts.push(
+      'EXISTS (SELECT 1 FROM loans cl WHERE cl.customer_id = c.id AND cl.assigned_collector_id = ?)'
+    );
     params.push(Number(scopeCollectorId));
   } else if (collectorId && collectorId !== 'all') {
     if (collectorId === 'unassigned') {
-      whereParts.push('c.assigned_collector_id IS NULL');
+      whereParts.push(
+        'NOT EXISTS (SELECT 1 FROM loans cl WHERE cl.customer_id = c.id AND cl.assigned_collector_id IS NOT NULL)'
+      );
     } else {
-      whereParts.push('c.assigned_collector_id = ?');
-      params.push(Number(collectorId));
+      const parsedCollectorId = Number(collectorId);
+      if (Number.isInteger(parsedCollectorId) && parsedCollectorId > 0) {
+        whereParts.push(
+          'EXISTS (SELECT 1 FROM loans cl WHERE cl.customer_id = c.id AND cl.assigned_collector_id = ?)'
+        );
+        params.push(parsedCollectorId);
+      }
     }
   }
 
@@ -961,8 +1008,8 @@ async function getCollectorPerformanceReportData(
        COALESCE(ss.overdue_collection, 0) AS overdue_collection
      FROM users u
      LEFT JOIN (
-       SELECT assigned_collector_id AS collector_id, COUNT(*) AS assigned_customers
-       FROM customers
+       SELECT assigned_collector_id AS collector_id, COUNT(DISTINCT customer_id) AS assigned_customers
+       FROM loans
        WHERE assigned_collector_id IS NOT NULL
        GROUP BY assigned_collector_id
      ) cs ON cs.collector_id = u.id

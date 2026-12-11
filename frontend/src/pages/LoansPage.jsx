@@ -263,6 +263,7 @@ export default function LoansPage() {
               className={APP_UI.filterSelectAuto}
             >
               <option value="all">All Collectors</option>
+              <option value="assigned">Assigned</option>
               <option value="unassigned">Unassigned</option>
               {(metadata.collectors || []).map((col) => (
                 <option key={col.id} value={col.id}>
@@ -287,18 +288,19 @@ export default function LoansPage() {
         {/* Loan Records Table */}
         <section className={APP_UI.sectionCard}>
           <div className="w-full overflow-x-auto">
-            <table className="w-full min-w-[1260px] table-fixed border-collapse text-center">
+            <table className="w-full min-w-[1380px] table-fixed border-collapse text-center">
               <colgroup>
-                <col className="w-[17%]" />
-                <col className="w-[9.5%]" />
-                <col className="w-[11%]" />
-                <col className="w-[11%]" />
-                <col className="w-[10%]" />
-                <col className="w-[11.5%]" />
-                <col className="w-[11.5%]" />
+                <col className="w-[14%]" />
+                <col className="w-[8%]" />
                 <col className="w-[9%]" />
-                <col className="w-[10%]" />
+                <col className="w-[11%]" />
+                <col className="w-[9%]" />
+                <col className="w-[8%]" />
                 <col className="w-[9.5%]" />
+                <col className="w-[9.5%]" />
+                <col className="w-[7%]" />
+                <col className="w-[8%]" />
+                <col className="w-[7%]" />
               </colgroup>
               <thead>
                 <tr className={APP_UI.tableHeadRow}>
@@ -310,6 +312,9 @@ export default function LoansPage() {
                   </th>
                   <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
                     Loan Type
+                  </th>
+                  <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                    Assigned Collector
                   </th>
                   <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
                     Loan Amount
@@ -337,13 +342,13 @@ export default function LoansPage() {
               <tbody className={APP_UI.tableBody}>
                 {isLoading ? (
                   <tr>
-                    <td colSpan={10} className="p-0">
+                    <td colSpan={11} className="p-0">
                       <AppLoadingState message="Loading loans..." />
                     </td>
                   </tr>
                 ) : loans.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="p-0">
+                    <td colSpan={11} className="p-0">
                       <AppEmptyState
                         icon={Wallet}
                         message="No loan records found"
@@ -367,6 +372,11 @@ export default function LoansPage() {
                       <td className="px-4 py-3 text-center align-middle text-[#4B5563]">
                         <span className="inline-block leading-snug">
                           {loan.loanTypeName}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-center align-middle text-[#4B5563]">
+                        <span className="inline-block leading-snug">
+                          {loan.assignedCollectorName || 'Unassigned'}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-center align-middle font-semibold tabular-nums text-[#111111]">

@@ -26,6 +26,7 @@ import {
   AuthorizedCorrectionModal,
   DisburseLoanModal,
   FilePreviewModal,
+  ManageCollectorModal,
   ReasonActionModal,
 } from '../components/loans/LoanActionModals'
 import LoanFormModal from '../components/loans/LoanFormModal'
@@ -40,6 +41,7 @@ import {
   addLoanCollateral,
   applyLoanCorrection,
   approveLoan,
+  assignLoanCollector,
   cancelLoan,
   disburseLoan,
   fetchCollateralFileBlob,
@@ -53,12 +55,14 @@ import {
   verifyLoanCollateral,
 } from '../services/loanService'
 import {
+  canManageLoanCollector,
   formatLoanDate,
   formatLoanDateTime,
   getCurrencySymbol,
   getLoanStatusBadgeClass,
   getScheduleStatusBadgeClass,
   INR_FORMATTER,
+  mergeLoanDetailState,
 } from '../utils/loanFormat'
 
 function DetailItem({ label, value }) {
@@ -98,6 +102,10 @@ export default function LoanDetailsPage() {
   const [disburseSeq, setDisburseSeq] = useState({ open: false, seq: 0 })
   const [collateralSeq, setCollateralSeq] = useState({ open: false, seq: 0 })
   const [correctionSeq, setCorrectionSeq] = useState({ open: false, seq: 0 })
+  const [manageCollectorSeq, setManageCollectorSeq] = useState({
+    open: false,
+    seq: 0,
+  })
   const [collectSeq, setCollectSeq] = useState({ open: false, row: null, seq: 0 })
   const [paymentReceipt, setPaymentReceipt] = useState(null)
 
@@ -153,9 +161,14 @@ export default function LoanDetailsPage() {
   const auditLogs = detail?.auditLogs || []
 
   const isStaff = user?.role !== 'Customer'
+  const canManageCollector = canManageLoanCollector(detail)
   const isCreator = Boolean(
     loan && user && user.role !== 'Admin' && Number(loan.createdById) === Number(user.id)
   )
+
+  const applyLoanDetailUpdate = (nextResponse) => {
+    setDetail((prev) => mergeLoanDetailState(prev, nextResponse))
+  }
 
   const runDirectAction = async (fn, successTitle) => {
     if (busyAction) return
@@ -163,7 +176,7 @@ export default function LoanDetailsPage() {
     setErrorMessage('')
     try {
       const response = await fn()
-      setDetail(response)
+      applyLoanDetailUpdate(response)
       setActionBanner({
         tone: 'info',
         title: successTitle,
@@ -455,6 +468,23 @@ export default function LoanDetailsPage() {
                       >
                         <Ban className="h-3.5 w-3.5" aria-hidden="true" />
                         Cancel Loan
+                      </button>
+                    ) : null}
+
+                    {canManageCollector ? (
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() =>
+                          setManageCollectorSeq((p) => ({
+                            open: true,
+                            seq: p.seq + 1,
+                          }))
+                        }
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#111111] hover:border-[#111111]"
+                      >
+                        <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        Manage Collector
                       </button>
                     ) : null}
 
@@ -758,7 +788,24 @@ export default function LoanDetailsPage() {
                               {revealedGuarantorIds[g.id] && g.idNumberDecrypted
                                 ? g.idNumberDecrypted
                                 : g.idNumberMasked}
-                              {user?.role === 'Admin' && g.idNumberDecrypted ? (
+                              {canManageCollector ? (
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() =>
+                          setManageCollectorSeq((p) => ({
+                            open: true,
+                            seq: p.seq + 1,
+                          }))
+                        }
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#111111] hover:border-[#111111]"
+                      >
+                        <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        Manage Collector
+                      </button>
+                    ) : null}
+
+                    {user?.role === 'Admin' && g.idNumberDecrypted ? (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1089,7 +1136,7 @@ export default function LoanDetailsPage() {
           onClose={() => setEditSeq((p) => ({ ...p, open: false }))}
           onSave={async (payload) => {
             const response = await updateLoanDraft(loan.id, payload)
-            setDetail(response)
+            applyLoanDetailUpdate(response)
             setEditSeq((p) => ({ ...p, open: false }))
             setActionBanner({
               tone: 'info',
@@ -1111,7 +1158,7 @@ export default function LoanDetailsPage() {
           onClose={() => setRejectSeq((p) => ({ ...p, open: false }))}
           onConfirm={async (reason) => {
             const response = await rejectLoan(loan.id, reason)
-            setDetail(response)
+            applyLoanDetailUpdate(response)
             setRejectSeq((p) => ({ ...p, open: false }))
             setActionBanner({
               tone: 'info',
@@ -1133,7 +1180,7 @@ export default function LoanDetailsPage() {
           onClose={() => setCancelSeq((p) => ({ ...p, open: false }))}
           onConfirm={async (reason) => {
             const response = await cancelLoan(loan.id, reason)
-            setDetail(response)
+            applyLoanDetailUpdate(response)
             setCancelSeq((p) => ({ ...p, open: false }))
             setActionBanner({
               tone: 'info',
@@ -1153,7 +1200,7 @@ export default function LoanDetailsPage() {
           onClose={() => setDisburseSeq((p) => ({ ...p, open: false }))}
           onConfirm={async (payload) => {
             const response = await disburseLoan(loan.id, payload)
-            setDetail(response)
+            applyLoanDetailUpdate(response)
             setDisburseSeq((p) => ({ ...p, open: false }))
             setActionBanner({
               tone: 'info',
@@ -1171,11 +1218,33 @@ export default function LoanDetailsPage() {
           onClose={() => setCollateralSeq((p) => ({ ...p, open: false }))}
           onConfirm={async (payload) => {
             const response = await addLoanCollateral(loan.id, payload)
-            setDetail(response)
+            applyLoanDetailUpdate(response)
             setCollateralSeq((p) => ({ ...p, open: false }))
             setActionBanner({
               tone: 'info',
               title: 'Collateral added',
+              message: response.message,
+            })
+          }}
+        />
+      ) : null}
+
+      {manageCollectorSeq.open && loan ? (
+        <ManageCollectorModal
+          key={manageCollectorSeq.seq}
+          isOpen
+          loan={loan}
+          collectors={metadata?.collectors || []}
+          onClose={() =>
+            setManageCollectorSeq((p) => ({ ...p, open: false }))
+          }
+          onConfirm={async (payload) => {
+            const response = await assignLoanCollector(loan.id, payload)
+            applyLoanDetailUpdate(response)
+            setManageCollectorSeq((p) => ({ ...p, open: false }))
+            setActionBanner({
+              tone: 'info',
+              title: 'Collector Updated',
               message: response.message,
             })
           }}
@@ -1191,7 +1260,7 @@ export default function LoanDetailsPage() {
           onClose={() => setCorrectionSeq((p) => ({ ...p, open: false }))}
           onConfirm={async (payload) => {
             const response = await applyLoanCorrection(loan.id, payload)
-            setDetail(response)
+            applyLoanDetailUpdate(response)
             setCorrectionSeq((p) => ({ ...p, open: false }))
             setActionBanner({
               tone: 'info',
@@ -1232,7 +1301,7 @@ export default function LoanDetailsPage() {
               setPaymentReceipt(response.receipt)
             }
             const fresh = await getLoanDetails(loanId)
-            setDetail(fresh)
+            applyLoanDetailUpdate(fresh)
           }}
         />
       ) : null}

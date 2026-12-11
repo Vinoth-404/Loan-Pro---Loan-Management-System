@@ -3,6 +3,7 @@ const { pool } = require('../config/db');
 const accountModel = require('../models/accountModel');
 const customerModel = require('../models/customerModel');
 const loanModel = require('../models/loanModel');
+const rolePermissionModel = require('../models/rolePermissionModel');
 const systemSettingsModel = require('../models/systemSettingsModel');
 const {
   encryptDocumentNumber,
@@ -59,6 +60,50 @@ function getTodayYmd() {
   return `${y}-${m}-${d}`;
 }
 
+const COLLECTOR_EDIT_ALLOWED_STATUSES = new Set([
+  'Draft',
+  'Pending Approval',
+  'Approved',
+  'Disbursement Pending',
+  'Disbursed',
+  'Active',
+]);
+
+async function resolveCollectorUser(rawCollectorId, conn = pool) {
+  if (rawCollectorId === undefined || rawCollectorId === null || rawCollectorId === '') {
+    return null;
+  }
+  const collectorId = parsePositiveId(rawCollectorId, 'Collector');
+  const [[row]] = await conn.query(
+    `SELECT id, full_name, username, role, status
+     FROM users
+     WHERE id = ?
+     LIMIT 1`,
+    [collectorId]
+  );
+  if (!row) {
+    throw new AppError('Selected Collector does not exist.', 400);
+  }
+  if (row.role !== 'Collector') {
+    throw new AppError(
+      'Only active users with the Collector role can be assigned to a loan.',
+      400
+    );
+  }
+  if (row.status !== 'Active') {
+    throw new AppError(
+      `Collector "${row.full_name}" is ${row.status.toLowerCase()} and cannot be assigned.`,
+      400
+    );
+  }
+  return {
+    id: row.id,
+    fullName: row.full_name,
+    username: row.username,
+    role: row.role,
+  };
+}
+
 function assertLoanAccessScope(detail, auth) {
   if (!auth) {
     throw new AppError('Authentication required.', 401);
@@ -77,11 +122,10 @@ function assertLoanAccessScope(detail, auth) {
 
   if (auth.role === 'Collector') {
     const uid = Number(auth.userId);
-    const effectiveCollectorId =
-      detail.loan.assignedCollectorId || detail.loan.customerCollectorId || null;
-    if (Number(effectiveCollectorId) !== uid) {
+    const effectiveCollectorId = detail.loan.assignedCollectorId || null;
+    if (!effectiveCollectorId || Number(effectiveCollectorId) !== uid) {
       throw new AppError(
-        'Access denied. This loan belongs to a customer not assigned to you.',
+        'Access denied. This loan is not assigned to you.',
         403
       );
     }
@@ -504,6 +548,20 @@ async function getLoanList({ query, auth }) {
   };
 }
 
+async function buildLoanActorPermissions(auth) {
+  if (!auth) {
+    return { canManageCollector: false };
+  }
+  const canManageCollector =
+    auth.role === 'Admin' ||
+    (auth.role !== 'Customer' &&
+      auth.role !== 'Collector' &&
+      (await rolePermissionModel.hasRolePermission(auth.role, 'loans.edit')));
+  return {
+    canManageCollector: Boolean(canManageCollector),
+  };
+}
+
 async function getLoanDetails({ loanId, auth }) {
   const parsedId = parsePositiveId(loanId, 'Loan ID');
   const detail = await loanModel.findLoanById(parsedId, {
@@ -513,7 +571,10 @@ async function getLoanDetails({ loanId, auth }) {
     throw new AppError('Loan record not found.', 404);
   }
   assertLoanAccessScope(detail, auth);
-  return detail;
+  return {
+    ...detail,
+    actorPermissions: await buildLoanActorPermissions(auth),
+  };
 }
 
 async function createLoan({ payload, auth, ipAddress, userAgent }) {
@@ -542,15 +603,35 @@ async function createLoan({ payload, auth, ipAddress, userAgent }) {
       );
     }
 
-    if (
-      auth.role === 'Collector' &&
-      Number(customer.assignedCollectorId) !== Number(auth.userId)
-    ) {
-      throw new AppError(
-        'Access denied. You can only create loans for customers assigned to you.',
-        403
+    if (auth.role === 'Collector') {
+      const [[hasAssignedLoan]] = await conn.query(
+        `SELECT 1 FROM loans WHERE customer_id = ? AND assigned_collector_id = ? LIMIT 1`,
+        [customerId, auth.userId]
       );
+      if (!hasAssignedLoan) {
+        throw new AppError(
+          'Access denied. You can only create loans for customers with loans assigned to you.',
+          403
+        );
+      }
+      if (
+        payload?.assignedCollectorId !== undefined &&
+        payload?.assignedCollectorId !== null &&
+        payload?.assignedCollectorId !== '' &&
+        Number(payload.assignedCollectorId) !== Number(auth.userId)
+      ) {
+        throw new AppError(
+          'Access denied. Collectors cannot assign loans to other collectors.',
+          403
+        );
+      }
     }
+
+    const selectedCollector = await resolveCollectorUser(
+      payload?.assignedCollectorId,
+      conn
+    );
+    const assignedCollectorId = selectedCollector ? selectedCollector.id : null;
 
     const loanConfig = await systemSettingsModel.getLoanConfiguration(conn);
     const terms = await resolveLoanTermsMasterData(payload, conn);
@@ -603,7 +684,7 @@ async function createLoan({ payload, auth, ipAddress, userAgent }) {
         loanTypeId: terms.loanTypeId,
         interestTypeId: terms.interestTypeId,
         repaymentFrequencyId: terms.repaymentFrequencyId,
-        assignedCollectorId: customer.assignedCollectorId || null,
+        assignedCollectorId,
         preferredDisbursementMethodId: terms.preferredDisbursementMethodId,
         principalAmountDecimal: calc.principalAmountDecimal,
         interestType: calc.interestType,
@@ -681,6 +762,7 @@ async function createLoan({ payload, auth, ipAddress, userAgent }) {
           interestRatePeriod: calc.interestRatePeriod,
           numberOfInstallments: calc.numberOfInstallments,
           totalPayable: calc.totalPayable,
+          assignedCollectorId,
         },
         ipAddress,
         userAgent,
@@ -740,6 +822,83 @@ async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) 
       );
     }
 
+    const hasCollectorField = Object.prototype.hasOwnProperty.call(
+      payload || {},
+      'assignedCollectorId'
+    );
+    const termFieldKeys = [
+      'loanTypeId',
+      'interestType',
+      'interestTypeId',
+      'repaymentFrequencyId',
+      'principalAmount',
+      'interestRate',
+      'interestRatePeriod',
+      'loanTenure',
+      'numberOfInstallments',
+      'loanStartDate',
+      'firstRepaymentDate',
+      'processingFeeType',
+      'processingFeeRate',
+      'lateFeeType',
+      'lateFeeValue',
+      'preferredDisbursementMethodId',
+      'guarantor',
+      'collaterals',
+    ];
+    const hasTermFields = termFieldKeys.some(
+      (k) => payload && Object.prototype.hasOwnProperty.call(payload, k)
+    );
+
+    if (hasCollectorField && !hasTermFields) {
+      const nextCollector = await resolveCollectorUser(
+        payload.assignedCollectorId,
+        conn
+      );
+      const nextCollectorId = nextCollector ? nextCollector.id : null;
+      const prevCollectorId = detail.loan.assignedCollectorId || null;
+
+      await conn.query(
+        `UPDATE loans
+         SET assigned_collector_id = ?,
+             updated_by = ?
+         WHERE id = ?`,
+        [nextCollectorId, auth.userId, parsedId]
+      );
+
+      if (Number(prevCollectorId || 0) !== Number(nextCollectorId || 0)) {
+        await loanModel.insertAuditLog(
+          {
+            loanId: parsedId,
+            actorUserId: auth.userId,
+            eventType: 'LOAN_COLLECTOR_UPDATED',
+            previousStatus: detail.loan.status,
+            nextStatus: detail.loan.status,
+            summary: nextCollector
+              ? `Collector for ${detail.loan.loanCode} updated to ${nextCollector.fullName}.`
+              : `Collector assignment removed for ${detail.loan.loanCode} (Unassigned).`,
+            details: {
+              previousCollectorId: prevCollectorId,
+              previousCollectorName: detail.loan.assignedCollectorName || null,
+              newCollectorId: nextCollectorId,
+              newCollectorName: nextCollector ? nextCollector.fullName : null,
+            },
+            ipAddress,
+            userAgent,
+          },
+          conn
+        );
+      }
+
+      await conn.commit();
+      return {
+        ...(await loanModel.findLoanById(parsedId, {
+          includeDecryptedGuarantor: auth?.role === 'Admin',
+        })),
+        actorPermissions: await buildLoanActorPermissions(auth),
+      };
+    }
+
     const loanConfig = await systemSettingsModel.getLoanConfiguration(conn);
     const terms = await resolveLoanTermsMasterData(payload, conn);
 
@@ -774,12 +933,22 @@ async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) 
       conn
     );
     const collaterals = validateCollateralEntries(payload?.collaterals);
+    const nextCollector = hasCollectorField
+      ? await resolveCollectorUser(payload.assignedCollectorId, conn)
+      : null;
+    const nextAssignedCollectorId = hasCollectorField
+      ? nextCollector
+        ? nextCollector.id
+        : null
+      : detail.loan.assignedCollectorId || null;
+    const prevAssignedCollectorId = detail.loan.assignedCollectorId || null;
 
     await conn.query(
       `UPDATE loans
        SET loan_type_id = ?,
            interest_type_id = ?,
            repayment_frequency_id = ?,
+           assigned_collector_id = ?,
            preferred_disbursement_method_id = ?,
            principal_amount = ?,
            interest_calculation_type = ?,
@@ -807,6 +976,7 @@ async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) 
         terms.loanTypeId,
         terms.interestTypeId,
         terms.repaymentFrequencyId,
+        nextAssignedCollectorId,
         terms.preferredDisbursementMethodId,
         calc.principalAmountDecimal,
         calc.interestType,
@@ -862,6 +1032,30 @@ async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) 
           verificationStatus: col.verificationStatus,
         },
         auth.userId,
+        conn
+      );
+    }
+
+    if (Number(prevAssignedCollectorId || 0) !== Number(nextAssignedCollectorId || 0)) {
+      await loanModel.insertAuditLog(
+        {
+          loanId: parsedId,
+          actorUserId: auth.userId,
+          eventType: 'LOAN_COLLECTOR_UPDATED',
+          previousStatus: detail.loan.status,
+          nextStatus: detail.loan.status,
+          summary: nextCollector
+            ? `Collector for ${detail.loan.loanCode} updated to ${nextCollector.fullName}.`
+            : `Collector assignment removed for ${detail.loan.loanCode} (Unassigned).`,
+          details: {
+            previousCollectorId: prevAssignedCollectorId,
+            previousCollectorName: detail.loan.assignedCollectorName || null,
+            newCollectorId: nextAssignedCollectorId,
+            newCollectorName: nextCollector ? nextCollector.fullName : null,
+          },
+          ipAddress,
+          userAgent,
+        },
         conn
       );
     }
@@ -1738,19 +1932,11 @@ async function applyAuthorizedCorrection({
     const changes = {};
 
     if (payload?.assignedCollectorId !== undefined) {
-      const collectorId =
-        payload.assignedCollectorId === null || payload.assignedCollectorId === ''
-          ? null
-          : parsePositiveId(payload.assignedCollectorId, 'Collector');
-      if (collectorId) {
-        const [[colRow]] = await conn.query(
-          `SELECT id FROM users WHERE id = ? AND role = 'Collector' AND status = 'Active' LIMIT 1`,
-          [collectorId]
-        );
-        if (!colRow) {
-          throw new AppError('Selected Collector is invalid or inactive.', 400);
-        }
-      }
+      const nextCollector = await resolveCollectorUser(
+        payload.assignedCollectorId,
+        conn
+      );
+      const collectorId = nextCollector ? nextCollector.id : null;
       updates.push('assigned_collector_id = ?');
       params.push(collectorId);
       changes.assignedCollectorId = {
@@ -1806,7 +1992,110 @@ async function applyAuthorizedCorrection({
   }
 }
 
+async function assignLoanCollector({
+  loanId,
+  assignedCollectorId,
+  remarks = '',
+  auth,
+  ipAddress,
+  userAgent,
+}) {
+  if (!auth) {
+    throw new AppError('Authentication required.', 401);
+  }
+  if (auth.role === 'Customer' || auth.role === 'Collector') {
+    throw new AppError(
+      'Access denied. You do not have permission to manage loan collector assignments.',
+      403
+    );
+  }
+  if (assignedCollectorId === undefined) {
+    throw new AppError(
+      'assignedCollectorId is required (pass a valid Collector ID or null to unassign).',
+      400
+    );
+  }
+
+  const parsedId = parsePositiveId(loanId, 'Loan ID');
+  const cleanRemarks = trimOptional(remarks, 255);
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const detail = await loanModel.findLoanById(
+      parsedId,
+      { forUpdate: true, includeDecryptedGuarantor: auth?.role === 'Admin' },
+      conn
+    );
+    if (!detail) {
+      throw new AppError('Loan record not found.', 404);
+    }
+
+    if (!COLLECTOR_EDIT_ALLOWED_STATUSES.has(detail.loan.status)) {
+      throw new AppError(
+        `Collector assignment cannot be modified for ${detail.loan.status} loans.`,
+        400
+      );
+    }
+
+    const nextCollector = await resolveCollectorUser(assignedCollectorId, conn);
+    const nextCollectorId = nextCollector ? nextCollector.id : null;
+    const prevCollectorId = detail.loan.assignedCollectorId || null;
+
+    await conn.query(
+      `UPDATE loans
+       SET assigned_collector_id = ?,
+           updated_by = ?
+       WHERE id = ?`,
+      [nextCollectorId, auth.userId, parsedId]
+    );
+
+    const summary = nextCollector
+      ? `Collector for ${detail.loan.loanCode} updated to ${nextCollector.fullName}${cleanRemarks ? ` — ${cleanRemarks}` : ''}`
+      : `Collector assignment removed for ${detail.loan.loanCode} (Unassigned)${cleanRemarks ? ` — ${cleanRemarks}` : ''}`;
+
+    await loanModel.insertAuditLog(
+      {
+        loanId: parsedId,
+        actorUserId: auth.userId,
+        eventType: 'LOAN_COLLECTOR_UPDATED',
+        previousStatus: detail.loan.status,
+        nextStatus: detail.loan.status,
+        summary,
+        details: {
+          previousCollectorId: prevCollectorId,
+          previousCollectorName: detail.loan.assignedCollectorName || null,
+          newCollectorId: nextCollectorId,
+          newCollectorName: nextCollector ? nextCollector.fullName : null,
+          remarks: cleanRemarks || null,
+        },
+        ipAddress,
+        userAgent,
+      },
+      conn
+    );
+
+    await conn.commit();
+
+    const updated = await loanModel.findLoanById(parsedId, {
+      includeDecryptedGuarantor: auth?.role === 'Admin',
+    });
+    return {
+      ...updated,
+      actorPermissions: await buildLoanActorPermissions(auth),
+    };
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    throw error;
+  } finally {
+    conn.release();
+  }
+}
+
 module.exports = {
+  resolveCollectorUser,
+  buildLoanActorPermissions,
   getLoanMeta,
   searchLoanCustomers,
   previewRepaymentSchedule,
@@ -1814,6 +2103,7 @@ module.exports = {
   getLoanDetails,
   createLoan,
   updateLoanDraft,
+  assignLoanCollector,
   submitLoan,
   approveLoan,
   rejectLoan,
