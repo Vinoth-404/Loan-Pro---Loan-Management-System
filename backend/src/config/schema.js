@@ -334,7 +334,7 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS customer_kyc_history (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     customer_id BIGINT UNSIGNED NOT NULL,
-    kyc_document_id BIGINT UNSIGNED NOT NULL,
+    kyc_document_id BIGINT UNSIGNED NULL,
     action ENUM('UPLOADED', 'APPROVED', 'REJECTED') NOT NULL,
     previous_status VARCHAR(40) NULL,
     next_status VARCHAR(40) NOT NULL,
@@ -758,7 +758,8 @@ const SCHEMA_STATEMENTS = [
     uidai_qr_verified_by BIGINT UNSIGNED NULL,
     uidai_qr_verified_at TIMESTAMP NULL DEFAULT NULL,
     uidai_qr_remarks VARCHAR(500) NULL,
-    kyc_status ENUM('Pending Upload', 'Pending', 'Processing', 'Pre-check Passed', 'Manual Review', 'Verified', 'Rejected', 'Failed') NOT NULL DEFAULT 'Pending Upload',
+    verification_method VARCHAR(32) NOT NULL DEFAULT 'MANUAL',
+    kyc_status ENUM('Pending Upload', 'Pending', 'Processing', 'Pre-check Passed', 'Manual Review', 'Verified', 'Rejected', 'Failed') NOT NULL DEFAULT 'Manual Review',
     decision_reason VARCHAR(500) NULL,
     reviewed_by BIGINT UNSIGNED NULL,
     reviewed_at TIMESTAMP NULL DEFAULT NULL,
@@ -1148,7 +1149,20 @@ async function migrateCustomerKycSchema(targetPool, dbName) {
     ['uidai_qr_verified_by', 'BIGINT UNSIGNED NULL AFTER uidai_qr_status'],
     ['uidai_qr_verified_at', 'TIMESTAMP NULL DEFAULT NULL AFTER uidai_qr_verified_by'],
     ['uidai_qr_remarks', 'VARCHAR(500) NULL AFTER uidai_qr_verified_at'],
+    ['verification_method', "VARCHAR(32) NOT NULL DEFAULT 'MANUAL' AFTER uidai_qr_remarks"],
   ];
+
+  const histDocIdCol = await getColumnType(
+    targetPool,
+    dbName,
+    'customer_kyc_history',
+    'kyc_document_id'
+  );
+  if (histDocIdCol && histDocIdCol.isNullable === 'NO') {
+    await targetPool.query(
+      `ALTER TABLE customer_kyc_history MODIFY COLUMN kyc_document_id BIGINT UNSIGNED NULL`
+    );
+  }
 
   for (const [colName, colDef] of aadhaarExtraCols) {
     const existingCol = await getColumnType(

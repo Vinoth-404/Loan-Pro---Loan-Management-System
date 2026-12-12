@@ -194,7 +194,7 @@ async function reviewAadhaarKyc(req, res) {
     customerId: req.params.id,
     verificationId: req.params.verificationId,
     action: req.body?.action,
-    uidaiQrStatus: req.body?.uidaiQrStatus,
+    documentsConfirmed: req.body?.documentsConfirmed === true,
     remarks: req.body?.remarks,
     auth: req.auth,
     ipAddress: req.ip,

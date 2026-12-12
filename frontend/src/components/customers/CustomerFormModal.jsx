@@ -283,13 +283,11 @@ export default function CustomerFormModal({
           (r) => docTypeMap.get(String(r.documentTypeId))?.rule?.key === 'aadhaar',
         )
         if (hasAadhaarSelected) {
-          if (customerPhoto) {
-            const photoErr = validateCustomerPhotoFile(customerPhoto)
-            if (photoErr) nextErrors.customerPhoto = photoErr
-          }
+          const photoErr = validateCustomerPhotoFile(customerPhoto)
+          if (photoErr) nextErrors.customerPhoto = photoErr
           if (!aadhaarConsent) {
             nextErrors.aadhaarConsent =
-              'Customer consent is required for Aadhaar document verification.'
+              'Customer consent is required for Aadhaar document submission.'
           }
         }
       }
@@ -836,7 +834,8 @@ export default function CustomerFormModal({
                         htmlFor="cust-aadhaar-photo"
                         className="text-xs font-medium text-[#111111]"
                       >
-                        Customer Photo (JPG, JPEG, PNG — Optional)
+                        Customer Photo (JPG, JPEG, PNG){' '}
+                        <span aria-hidden="true">*</span>
                       </label>
                       <input
                         id="cust-aadhaar-photo"

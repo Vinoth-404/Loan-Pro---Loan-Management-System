@@ -35,8 +35,6 @@ const env = {
       process.env.JWT_REFRESH_REMEMBER_EXPIRES_IN || '30d',
   },
   kycEncryptionKey: process.env.KYC_ENCRYPTION_KEY || '',
-  uidaiCertsDir: process.env.UIDAI_CERTS_DIR || '',
-  uidaiTrustedCertSha256: process.env.UIDAI_TRUSTED_CERT_SHA256 || '',
   kycPhotoMatchThreshold: Number(process.env.KYC_PHOTO_MATCH_THRESHOLD) || 0.55,
 };
 

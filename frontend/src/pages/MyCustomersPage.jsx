@@ -25,14 +25,9 @@ import { formatLoanDate as formatDate } from '../utils/loanFormat'
 const KYC_FILTER_OPTIONS = [
   { value: 'all', label: 'All KYC' },
   { value: 'Not Submitted', label: 'Not Submitted' },
-  { value: 'Pending Upload', label: 'Pending Upload' },
-  { value: 'Pending', label: 'Pending' },
-  { value: 'Processing', label: 'Processing' },
-  { value: 'Pre-check Passed', label: 'Pre-check Passed' },
+  { value: 'Manual Review', label: 'Pending Review' },
   { value: 'Pending Verification', label: 'Pending Verification' },
-  { value: 'Manual Review', label: 'Manual Review' },
-  { value: 'Verified', label: 'Verified' },
-  { value: 'Failed', label: 'Failed' },
+  { value: 'Verified', label: 'Manually Verified' },
   { value: 'Rejected', label: 'Rejected' },
 ]
 

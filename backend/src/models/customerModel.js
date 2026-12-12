@@ -697,13 +697,13 @@ async function listKycHistory(customerId, conn = pool) {
        h.next_status,
        h.remarks,
        h.created_at,
-       dt.name AS document_type_name,
+       COALESCE(dt.name, 'Aadhaar KYC') AS document_type_name,
        d.document_number_masked,
        u.full_name AS actor_name,
        u.username AS actor_username
      FROM customer_kyc_history h
-     INNER JOIN customer_kyc_documents d ON h.kyc_document_id = d.id
-     INNER JOIN master_document_types dt ON d.document_type_id = dt.id
+     LEFT JOIN customer_kyc_documents d ON h.kyc_document_id = d.id
+     LEFT JOIN master_document_types dt ON d.document_type_id = dt.id
      LEFT JOIN users u ON h.actor_user_id = u.id
      WHERE h.customer_id = ?
      ORDER BY h.created_at DESC, h.id DESC`,
@@ -865,6 +865,7 @@ function mapAadhaarVerificationRow(row) {
     uidaiQrVerifiedByUsername: row.uidai_qr_verified_by_username || '',
     uidaiQrVerifiedAt: row.uidai_qr_verified_at || null,
     uidaiQrRemarks: row.uidai_qr_remarks || '',
+    verificationMethod: row.verification_method || 'MANUAL',
     kycStatus: row.kyc_status,
     decisionReason: row.decision_reason || '',
     reviewedBy: row.reviewed_by || null,
@@ -885,8 +886,8 @@ async function createAadhaarKycVerification(data, conn = pool) {
       customer_id, consent_given, consent_text, consent_at, consent_by,
       aadhaar_file_name, aadhaar_mime_type, aadhaar_file_size, aadhaar_storage_key,
       photo_file_name, photo_mime_type, photo_file_size, photo_storage_key,
-      customer_registered_name, customer_registered_dob, kyc_status, retention_expires_at, created_by, updated_by
-    ) VALUES (?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      customer_registered_name, customer_registered_dob, verification_method, kyc_status, decision_reason, retention_expires_at, created_by, updated_by
+    ) VALUES (?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       data.customerId,
       data.consentGiven ? 1 : 0,
@@ -902,7 +903,9 @@ async function createAadhaarKycVerification(data, conn = pool) {
       data.photoStorageKey || null,
       data.customerRegisteredName,
       data.customerRegisteredDob || null,
-      data.kycStatus || 'Pending Upload',
+      data.verificationMethod || 'MANUAL',
+      data.kycStatus || 'Manual Review',
+      data.decisionReason || null,
       data.retentionExpiresAt || null,
       data.actorId || null,
       data.actorId || null,
@@ -1039,11 +1042,9 @@ async function updateAadhaarKycAdminReview(
   verificationId,
   {
     kycStatus,
+    verificationMethod = 'MANUAL',
     decisionReason,
     reviewRemarks,
-    uidaiQrStatus,
-    uidaiQrRemarks,
-    recordUidaiQrStamp = false,
     updateAdminReview = true,
     actorId,
   },
@@ -1052,33 +1053,47 @@ async function updateAadhaarKycAdminReview(
   await conn.query(
     `UPDATE aadhaar_kyc_verifications
      SET kyc_status = ?,
+         verification_method = COALESCE(?, verification_method),
          decision_reason = COALESCE(?, decision_reason),
          review_remarks = CASE WHEN ? THEN ? ELSE review_remarks END,
          reviewed_by = CASE WHEN ? THEN ? ELSE reviewed_by END,
          reviewed_at = CASE WHEN ? THEN NOW() ELSE reviewed_at END,
-         uidai_qr_status = COALESCE(?, uidai_qr_status),
-         uidai_qr_remarks = COALESCE(?, uidai_qr_remarks),
-         uidai_qr_verified_by = CASE WHEN ? THEN ? ELSE uidai_qr_verified_by END,
-         uidai_qr_verified_at = CASE WHEN ? THEN NOW() ELSE uidai_qr_verified_at END,
          updated_by = ?
      WHERE id = ?`,
     [
       kycStatus,
+      verificationMethod || null,
       decisionReason || null,
       updateAdminReview ? 1 : 0,
       reviewRemarks || null,
       updateAdminReview ? 1 : 0,
       actorId || null,
       updateAdminReview ? 1 : 0,
-      uidaiQrStatus || null,
-      uidaiQrRemarks || null,
-      recordUidaiQrStamp ? 1 : 0,
-      actorId || null,
-      recordUidaiQrStamp ? 1 : 0,
       actorId || null,
       verificationId,
     ]
   );
+}
+
+async function findLatestAadhaarLegacyDocId(customerId, conn = pool) {
+  const [[row]] = await conn.query(
+    `SELECT d.id
+     FROM customer_kyc_documents d
+     INNER JOIN master_document_types dt ON d.document_type_id = dt.id
+     WHERE d.customer_id = ?
+       AND (
+         UPPER(dt.code) LIKE '%AADHAAR%' OR
+         UPPER(dt.name) LIKE '%AADHAAR%' OR
+         UPPER(dt.code) LIKE '%ADHAR%' OR
+         UPPER(dt.name) LIKE '%ADHAR%' OR
+         UPPER(dt.code) LIKE '%UID%' OR
+         UPPER(dt.name) LIKE '%UID%'
+       )
+     ORDER BY d.id DESC
+     LIMIT 1`,
+    [customerId]
+  );
+  return row?.id || null;
 }
 
 async function markAadhaarKycDocumentsDeleted(verificationId, actorId, conn = pool) {
@@ -1451,6 +1466,7 @@ module.exports = {
   updateAadhaarKycAdminReview,
   markAadhaarKycDocumentsDeleted,
   syncAadhaarLegacyDocumentStatus,
+  findLatestAadhaarLegacyDocId,
   assignCollectorToCustomer,
   listCollectorAssignments,
   createCustomerAuditLog,

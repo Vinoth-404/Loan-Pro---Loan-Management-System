@@ -1,8 +1,6 @@
 import { useState } from 'react'
 import {
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Eye,
   Loader2,
   ShieldCheck,
@@ -10,66 +8,36 @@ import {
   XCircle,
 } from 'lucide-react'
 import { extractApiError } from '../../services/api'
+import { formatKycStatusLabel } from '../../utils/kycValidation'
 import { formatLoanDate, formatLoanDateTime } from '../../utils/loanFormat'
 import { APP_UI } from '../ui/layoutTokens'
 import ModalShell from '../ui/ModalShell'
 import StatusBanner from '../ui/StatusBanner'
 
 function statusBadgeClass(status) {
-  if (
-    status === 'Verified' ||
-    status === 'Matched' ||
-    status === 'Valid'
-  ) {
+  if (status === 'Verified') {
     return 'bg-[#111111] text-white'
   }
-  if (
-    status === 'Failed' ||
-    status === 'Rejected' ||
-    status === 'Mismatch' ||
-    status === 'Invalid Signature'
-  ) {
+  if (status === 'Failed' || status === 'Rejected') {
     return 'border border-[#E5E7EB] bg-[#F3F4F6] text-[#4B5563]'
   }
   return 'border border-[#111111] bg-white text-[#111111]'
 }
 
-function getQrStatusDetail(item) {
-  if (!item.qrDetected) return 'Not Detected'
-  if (item.qrVersion === 'malformed') return 'Unreadable Format'
-  if (item.qrVersion === 'non-secure') return 'Standard QR'
-  return item.qrVersion ? `Detected (${item.qrVersion})` : 'Detected'
-}
-
-function getSignatureLabel(item) {
-  if (item.signatureVerified) return 'Verified'
-  if (item.authenticityStatus === 'Invalid Signature') return 'Invalid'
-  return 'Not Verified'
-}
-
-function formatPercent(score) {
-  if (score === null || score === undefined || Number.isNaN(Number(score))) {
-    return ''
-  }
-  return `${(Number(score) * 100).toFixed(1)}%`
-}
-
 function buildShortReviewMessage(item) {
   if (item.kycStatus === 'Rejected' || item.kycStatus === 'Failed') {
-    const reason = item.reviewRemarks || item.decisionReason || 'Verification rejected.'
+    const reason =
+      item.reviewRemarks ||
+      item.decisionReason ||
+      'Documents rejected during Admin review.'
     return `Rejected: ${reason}`
   }
   if (item.kycStatus === 'Verified') {
-    return item.reviewRemarks || 'Customer Aadhaar KYC is verified.'
-  }
-  if (item.kycStatus === 'Pre-check Passed') {
-    return 'Documents uploaded and checked. Ready for verification review.'
-  }
-  if (item.kycStatus === 'Processing') {
-    return 'Checking uploaded documents...'
-  }
-  if (item.uidaiQrStatus === 'Verified') {
-    return 'QR verification completed. Ready to approve.'
+    return (
+      item.reviewRemarks ||
+      item.decisionReason ||
+      'Verified after manual document check.'
+    )
   }
   return 'Pending review. Check submitted documents before approving or rejecting.'
 }
@@ -84,14 +52,12 @@ export default function AadhaarKycSection({
   onReviewDecision,
   onPurgeFiles,
 }) {
-  const [expandedIds, setExpandedIds] = useState({})
   const [reviewModal, setReviewModal] = useState({
     open: false,
     verification: null,
     action: 'approve',
   })
   const [docsChecked, setDocsChecked] = useState(false)
-  const [qrResultSelection, setQrResultSelection] = useState('Pending')
   const [remarks, setRemarks] = useState('')
   const [reviewError, setReviewError] = useState('')
   const [isReviewing, setIsReviewing] = useState(false)
@@ -99,14 +65,9 @@ export default function AadhaarKycSection({
   const [purgeTarget, setPurgeTarget] = useState(null)
   const [isPurging, setIsPurging] = useState(false)
 
-  const toggleDetails = (id) => {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }))
-  }
-
   const openReview = (verification, action) => {
     setReviewModal({ open: true, verification, action })
     setDocsChecked(false)
-    setQrResultSelection(verification.uidaiQrStatus || 'Pending')
     setRemarks('')
     setReviewError('')
   }
@@ -126,27 +87,20 @@ export default function AadhaarKycSection({
       setReviewError('Please enter a reason for rejection.')
       return
     }
-    if (
-      action === 'record_qr' &&
-      qrResultSelection === 'Failed' &&
-      cleanRemarks.length < 3
-    ) {
-      setReviewError('Please enter a brief note when recording Failed.')
-      return
-    }
 
     setReviewError('')
     setIsReviewing(true)
     try {
       await onReviewDecision(v.id, {
         action,
-        ...(action === 'record_qr' ? { uidaiQrStatus: qrResultSelection } : {}),
-        ...(action === 'reject' ? { uidaiQrStatus: 'Failed' } : {}),
+        ...(action === 'approve' ? { documentsConfirmed: docsChecked } : {}),
         remarks: cleanRemarks,
       })
       setReviewModal({ open: false, verification: null, action: 'approve' })
     } catch (err) {
-      setReviewError(extractApiError(err, 'Unable to update verification status.'))
+      setReviewError(
+        extractApiError(err, 'Unable to update verification status.'),
+      )
     } finally {
       setIsReviewing(false)
     }
@@ -198,13 +152,7 @@ export default function AadhaarKycSection({
           {verifications.map((item) => {
             const displayCustomerName =
               customerName || item.customerRegisteredName || 'Customer'
-            const displayExtractedName =
-              item.aadhaarVerifiedName || item.extractedTextName || ''
-            const qrStatusLabel = item.uidaiQrStatus || 'Pending'
             const shortMessage = buildShortReviewMessage(item)
-            const isExpanded = isAdmin && Boolean(expandedIds[item.id])
-            const nameScorePct = formatPercent(item.nameMatchScore)
-            const photoScorePct = formatPercent(item.photoConfidence)
 
             return (
               <div key={item.id} className="space-y-4 bg-white p-5">
@@ -219,7 +167,7 @@ export default function AadhaarKycSection({
                         item.kycStatus,
                       )}`}
                     >
-                      {item.kycStatus}
+                      {formatKycStatusLabel(item.kycStatus)}
                     </span>
                   </div>
                   <span className="text-xs text-[#6B7280]">
@@ -227,284 +175,119 @@ export default function AadhaarKycSection({
                   </span>
                 </div>
 
-                {/* 2 & 3. Previews + 4. QR Verification Status */}
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {item.hasAadhaarFile ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onViewFile(
-                            item,
-                            'aadhaar',
-                            item.aadhaarFileName,
-                            item.aadhaarMimeType,
-                          )
-                        }
-                        className={APP_UI.rowBtn}
-                      >
-                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                        Aadhaar Document
-                      </button>
-                    ) : null}
-
-                    {item.hasCustomerPhoto ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onViewFile(
-                            item,
-                            'photo',
-                            item.photoFileName,
-                            item.photoMimeType,
-                          )
-                        }
-                        className={APP_UI.rowBtn}
-                      >
-                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                        Customer Photo
-                      </button>
-                    ) : null}
-
-                    {item.documentsDeletedAt ? (
-                      <span className="text-xs text-[#6B7280]">
-                        Files purged {formatLoanDate(item.documentsDeletedAt)}
-                      </span>
-                    ) : null}
-                  </div>
-
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="text-[#6B7280]">QR Verification:</span>
-                    <span
-                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${statusBadgeClass(
-                        qrStatusLabel,
-                      )}`}
+                {/* 2. Submitted Document Previews */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {item.hasAadhaarFile ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onViewFile(
+                          item,
+                          'aadhaar',
+                          item.aadhaarFileName,
+                          item.aadhaarMimeType,
+                        )
+                      }
+                      className={APP_UI.rowBtn}
                     >
-                      {qrStatusLabel}
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      Aadhaar Document
+                    </button>
+                  ) : null}
+
+                  {item.hasCustomerPhoto ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onViewFile(
+                          item,
+                          'photo',
+                          item.photoFileName,
+                          item.photoMimeType,
+                        )
+                      }
+                      className={APP_UI.rowBtn}
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      Customer Photo
+                    </button>
+                  ) : null}
+
+                  {item.documentsDeletedAt ? (
+                    <span className="text-xs text-[#6B7280]">
+                      Files purged {formatLoanDate(item.documentsDeletedAt)}
                     </span>
-                  </div>
+                  ) : null}
                 </div>
 
-                {/* 5. One Short KYC Review Message */}
-                <p className="text-xs leading-relaxed text-[#4B5563]">
-                  {shortMessage}
-                </p>
+                {/* 3. Review Message & Reviewer Info */}
+                <div className="space-y-1">
+                  <p className="text-xs leading-relaxed text-[#4B5563]">
+                    {shortMessage}
+                  </p>
+                  {item.reviewedAt ? (
+                    <p className="text-xs text-[#6B7280]">
+                      Reviewed by {item.reviewedByName || 'Admin'} ·{' '}
+                      {formatLoanDateTime(item.reviewedAt)} · Method:{' '}
+                      {item.verificationMethod || 'MANUAL'}
+                    </p>
+                  ) : null}
+                </div>
 
-                {/* Admin-only Optional Technical Details */}
-                {isExpanded ? (
-                  <div className="rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] p-4 text-xs">
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      <div>
-                        <span className="text-[#6B7280]">QR Status: </span>
-                        <span className="font-medium text-[#111111]">
-                          {getQrStatusDetail(item)}
-                        </span>
-                      </div>
+                {/* 4. Admin Actions (Bottom-Right) */}
+                {isAdmin ? (
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    {item.kycStatus !== 'Verified' ? (
+                      <button
+                        type="button"
+                        onClick={() => openReview(item, 'approve')}
+                        className={APP_UI.rowBtnPrimary}
+                      >
+                        <CheckCircle2
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                        Verify
+                      </button>
+                    ) : null}
 
-                      <div>
-                        <span className="text-[#6B7280]">Document Text: </span>
-                        <span className="font-medium text-[#111111]">
-                          {item.pdfTextExtracted ? 'Extracted' : 'Unavailable'}
-                        </span>
-                      </div>
+                    {item.kycStatus !== 'Rejected' &&
+                    item.kycStatus !== 'Failed' ? (
+                      <button
+                        type="button"
+                        onClick={() => openReview(item, 'reject')}
+                        className={APP_UI.rowBtn}
+                      >
+                        <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                        Reject
+                      </button>
+                    ) : null}
 
-                      <div>
-                        <span className="text-[#6B7280]">Signature Check: </span>
-                        <span className="font-medium text-[#111111]">
-                          {getSignatureLabel(item)}
-                        </span>
-                      </div>
-
-                      {item.nameMatchStatus &&
-                      item.nameMatchStatus !== 'Not Evaluated' ? (
-                        <div>
-                          <span className="text-[#6B7280]">Name Check: </span>
-                          <span className="font-medium text-[#111111]">
-                            {item.nameMatchStatus}
-                            {displayExtractedName ? ` (${displayExtractedName})` : ''}
-                            {nameScorePct ? ` · ${nameScorePct}` : ''}
-                          </span>
-                        </div>
-                      ) : null}
-
-                      {item.photoMatchStatus &&
-                      item.photoMatchStatus !== 'Not Evaluated' ? (
-                        <div>
-                          <span className="text-[#6B7280]">Photo Check: </span>
-                          <span className="font-medium text-[#111111]">
-                            {item.photoMatchStatus}
-                            {photoScorePct ? ` (${photoScorePct})` : ''}
-                          </span>
-                        </div>
-                      ) : null}
-
-                      {item.dobMatchStatus &&
-                      item.dobMatchStatus !== 'Not Evaluated' ? (
-                        <div>
-                          <span className="text-[#6B7280]">DOB Check: </span>
-                          <span className="font-medium text-[#111111]">
-                            {item.dobMatchStatus}
-                            {item.aadhaarVerifiedDob
-                              ? ` (${item.aadhaarVerifiedDob})`
-                              : ''}
-                          </span>
-                        </div>
-                      ) : null}
-
-                      {item.aadhaarNumberMasked ? (
-                        <div>
-                          <span className="text-[#6B7280]">Masked Aadhaar: </span>
-                          <span className="font-mono font-medium text-[#111111]">
-                            {item.aadhaarNumberMasked}
-                          </span>
-                        </div>
-                      ) : null}
-
-                      {item.certificateName ? (
-                        <div>
-                          <span className="text-[#6B7280]">Certificate: </span>
-                          <span className="font-medium text-[#111111]">
-                            {item.certificateName}
-                            {item.certificateStatus ? ` · ${item.certificateStatus}` : ''}
-                            {item.certificateValidTo
-                              ? ` (Exp ${formatLoanDate(item.certificateValidTo)})`
-                              : ''}
-                          </span>
-                        </div>
-                      ) : null}
-
-                      {item.uidaiQrVerifiedAt ? (
-                        <div>
-                          <span className="text-[#6B7280]">QR Recorded By: </span>
-                          <span className="font-medium text-[#111111]">
-                            {item.uidaiQrVerifiedByName || 'Admin'} ·{' '}
-                            {formatLoanDateTime(item.uidaiQrVerifiedAt)}
-                          </span>
-                        </div>
-                      ) : null}
-
-                      {item.reviewedAt ? (
-                        <div>
-                          <span className="text-[#6B7280]">Reviewed By: </span>
-                          <span className="font-medium text-[#111111]">
-                            {item.reviewedByName || 'Admin'} ·{' '}
-                            {formatLoanDateTime(item.reviewedAt)}
-                          </span>
-                        </div>
-                      ) : null}
-                    </div>
-
-                    {item.hasExtractedPhoto ? (
-                      <div className="mt-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onViewFile(
-                              item,
-                              'extracted_photo',
-                              `aadhaar-photo-${item.id}.png`,
-                              'image/png',
-                            )
-                          }
-                          className={APP_UI.rowBtn}
-                        >
-                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                          View Extracted Photo
-                        </button>
-                      </div>
+                    {item.hasAadhaarFile || item.hasCustomerPhoto ? (
+                      <button
+                        type="button"
+                        onClick={() => setPurgeTarget(item)}
+                        className={APP_UI.rowBtn}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Purge Files
+                      </button>
                     ) : null}
                   </div>
                 ) : null}
-
-                {/* 6. Admin Technical Toggle (Bottom-Left) & Actions (Bottom-Right) */}
-                <div className="flex flex-col-reverse justify-between gap-3 pt-1 sm:flex-row sm:items-center">
-                  <div>
-                    {isAdmin ? (
-                      <button
-                        type="button"
-                        aria-expanded={isExpanded}
-                        onClick={() => toggleDetails(item.id)}
-                        className="inline-flex w-fit items-center gap-1 text-xs font-medium text-[#4B5563] hover:text-[#111111]"
-                      >
-                        {isExpanded ? (
-                          <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                        ) : (
-                          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
-                        Technical Details
-                      </button>
-                    ) : null}
-                  </div>
-
-                  {isAdmin ? (
-                    <div className="flex flex-wrap items-center justify-end gap-2">
-                      {!item.signatureVerified &&
-                      item.kycStatus !== 'Verified' ? (
-                        <button
-                          type="button"
-                          onClick={() => openReview(item, 'record_qr')}
-                          className={APP_UI.rowBtn}
-                        >
-                          Record QR Result
-                        </button>
-                      ) : null}
-
-                      {item.kycStatus !== 'Verified' ? (
-                        <button
-                          type="button"
-                          onClick={() => openReview(item, 'approve')}
-                          className={APP_UI.rowBtnPrimary}
-                        >
-                          <CheckCircle2
-                            className="h-3.5 w-3.5"
-                            aria-hidden="true"
-                          />
-                          Verify
-                        </button>
-                      ) : null}
-
-                      {item.kycStatus !== 'Rejected' &&
-                      item.kycStatus !== 'Failed' ? (
-                        <button
-                          type="button"
-                          onClick={() => openReview(item, 'reject')}
-                          className={APP_UI.rowBtn}
-                        >
-                          <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                          Reject
-                        </button>
-                      ) : null}
-
-                      {item.hasAadhaarFile ||
-                      item.hasCustomerPhoto ||
-                      item.hasExtractedPhoto ? (
-                        <button
-                          type="button"
-                          onClick={() => setPurgeTarget(item)}
-                          className={APP_UI.rowBtn}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          Purge Files
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
               </div>
             )
           })}
         </div>
       )}
 
-      {/* Verify / Reject / Record QR Modal */}
+      {/* Verify / Reject Modal */}
       <ModalShell
         isOpen={reviewModal.open}
         title={
           reviewModal.action === 'approve'
             ? 'Verify Customer KYC'
-            : reviewModal.action === 'record_qr'
-              ? 'Record QR Result'
-              : 'Reject Customer KYC'
+            : 'Reject Customer KYC'
         }
         size="sm"
         disabled={isReviewing}
@@ -532,7 +315,7 @@ export default function AadhaarKycSection({
                       activeVerification.kycStatus,
                     )}`}
                   >
-                    {activeVerification.kycStatus}
+                    {formatKycStatusLabel(activeVerification.kycStatus)}
                   </span>
                 </div>
 
@@ -596,7 +379,10 @@ export default function AadhaarKycSection({
               </label>
 
               <div>
-                <label htmlFor="aadhaar-review-remarks" className={APP_UI.modalLabel}>
+                <label
+                  htmlFor="aadhaar-review-remarks"
+                  className={APP_UI.modalLabel}
+                >
                   Remarks (Optional)
                 </label>
                 <textarea
@@ -614,7 +400,10 @@ export default function AadhaarKycSection({
 
           {reviewModal.action === 'reject' ? (
             <div>
-              <label htmlFor="aadhaar-review-remarks" className={APP_UI.modalLabel}>
+              <label
+                htmlFor="aadhaar-review-remarks"
+                className={APP_UI.modalLabel}
+              >
                 Reason for Rejection <span className="text-[#6B7280]">*</span>
               </label>
               <textarea
@@ -627,42 +416,6 @@ export default function AadhaarKycSection({
                 className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none"
               />
             </div>
-          ) : null}
-
-          {reviewModal.action === 'record_qr' ? (
-            <>
-              <div>
-                <label htmlFor="uidai-qr-select" className={APP_UI.modalLabel}>
-                  QR Verification Result <span className="text-[#6B7280]">*</span>
-                </label>
-                <select
-                  id="uidai-qr-select"
-                  value={qrResultSelection}
-                  disabled={isReviewing}
-                  onChange={(e) => setQrResultSelection(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111111] focus:border-[#111111] focus:outline-none"
-                >
-                  <option value="Pending">Pending</option>
-                  <option value="Verified">Verified</option>
-                  <option value="Failed">Failed</option>
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="aadhaar-review-remarks" className={APP_UI.modalLabel}>
-                  Notes {qrResultSelection === 'Failed' ? <span className="text-[#6B7280]">*</span> : '(Optional)'}
-                </label>
-                <textarea
-                  id="aadhaar-review-remarks"
-                  rows={2}
-                  value={remarks}
-                  disabled={isReviewing}
-                  onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="Enter verification notes..."
-                  className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none"
-                />
-              </div>
-            </>
           ) : null}
 
           <div className={APP_UI.modalFooter}>
@@ -691,9 +444,7 @@ export default function AadhaarKycSection({
               <span>
                 {reviewModal.action === 'approve'
                   ? 'Approve KYC'
-                  : reviewModal.action === 'record_qr'
-                    ? 'Save QR Result'
-                    : 'Confirm Rejection'}
+                  : 'Confirm Rejection'}
               </span>
             </button>
           </div>
