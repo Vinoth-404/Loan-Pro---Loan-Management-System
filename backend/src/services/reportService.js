@@ -243,6 +243,8 @@ async function getReport(reportKey, query = {}, auth, { forExport = false } = {}
       dateTo: dateRange.dateTo,
       loanTypeId: String(query.loanTypeId || 'all'),
       status: String(query.status || 'all'),
+      collectorId: String(query.collectorId || 'all'),
+      scopeCollectorId,
       page,
       limit,
     });

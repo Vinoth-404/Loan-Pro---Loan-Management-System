@@ -1,8 +1,7 @@
 const { pool } = require('../config/db');
 const { formatDateOnly } = require('./loanModel');
 
-const EFFECTIVE_COLLECTOR_EXPR =
-  'COALESCE(l.assigned_collector_id, c.assigned_collector_id)';
+const EFFECTIVE_COLLECTOR_EXPR = 'l.assigned_collector_id';
 const LOAN_FREQUENCY_EXPR =
   "UPPER(COALESCE(NULLIF(mrf.code, ''), l.repayment_frequency_code))";
 
@@ -171,10 +170,8 @@ async function getCollectionMetadata(conn = pool) {
     conn.query(
       `SELECT id, full_name, username, mobile_number, role
        FROM users
-       WHERE role <> 'Customer' AND status = 'Active'
-       ORDER BY
-         CASE WHEN role = 'Collector' THEN 0 ELSE 1 END ASC,
-         full_name ASC`
+       WHERE role = 'Collector' AND status = 'Active'
+       ORDER BY full_name ASC`
     ),
   ]);
 
@@ -618,7 +615,6 @@ async function findReceiptById(collectionId, conn = pool) {
        col.*,
        c.customer_code,
        c.user_id AS customer_user_id,
-       c.assigned_collector_id AS customer_collector_id,
        l.assigned_collector_id AS loan_collector_id,
        cu.full_name AS customer_name,
        cu.mobile_number AS customer_mobile,
@@ -639,7 +635,6 @@ async function findReceiptById(collectionId, conn = pool) {
     scope: {
       customerUserId: rows[0].customer_user_id,
       loanCollectorId: rows[0].loan_collector_id || null,
-      customerCollectorId: rows[0].customer_collector_id || null,
     },
   };
 }
@@ -665,7 +660,6 @@ async function lockScheduleAndLoanForPayment(scheduleId, conn) {
        l.total_paid AS loan_total_paid,
        c.customer_code,
        c.user_id AS customer_user_id,
-       c.assigned_collector_id AS customer_collector_id,
        cu.full_name AS customer_name,
        cu.mobile_number AS customer_mobile
      FROM loan_repayment_schedules s

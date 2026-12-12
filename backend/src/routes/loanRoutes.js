@@ -42,6 +42,11 @@ router.put(
   requirePermission('loans.edit'),
   loanController.updateLoanDraft
 );
+router.patch(
+  '/:id/collector',
+  requirePermission('loans.edit'),
+  loanController.assignCollector
+);
 
 // Workflow state transitions
 router.post(

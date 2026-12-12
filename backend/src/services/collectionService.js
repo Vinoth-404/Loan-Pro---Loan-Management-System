@@ -5,6 +5,7 @@ const collectionModel = require('../models/collectionModel');
 const companyModel = require('../models/companyModel');
 const customerModel = require('../models/customerModel');
 const loanModel = require('../models/loanModel');
+const loanService = require('./loanService');
 const {
   formatPaise,
   parseDecimalToScaledBigInt,
@@ -72,9 +73,8 @@ function assertLoanPaymentScope(row, auth) {
 
   if (auth.role === 'Collector') {
     const uid = Number(auth.userId);
-    const effectiveCollectorId =
-      row.loan_collector_id || row.customer_collector_id || null;
-    if (Number(effectiveCollectorId) !== uid) {
+    const effectiveCollectorId = row.loan_collector_id || null;
+    if (!effectiveCollectorId || Number(effectiveCollectorId) !== uid) {
       throw new AppError(
         'Access denied. You can only access collections assigned to you.',
         403
@@ -221,7 +221,6 @@ async function getReceipt({ receiptId, auth }) {
     {
       customer_user_id: found.scope.customerUserId,
       loan_collector_id: found.scope.loanCollectorId,
-      customer_collector_id: found.scope.customerCollectorId,
     },
     auth
   );
@@ -365,8 +364,7 @@ async function recordPayment({
 
     const company = await companyModel.findPrimaryCompany();
     const companyName = company?.company_name || 'Loan Pro Management';
-    const effectiveCollectorId =
-      row.loan_collector_id || row.customer_collector_id || null;
+    const effectiveCollectorId = row.loan_collector_id || null;
 
     const tempReceipt = `TMP-${crypto.randomUUID()}`.slice(0, 40);
     const [insertRes] = await conn.query(
@@ -619,92 +617,24 @@ async function assignLoanCollector({
   ipAddress,
   userAgent,
 }) {
-  if (!auth || auth.role !== 'Admin') {
-    throw new AppError(
-      'Only authorized Admin users can assign collection responsibility.',
-      403
-    );
-  }
+  const updated = await loanService.assignLoanCollector({
+    loanId,
+    assignedCollectorId: collectorId,
+    remarks: reason,
+    auth,
+    ipAddress,
+    userAgent,
+  });
 
-  const parsedLoanId = parsePositiveId(loanId, 'Loan ID');
-  const parsedCollectorId = parsePositiveId(collectorId, 'Staff User');
-  const cleanReason =
-    trimOptional(reason, 255) || 'Loan collection responsibility updated';
-
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-
-    const [loanRows] = await conn.query(
-      `SELECT id, loan_code, status, customer_id, assigned_collector_id
-       FROM loans
-       WHERE id = ?
-       LIMIT 1
-       FOR UPDATE`,
-      [parsedLoanId]
-    );
-    const loan = loanRows[0];
-    if (!loan) {
-      throw new AppError('Loan record not found.', 404);
-    }
-
-    const staff = await customerModel.findCollectorById(parsedCollectorId, conn);
-    if (!staff || staff.role === 'Customer') {
-      throw new AppError(
-        'Selected user must be an active Staff account.',
-        400
-      );
-    }
-    if (staff.status !== 'Active') {
-      throw new AppError(
-        `Staff member "${staff.full_name}" is ${staff.status.toLowerCase()} and cannot be assigned.`,
-        400
-      );
-    }
-
-    await conn.query(
-      `UPDATE loans
-       SET assigned_collector_id = ?,
-           updated_by = ?
-       WHERE id = ?`,
-      [parsedCollectorId, auth.userId, parsedLoanId]
-    );
-
-    await loanModel.insertAuditLog(
-      {
-        loanId: parsedLoanId,
-        actorUserId: auth.userId,
-        eventType: 'LOAN_COLLECTOR_ASSIGNED',
-        previousStatus: loan.status,
-        nextStatus: loan.status,
-        summary: `Assigned collection responsibility for ${loan.loan_code} to ${staff.full_name} (${staff.role}) — ${cleanReason}`,
-        details: {
-          collectorId: staff.id,
-          collectorName: staff.full_name,
-          collectorRole: staff.role,
-          previousCollectorId: loan.assigned_collector_id || null,
-          reason: cleanReason,
-        },
-        ipAddress,
-        userAgent,
-      },
-      conn
-    );
-
-    await conn.commit();
-    return {
-      loanId: parsedLoanId,
-      loanCode: loan.loan_code,
-      assignedCollectorId: staff.id,
-      assignedCollectorName: staff.full_name,
-      assignedCollectorRole: staff.role,
-    };
-  } catch (error) {
-    await conn.rollback().catch(() => {});
-    throw error;
-  } finally {
-    conn.release();
-  }
+  return {
+    loanId: updated.loan.id,
+    loanCode: updated.loan.loanCode,
+    assignedCollectorId: updated.loan.assignedCollectorId,
+    assignedCollectorName: updated.loan.assignedCollectorName || '',
+    assignedCollectorRole: updated.loan.assignedCollectorId ? 'Collector' : '',
+    loan: updated.loan,
+    auditLogs: updated.auditLogs,
+  };
 }
 
 module.exports = {
