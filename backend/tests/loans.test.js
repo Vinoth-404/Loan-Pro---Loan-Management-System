@@ -18,6 +18,7 @@ const {
   seedRolesAndPermissions,
 } = require('../src/config/schema');
 const systemSettingsModel = require('../src/models/systemSettingsModel');
+const collectionService = require('../src/services/collectionService');
 const { computeLoanSchedule } = require('../src/utils/loanCalculator');
 const app = require('../src/app');
 const {
@@ -46,8 +47,12 @@ let dbConn;
 let adminToken;
 let managerToken;
 let collectorAToken;
+let collectorBToken;
+let adminUserId;
+let managerUserId;
 let collectorAId;
 let collectorBId;
+let inactiveCollectorId;
 let docTypeId;
 let loanTypeId;
 let flatInterestId;
@@ -123,8 +128,9 @@ test.before(async () => {
      VALUES
        ('Loan Manager', 'loan_mgr', '9000020001', ?, 'Manager', 'Active'),
        ('Collector Alpha', 'loan_col_a', '9000020002', ?, 'Collector', 'Active'),
-       ('Collector Beta', 'loan_col_b', '9000020003', ?, 'Collector', 'Active')`,
-    [hash, hash, hash]
+       ('Collector Beta', 'loan_col_b', '9000020003', ?, 'Collector', 'Active'),
+       ('Collector Inactive', 'loan_col_inactive', '9000020004', ?, 'Collector', 'Inactive')`,
+    [hash, hash, hash, hash]
   );
 
   const [[colA]] = await dbConn.query(
@@ -133,12 +139,21 @@ test.before(async () => {
   const [[colB]] = await dbConn.query(
     `SELECT id FROM users WHERE username = 'loan_col_b' LIMIT 1`
   );
+  const [[colInactive]] = await dbConn.query(
+    `SELECT id FROM users WHERE username = 'loan_col_inactive' LIMIT 1`
+  );
   collectorAId = colA.id;
   collectorBId = colB.id;
+  inactiveCollectorId = colInactive.id;
 
-  adminToken = (await loginAs('loan_admin', 'StrongPassword@123')).token;
-  managerToken = (await loginAs('loan_mgr')).token;
+  const adminLogin = await loginAs('loan_admin', 'StrongPassword@123');
+  const managerLogin = await loginAs('loan_mgr');
+  adminToken = adminLogin.token;
+  adminUserId = adminLogin.user.id;
+  managerToken = managerLogin.token;
+  managerUserId = managerLogin.user.id;
   collectorAToken = (await loginAs('loan_col_a')).token;
+  collectorBToken = (await loginAs('loan_col_b')).token;
 
   const docRes = await fetch(`${baseUrl}/master-data/document-types`, {
     method: 'POST',
@@ -771,6 +786,7 @@ test('3. Rejection, cancellation, duplicate transaction ref, and role-based scop
       numberOfInstallments: 15,
       loanStartDate: '2026-07-01',
       firstRepaymentDate: '2026-07-01',
+      assignedCollectorId: collectorAId,
       submitForApproval: true,
     }),
   });
@@ -916,4 +932,655 @@ test('3. Rejection, cancellation, duplicate transaction ref, and role-based scop
     body: JSON.stringify({ customerId: c2Data.customer.id, principalAmount: '1000' }),
   });
   assert.equal(custCreateDenied.status, 403);
+});
+
+test('4. Outstanding balance calculation across unpaid, partial, fully paid, failed/pending, and interest-bearing loans', async () => {
+  const customerId = cleanupCustomerIds[0];
+  const [[adminUserRow]] = await dbConn.query(
+    `SELECT id FROM users WHERE username = 'loan_admin' LIMIT 1`
+  );
+  const adminUserId = adminUserRow.id;
+
+  // Scenario 1 & 5: ₹1,00,000 interest-bearing loan (12% yearly Flat, 12 monthly installments -> ₹1,12,000 payable) with ₹0 paid
+  const createHundredKRes = await fetch(`${baseUrl}/loans`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${managerToken}`,
+    },
+    body: JSON.stringify({
+      customerId,
+      loanTypeId,
+      principalAmount: '100000',
+      interestType: 'Flat',
+      interestTypeId: flatInterestId,
+      interestRate: '12',
+      interestRatePeriod: 'Yearly',
+      repaymentFrequencyId: monthlyFreqId,
+      loanTenure: 12,
+      numberOfInstallments: 12,
+      loanStartDate: '2026-08-01',
+      firstRepaymentDate: '2026-09-01',
+      preferredDisbursementMethodId: cashMethodId,
+      submitForApproval: true,
+    }),
+  });
+  assert.equal(createHundredKRes.status, 201);
+  const createdLoan = await createHundredKRes.json();
+  const hundredKLoanId = createdLoan.loan.id;
+  cleanupLoanIds.push(hundredKLoanId);
+
+  // Even before disbursement, Balance Amount equals full Total Payable (₹1,12,000), NOT ₹0 or ₹1,00,000
+  assert.equal(createdLoan.loan.principalAmount, 100000);
+  assert.equal(createdLoan.loan.totalPayable, 112000);
+  assert.equal(createdLoan.loan.totalPaid, 0);
+  assert.equal(createdLoan.loan.outstandingAmount, 112000);
+
+  // Also verify historical DB rows with stale outstanding_amount = 0.00 still report ₹1,12,000 cleanly on list & details
+  await dbConn.query(
+    'UPDATE loans SET outstanding_amount = 0.00 WHERE id = ?',
+    [hundredKLoanId]
+  );
+
+  const listZeroPaidRes = await fetch(
+    `${baseUrl}/loans?search=${createdLoan.loan.loanCode}`,
+    { headers: { Authorization: `Bearer ${adminToken}` } }
+  );
+  assert.equal(listZeroPaidRes.status, 200);
+  const listedUnpaid = (await listZeroPaidRes.json()).items[0];
+  assert.equal(listedUnpaid.principalAmount, 100000);
+  assert.equal(listedUnpaid.totalPayable, 112000);
+  assert.equal(listedUnpaid.totalPaid, 0);
+  assert.equal(listedUnpaid.outstandingAmount, 112000);
+
+  // Move to Approved -> Disbursement Pending -> Disbursed -> Active
+  await fetch(`${baseUrl}/loans/${hundredKLoanId}/approve`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({}),
+  });
+  await fetch(`${baseUrl}/loans/${hundredKLoanId}/disbursement-pending`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  await fetch(`${baseUrl}/loans/${hundredKLoanId}/disburse`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      paymentMethodId: cashMethodId,
+      disbursementDate: '2026-08-01',
+    }),
+  });
+  const actRes = await fetch(`${baseUrl}/loans/${hundredKLoanId}/activate`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(actRes.status, 200);
+  const activeDetail = await actRes.json();
+  const schedule = activeDetail.schedule;
+  assert.equal(schedule.length, 12);
+
+  // Scenario 2: Partial payment (₹5,000 on first installment while remaining installments remain Pending/Upcoming)
+  const partialPayRes = await fetch(`${baseUrl}/collections/payments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      scheduleId: schedule[0].id,
+      paymentAmount: '5000.00',
+      paymentDate: '2026-09-01',
+      paymentMethodId: cashMethodId,
+    }),
+  });
+  assert.equal(partialPayRes.status, 201);
+
+  // Scenario 4: Failed mid-transaction payment must NOT reduce outstanding balance
+  await assert.rejects(
+    () =>
+      collectionService.recordPayment({
+        payload: {
+          scheduleId: schedule[1].id,
+          paymentAmount: '4000.00',
+          paymentDate: '2026-09-01',
+          paymentMethodId: cashMethodId,
+          idempotencyKey: 'loan-balance-failed-tx',
+        },
+        auth: { userId: adminUserId, role: 'Admin' },
+        _afterInsertHook: async () => {
+          throw new Error('Simulated payment gateway failure');
+        },
+      }),
+    /Simulated payment gateway failure/
+  );
+
+  const listPartial = (
+    await (
+      await fetch(`${baseUrl}/loans?search=${createdLoan.loan.loanCode}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json()
+  ).items[0];
+  const detailPartial = (
+    await (
+      await fetch(`${baseUrl}/loans/${hundredKLoanId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json()
+  ).loan;
+  const custHistoryPartial = (
+    await (
+      await fetch(`${baseUrl}/customers/${customerId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json()
+  ).loanHistory.find((item) => item.id === hundredKLoanId);
+
+  assert.equal(listPartial.totalPaid, 5000);
+  assert.equal(listPartial.outstandingAmount, 107000);
+  assert.equal(detailPartial.totalPaid, 5000);
+  assert.equal(detailPartial.outstandingAmount, 107000);
+  assert.equal(custHistoryPartial.pendingAmount, 107000);
+
+  // Scenario 3: Fully paid loan across all 12 installments displays ₹0 balance
+  const refreshedDetail = await (
+    await fetch(`${baseUrl}/loans/${hundredKLoanId}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  for (const row of refreshedDetail.schedule) {
+    if (Number(row.remainingAmount) <= 0) continue;
+    const payRest = await fetch(`${baseUrl}/collections/payments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        scheduleId: row.id,
+        paymentAmount: String(row.remainingAmount),
+        paymentDate: '2026-09-02',
+        paymentMethodId: cashMethodId,
+      }),
+    });
+    assert.equal(payRest.status, 201);
+  }
+
+  const listClosed = (
+    await (
+      await fetch(`${baseUrl}/loans?search=${createdLoan.loan.loanCode}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json()
+  ).items[0];
+  const detailClosed = (
+    await (
+      await fetch(`${baseUrl}/loans/${hundredKLoanId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json()
+  ).loan;
+  assert.equal(listClosed.status, 'Closed');
+  assert.equal(listClosed.totalPaid, 112000);
+  assert.equal(listClosed.outstandingAmount, 0);
+  assert.equal(detailClosed.outstandingAmount, 0);
+
+  // Never negative balance even if recorded total_paid exceeds total_payable
+  await dbConn.query('UPDATE loans SET status = ? WHERE id = ?', [
+    'Active',
+    hundredKLoanId,
+  ]);
+  await dbConn.query(
+    `INSERT INTO collections (
+      receipt_number, loan_id, schedule_id, customer_id, payment_method_id,
+      loan_code, payment_method_name, installment_number, payment_date,
+      principal_paid, interest_paid, penalty_paid, amount_paid, total_paid,
+      remaining_installment_balance, remaining_loan_balance, recorded_by
+    ) VALUES (?, ?, ?, ?, ?, ?, 'Cash', 12, '2026-09-03', 100.00, 0.00, 0.00, 100.00, 100.00, 0.00, 0.00, ?)`,
+    [
+      'RCP-OVERPAY-1',
+      hundredKLoanId,
+      schedule[11].id,
+      customerId,
+      cashMethodId,
+      createdLoan.loan.loanCode,
+      adminUserId,
+    ]
+  );
+  const overpaidLoan = (
+    await (
+      await fetch(`${baseUrl}/loans/${hundredKLoanId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json()
+  ).loan;
+  assert.equal(overpaidLoan.outstandingAmount, 0);
+});
+test('5. Admin can approve a loan created by the same Admin without automatic disbursement or activation', async () => {
+  const customerId = cleanupCustomerIds[0];
+  const { user: adminUser } = await loginAs(
+    'loan_admin',
+    'StrongPassword@123'
+  );
+
+  // Admin creates a loan
+  const createRes = await fetch(`${baseUrl}/loans`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      customerId,
+      loanTypeId,
+      principalAmount: '12000',
+      interestType: 'Flat',
+      interestTypeId: flatInterestId,
+      interestRate: '10',
+      interestRatePeriod: 'Yearly',
+      repaymentFrequencyId: monthlyFreqId,
+      loanTenure: 6,
+      numberOfInstallments: 6,
+      loanStartDate: '2026-09-01',
+      firstRepaymentDate: '2026-10-01',
+      preferredDisbursementMethodId: cashMethodId,
+      submitForApproval: true,
+    }),
+  });
+
+  assert.equal(createRes.status, 201);
+
+  const created = await createRes.json();
+  const loanId = created.loan.id;
+  cleanupLoanIds.push(loanId);
+
+  assert.equal(created.loan.status, 'Pending Approval');
+
+  // Same Admin approves their own loan
+  const approveRes = await fetch(`${baseUrl}/loans/${loanId}/approve`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ remarks: 'Admin self-approval test' }),
+  });
+
+  assert.equal(approveRes.status, 200);
+
+  const approved = await approveRes.json();
+
+  assert.equal(approved.loan.status, 'Approved');
+  assert.equal(Number(approved.loan.approvedById), Number(adminUser.id));
+  assert.ok(approved.loan.approvedAt);
+  assert.ok(approved.loan.termsLockedAt);
+
+  // Approval must not automatically disburse or activate the loan
+  assert.equal(approved.loan.disbursedAt, null);
+  assert.equal(approved.loan.activatedAt, null);
+});
+
+test('6. Enforces loan-level collector assignment across creation, Draft edit, Manage Collector API, RBAC, and strict Collector scope', async () => {
+  const custWithLegacyColId = cleanupCustomerIds[1]; // Has customers.assigned_collector_id = collectorAId
+  const baseLoanPayload = {
+    customerId: custWithLegacyColId,
+    loanTypeId,
+    principalAmount: '10000',
+    interestType: 'Flat',
+    interestTypeId: flatInterestId,
+    interestRate: '10',
+    interestRatePeriod: 'Yearly',
+    repaymentFrequencyId: monthlyFreqId,
+    loanTenure: 6,
+    numberOfInstallments: 6,
+    loanStartDate: '2026-10-01',
+    firstRepaymentDate: '2026-11-01',
+    preferredDisbursementMethodId: cashMethodId,
+  };
+
+  // 1. Creation without assignedCollectorId defaults to NULL (must NOT inherit customer.assignedCollectorId)
+  const unassignedRes = await fetch(`${baseUrl}/loans`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify(baseLoanPayload),
+  });
+  assert.equal(unassignedRes.status, 201);
+  const unassignedLoan = (await unassignedRes.json()).loan;
+  cleanupLoanIds.push(unassignedLoan.id);
+  assert.equal(unassignedLoan.assignedCollectorId, null);
+  assert.equal(unassignedLoan.assignedCollectorName, '');
+
+  // Unassigned loan is inaccessible to Collectors even when legacy customer.assigned_collector_id matches
+  const colUnassignedRes = await fetch(`${baseUrl}/loans/${unassignedLoan.id}`, {
+    headers: { Authorization: `Bearer ${collectorAToken}` },
+  });
+  assert.equal(colUnassignedRes.status, 403);
+
+  // 2 & 3. Same customer supports two loans assigned to different Collectors independently
+  const loanARes = await fetch(`${baseUrl}/loans`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      ...baseLoanPayload,
+      assignedCollectorId: collectorAId,
+    }),
+  });
+  assert.equal(loanARes.status, 201);
+  const loanA = (await loanARes.json()).loan;
+  cleanupLoanIds.push(loanA.id);
+  assert.equal(loanA.assignedCollectorId, collectorAId);
+
+  const loanBRes = await fetch(`${baseUrl}/loans`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      ...baseLoanPayload,
+      assignedCollectorId: collectorBId,
+    }),
+  });
+  assert.equal(loanBRes.status, 201);
+  const loanB = (await loanBRes.json()).loan;
+  cleanupLoanIds.push(loanB.id);
+  assert.equal(loanB.assignedCollectorId, collectorBId);
+
+  // 4 & 5. Inactive Collector and invalid roles rejected on creation
+  for (const invalidTarget of [inactiveCollectorId, adminUserId, managerUserId, 999999]) {
+    const badRes = await fetch(`${baseUrl}/loans`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        ...baseLoanPayload,
+        assignedCollectorId: invalidTarget,
+      }),
+    });
+    assert.equal(badRes.status, 400);
+  }
+
+  // 6-9. Draft Edit supports assigning, changing, removing, and preserving omitted field
+  // Assign Collector to Unassigned Draft using partial collector-only payload (preserves principal & tenure)
+  const draftAssignRes = await fetch(`${baseUrl}/loans/${unassignedLoan.id}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${managerToken}`,
+    },
+    body: JSON.stringify({ assignedCollectorId: collectorAId }),
+  });
+  assert.equal(draftAssignRes.status, 200);
+  const draftAssigned = await draftAssignRes.json();
+  assert.equal(draftAssigned.loan.assignedCollectorId, collectorAId);
+  assert.equal(draftAssigned.loan.principalAmount, 10000);
+
+  // Full Draft edit omitting assignedCollectorId preserves collectorAId
+  const draftPreserveRes = await fetch(`${baseUrl}/loans/${unassignedLoan.id}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      ...baseLoanPayload,
+      principalAmount: '12000',
+    }),
+  });
+  assert.equal(draftPreserveRes.status, 200);
+  const draftPreserved = await draftPreserveRes.json();
+  assert.equal(draftPreserved.loan.assignedCollectorId, collectorAId);
+  assert.equal(draftPreserved.loan.principalAmount, 12000);
+
+  // Change Collector via Draft edit
+  const draftChangeRes = await fetch(`${baseUrl}/loans/${unassignedLoan.id}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      ...baseLoanPayload,
+      principalAmount: '12000',
+      assignedCollectorId: collectorBId,
+    }),
+  });
+  assert.equal(draftChangeRes.status, 200);
+  assert.equal((await draftChangeRes.json()).loan.assignedCollectorId, collectorBId);
+
+  // Remove Collector via Draft edit (back to NULL)
+  const draftRemoveRes = await fetch(`${baseUrl}/loans/${unassignedLoan.id}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ assignedCollectorId: null }),
+  });
+  assert.equal(draftRemoveRes.status, 200);
+  const draftRemoved = await draftRemoveRes.json();
+  assert.equal(draftRemoved.loan.assignedCollectorId, null);
+  assert.ok(
+    draftRemoved.auditLogs.some((log) => log.eventType === 'LOAN_COLLECTOR_UPDATED')
+  );
+
+  // 10-16. Manage Collector API (PATCH /api/loans/:id/collector) & RBAC
+  // Unauthenticated -> 401
+  const unauthPatch = await fetch(`${baseUrl}/loans/${loanA.id}/collector`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ assignedCollectorId: collectorBId }),
+  });
+  assert.equal(unauthPatch.status, 401);
+
+  // Collector -> 403
+  const colPatch = await fetch(`${baseUrl}/loans/${loanA.id}/collector`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${collectorAToken}`,
+    },
+    body: JSON.stringify({ assignedCollectorId: collectorBId }),
+  });
+  assert.equal(colPatch.status, 403);
+
+  // Customer -> 403
+  const custLoginToken = (await loginAs('9876507002')).token;
+  const custPatch = await fetch(`${baseUrl}/loans/${loanA.id}/collector`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${custLoginToken}`,
+    },
+    body: JSON.stringify({ assignedCollectorId: collectorBId }),
+  });
+  assert.equal(custPatch.status, 403);
+
+  // Authorized Manager -> 200
+  const mgrPatchOk = await fetch(`${baseUrl}/loans/${unassignedLoan.id}/collector`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${managerToken}`,
+    },
+    body: JSON.stringify({
+      assignedCollectorId: collectorAId,
+      remarks: 'Manager route assignment',
+    }),
+  });
+  assert.equal(mgrPatchOk.status, 200);
+  const mgrPatchBody = await mgrPatchOk.json();
+  assert.equal(mgrPatchBody.loan.assignedCollectorId, collectorAId);
+  assert.equal(mgrPatchBody.actorPermissions.canManageCollector, true);
+
+  // Manager permission revocation is enforced on Manage Collector API and actorPermissions
+  await fetch(`${baseUrl}/master-data/roles/Manager/permissions`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ grantedKeys: ['loans.view'] }),
+  });
+  const mgrRevokedPatch = await fetch(
+    `${baseUrl}/loans/${unassignedLoan.id}/collector`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${managerToken}`,
+      },
+      body: JSON.stringify({ assignedCollectorId: collectorBId }),
+    }
+  );
+  assert.equal(mgrRevokedPatch.status, 403);
+
+  const mgrRevokedDetail = await (
+    await fetch(`${baseUrl}/loans/${unassignedLoan.id}`, {
+      headers: { Authorization: `Bearer ${managerToken}` },
+    })
+  ).json();
+  assert.equal(mgrRevokedDetail.actorPermissions.canManageCollector, false);
+
+  await fetch(`${baseUrl}/master-data/roles/Manager/permissions/restore`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+
+  // Invalid target rejected (400)
+  const invalidPatch = await fetch(`${baseUrl}/loans/${loanA.id}/collector`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ assignedCollectorId: adminUserId }),
+  });
+  assert.equal(invalidPatch.status, 400);
+
+  // 18-19. Collector scope shifts immediately upon reassignment
+  assert.equal(
+    (
+      await fetch(`${baseUrl}/loans/${loanA.id}`, {
+        headers: { Authorization: `Bearer ${collectorAToken}` },
+      })
+    ).status,
+    200
+  );
+  assert.equal(
+    (
+      await fetch(`${baseUrl}/loans/${loanA.id}`, {
+        headers: { Authorization: `Bearer ${collectorBToken}` },
+      })
+    ).status,
+    403
+  );
+
+  // Admin reassigns loanA from Collector A to Collector B with remarks
+  const adminReassign = await fetch(`${baseUrl}/loans/${loanA.id}/collector`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      assignedCollectorId: collectorBId,
+      remarks: 'Zone shift to Beta',
+    }),
+  });
+  assert.equal(adminReassign.status, 200);
+  const reassignedBody = await adminReassign.json();
+  assert.equal(reassignedBody.loan.assignedCollectorId, collectorBId);
+  assert.ok(
+    reassignedBody.auditLogs.some(
+      (log) =>
+        log.eventType === 'LOAN_COLLECTOR_UPDATED' &&
+        String(log.summary).includes('Zone shift to Beta')
+    )
+  );
+
+  // Previous Collector (A) loses access; new Collector (B) gains access
+  assert.equal(
+    (
+      await fetch(`${baseUrl}/loans/${loanA.id}`, {
+        headers: { Authorization: `Bearer ${collectorAToken}` },
+      })
+    ).status,
+    403
+  );
+  assert.equal(
+    (
+      await fetch(`${baseUrl}/loans/${loanA.id}`, {
+        headers: { Authorization: `Bearer ${collectorBToken}` },
+      })
+    ).status,
+    200
+  );
+
+  // Admin removes assignment (back to Unassigned)
+  const adminUnassign = await fetch(`${baseUrl}/loans/${loanA.id}/collector`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      assignedCollectorId: null,
+      remarks: 'Cleared temporarily',
+    }),
+  });
+  assert.equal(adminUnassign.status, 200);
+  assert.equal((await adminUnassign.json()).loan.assignedCollectorId, null);
+  assert.equal(
+    (
+      await fetch(`${baseUrl}/loans/${loanA.id}`, {
+        headers: { Authorization: `Bearer ${collectorBToken}` },
+      })
+    ).status,
+    403
+  );
+
+  // Loans list filter checks (assigned / unassigned / specific collector)
+  const listUnassigned = await (
+    await fetch(`${baseUrl}/loans?assignedCollectorId=unassigned&limit=50`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  assert.ok(listUnassigned.items.some((i) => i.id === loanA.id));
+  assert.ok(!listUnassigned.items.some((i) => i.id === loanB.id));
+
+  const listAssigned = await (
+    await fetch(`${baseUrl}/loans?assignedCollectorId=assigned&limit=50`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  assert.ok(listAssigned.items.some((i) => i.id === loanB.id));
+  assert.ok(!listAssigned.items.some((i) => i.id === loanA.id));
+
+  // 17. Terminal status (Rejected / Cancelled / Closed) rejects Manage Collector
+  const rejectedLoanId = cleanupLoanIds[1]; // Loan 2 from Test 3 is Rejected
+  const terminalRes = await fetch(`${baseUrl}/loans/${rejectedLoanId}/collector`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ assignedCollectorId: collectorAId }),
+  });
+  assert.equal(terminalRes.status, 400);
 });

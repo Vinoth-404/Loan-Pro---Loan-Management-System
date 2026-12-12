@@ -157,6 +157,7 @@ async function createVerifiedCustomerAndActiveLoan({
       loanStartDate: getOffsetYmd(-30),
       firstRepaymentDate,
       preferredDisbursementMethodId: cashMethodId,
+      assignedCollectorId: collectorId || null,
       submitForApproval: true,
     }),
   });
@@ -870,4 +871,252 @@ test('4. Separates Daily, Weekly, and Monthly loans cleanly into their respectiv
   }).then((r) => r.json());
   assert.equal(dailyHist.items.length, 1);
   assert.equal(dailyHist.items[0].loanCode, dailyLoan.loanCode);
+});
+
+test('5. Enforces loan-level assignment without customer fallback, snapshots loan collector_id, and preserves historical snapshots on reassignment', async () => {
+  // Create customer with legacy customers.assigned_collector_id = collectorAId, but create an UNASSIGNED loan
+  const custEmail = 'legacy_fallback@test.local';
+  const custRes = await fetch(`${baseUrl}/customers`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      fullName: 'Fallback Guard Borrower',
+      mobileNumber: '9876599099',
+      email: custEmail,
+      assignedCollectorId: collectorAId,
+      kycDocuments: [
+        {
+          documentTypeId: docTypeId,
+          documentNumber: '887766554433',
+          fileName: 'kyc.png',
+          mimeType: 'image/png',
+          fileDataBase64: SAMPLE_PNG_BASE64,
+        },
+      ],
+    }),
+  });
+  assert.equal(custRes.status, 201);
+  const cust = (await custRes.json()).customer;
+  const prof = await (
+    await fetch(`${baseUrl}/customers/${cust.id}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  await fetch(`${baseUrl}/customers/${cust.id}/kyc/${prof.kycDocuments[0].id}/verify`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+
+  // Active Unassigned loan (assignedCollectorId: null)
+  const createUnassignedRes = await fetch(`${baseUrl}/loans`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${managerToken}`,
+    },
+    body: JSON.stringify({
+      customerId: cust.id,
+      loanTypeId,
+      interestType: 'Flat',
+      interestTypeId: flatInterestId,
+      principalAmount: '4000',
+      interestRate: '0',
+      interestRatePeriod: 'Yearly',
+      repaymentFrequencyId: monthlyFreqId,
+      loanTenure: 2,
+      numberOfInstallments: 2,
+      loanStartDate: getOffsetYmd(-30),
+      firstRepaymentDate: getOffsetYmd(-2),
+      preferredDisbursementMethodId: cashMethodId,
+      assignedCollectorId: null,
+      submitForApproval: true,
+    }),
+  });
+  assert.equal(createUnassignedRes.status, 201);
+  const loanId = (await createUnassignedRes.json()).loan.id;
+  await fetch(`${baseUrl}/loans/${loanId}/approve`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  await fetch(`${baseUrl}/loans/${loanId}/disbursement-pending`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  await fetch(`${baseUrl}/loans/${loanId}/disburse`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      paymentMethodId: cashMethodId,
+      disbursementDate: getOffsetYmd(0),
+    }),
+  });
+  const actData = await (
+    await fetch(`${baseUrl}/loans/${loanId}/activate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  const sched1Id = actData.schedule[0].id;
+  const sched2Id = actData.schedule[1].id;
+
+  // Collector A MUST NOT see or collect the unassigned loan despite customer.assigned_collector_id === collectorAId
+  const colTryPay = await fetch(`${baseUrl}/collections/payments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${collectorAToken}`,
+    },
+    body: JSON.stringify({
+      scheduleId: sched1Id,
+      paymentAmount: '500',
+      paymentMethodId: cashMethodId,
+      paymentDate: getOffsetYmd(0),
+    }),
+  });
+  assert.equal(colTryPay.status, 403);
+
+  // Admin records payment on unassigned loan -> collector_id_snapshot MUST be NULL
+  const adminUnassignedPay = await fetch(`${baseUrl}/collections/payments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      scheduleId: sched1Id,
+      paymentAmount: '500',
+      paymentMethodId: cashMethodId,
+      paymentDate: getOffsetYmd(0),
+    }),
+  });
+  assert.equal(adminUnassignedPay.status, 201);
+  const unassignedColId = (await adminUnassignedPay.json()).receipt.id;
+  const [[unassignedSnap]] = await dbConn.query(
+    'SELECT collector_id_snapshot FROM collections WHERE id = ?',
+    [unassignedColId]
+  );
+  assert.equal(unassignedSnap.collector_id_snapshot, null);
+
+  // Assign loan to Collector A via /collections/loans/:loanId/collector (also check non-Collector staff rejected -> 400)
+  const invalidStaffAssign = await fetch(
+    `${baseUrl}/collections/loans/${loanId}/collector`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ collectorId: adminUserId }),
+    }
+  );
+  assert.equal(invalidStaffAssign.status, 400);
+
+  const assignARes = await fetch(
+    `${baseUrl}/collections/loans/${loanId}/collector`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        collectorId: collectorAId,
+        reason: 'Assign to Arun for follow-up',
+      }),
+    }
+  );
+  assert.equal(assignARes.status, 200);
+
+  // Collector A records payment on schedule 1 -> snapshot captures collectorAId
+  const payARes = await fetch(`${baseUrl}/collections/payments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${collectorAToken}`,
+    },
+    body: JSON.stringify({
+      scheduleId: sched1Id,
+      paymentAmount: '500',
+      paymentMethodId: cashMethodId,
+      paymentDate: getOffsetYmd(0),
+    }),
+  });
+  assert.equal(payARes.status, 201);
+  const payAColId = (await payARes.json()).receipt.id;
+  const [[snapA]] = await dbConn.query(
+    'SELECT collector_id_snapshot FROM collections WHERE id = ?',
+    [payAColId]
+  );
+  assert.equal(Number(snapA.collector_id_snapshot), collectorAId);
+
+  // Reassign loan to Collector B -> historical snapshots (NULL & collectorAId) MUST NOT change
+  const assignBRes = await fetch(
+    `${baseUrl}/collections/loans/${loanId}/collector`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        collectorId: collectorBId,
+        reason: 'Transfer to Bala',
+      }),
+    }
+  );
+  assert.equal(assignBRes.status, 200);
+
+  const [[snapUnassignedAfter]] = await dbConn.query(
+    'SELECT collector_id_snapshot FROM collections WHERE id = ?',
+    [unassignedColId]
+  );
+  const [[snapAAfter]] = await dbConn.query(
+    'SELECT collector_id_snapshot FROM collections WHERE id = ?',
+    [payAColId]
+  );
+  assert.equal(snapUnassignedAfter.collector_id_snapshot, null);
+  assert.equal(Number(snapAAfter.collector_id_snapshot), collectorAId);
+
+  // Collector B collects schedule 2 -> snapshot captures collectorBId
+  const payBRes = await fetch(`${baseUrl}/collections/payments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${collectorBToken}`,
+    },
+    body: JSON.stringify({
+      scheduleId: sched2Id,
+      paymentAmount: '500',
+      paymentMethodId: cashMethodId,
+      paymentDate: getOffsetYmd(0),
+    }),
+  });
+  assert.equal(payBRes.status, 201);
+  const payBColId = (await payBRes.json()).receipt.id;
+  const [[snapB]] = await dbConn.query(
+    'SELECT collector_id_snapshot FROM collections WHERE id = ?',
+    [payBColId]
+  );
+  assert.equal(Number(snapB.collector_id_snapshot), collectorBId);
+
+  // Unassign via Collections endpoint too -> 200
+  const unassignRes = await fetch(
+    `${baseUrl}/collections/loans/${loanId}/collector`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ collectorId: null, reason: 'Clear assignment' }),
+    }
+  );
+  assert.equal(unassignRes.status, 200);
+  assert.equal((await unassignRes.json()).assignedCollectorId, null);
 });

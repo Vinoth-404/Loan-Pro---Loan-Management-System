@@ -93,17 +93,15 @@ export default function AadhaarKycModal({
       return
     }
 
-    if (customerPhoto) {
-      const photoErr = validateSelectedFile(
-        customerPhoto,
-        ALLOWED_PHOTO_TYPES,
-        'JPG, JPEG, or PNG',
-        'Customer Photo',
-      )
-      if (photoErr) {
-        setErrorMessage(photoErr)
-        return
-      }
+    const photoErr = validateSelectedFile(
+      customerPhoto,
+      ALLOWED_PHOTO_TYPES,
+      'JPG, JPEG, or PNG',
+      'Customer Photo',
+    )
+    if (photoErr) {
+      setErrorMessage(photoErr)
+      return
     }
 
     if (!consentAccepted) {
@@ -128,23 +126,19 @@ export default function AadhaarKycModal({
             aadhaarFile.type === 'image/jpg' ? 'image/jpeg' : aadhaarFile.type,
           dataUrl: aadhaarDataUrl,
         },
-        ...(customerPhoto && photoDataUrl
-          ? {
-              customerPhoto: {
-                fileName: customerPhoto.name,
-                mimeType:
-                  customerPhoto.type === 'image/jpg'
-                    ? 'image/jpeg'
-                    : customerPhoto.type,
-                dataUrl: photoDataUrl,
-              },
-            }
-          : {}),
+        customerPhoto: {
+          fileName: customerPhoto.name,
+          mimeType:
+            customerPhoto.type === 'image/jpg'
+              ? 'image/jpeg'
+              : customerPhoto.type,
+          dataUrl: photoDataUrl,
+        },
       })
       onClose()
     } catch (error) {
       setErrorMessage(
-        extractApiError(error, 'Unable to complete Aadhaar KYC verification.'),
+        extractApiError(error, 'Unable to submit Aadhaar KYC documents.'),
       )
     } finally {
       setIsSubmitting(false)
@@ -178,7 +172,7 @@ export default function AadhaarKycModal({
           <StatusBanner
             tone="info"
             title="Processing upload"
-            message="Checking uploaded Aadhaar document and customer photo..."
+            message="Uploading Aadhaar document and customer photograph for manual review..."
           />
         ) : null}
 
@@ -207,7 +201,10 @@ export default function AadhaarKycModal({
 
         <div>
           <label htmlFor="aadhaar-kyc-photo" className={APP_UI.modalLabel}>
-            Customer Photo (JPG, JPEG, PNG — Optional)
+            Customer Photo (JPG, JPEG, PNG){' '}
+            <span className="text-[#6B7280]" aria-hidden="true">
+              *
+            </span>
           </label>
           <input
             id="aadhaar-kyc-photo"
@@ -235,8 +232,8 @@ export default function AadhaarKycModal({
             className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#D1D5DB] accent-[#111111]"
           />
           <span>
-            Customer consents to Aadhaar document and photo verification
-            against their profile.
+            Customer consents to Aadhaar document and photograph submission for
+            manual KYC review.
           </span>
         </label>
 

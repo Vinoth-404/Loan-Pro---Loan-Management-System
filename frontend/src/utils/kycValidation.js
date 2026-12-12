@@ -45,7 +45,7 @@ export function validateAadhaarFile(file) {
 }
 
 export function validateCustomerPhotoFile(file) {
-  if (!file) return 'Customer photo is required for Aadhaar photo matching.'
+  if (!file) return 'Customer photograph is required for Aadhaar KYC.'
   const mime = normalizeKycFileMime(file)
   if (!ALLOWED_CUSTOMER_PHOTO_MIME_TYPES.includes(mime)) {
     return 'Customer Photo must be a JPG, JPEG, or PNG file.'
@@ -54,6 +54,13 @@ export function validateCustomerPhotoFile(file) {
     return 'Customer Photo size must be 5 MB or smaller.'
   }
   return ''
+}
+
+export function formatKycStatusLabel(status) {
+  if (status === 'Verified') return 'Manually Verified'
+  if (status === 'Rejected' || status === 'Failed') return 'Rejected'
+  if (status === 'Not Submitted') return 'Not Submitted'
+  return 'Pending Review'
 }
 
 export function readFileAsDataUrl(file) {

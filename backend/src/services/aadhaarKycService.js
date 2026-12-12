@@ -4,13 +4,6 @@ const path = require('path');
 const { pool } = require('../config/db');
 const customerModel = require('../models/customerModel');
 const systemSettingsModel = require('../models/systemSettingsModel');
-const { matchAadhaarAndCustomerPhotos } = require('../utils/aadhaarFaceMatcher');
-const {
-  compareAadhaarDob,
-  compareAadhaarNames,
-  normalizeDobForComparison,
-} = require('../utils/aadhaarNameMatcher');
-const { verifyUidaiSecureQrDocument } = require('../utils/aadhaarQrVerifier');
 const {
   decryptBinaryBuffer,
   encryptBinaryBuffer,
@@ -32,7 +25,7 @@ const ALLOWED_AADHAAR_MIMES = new Set([
 const ALLOWED_PHOTO_MIMES = new Set(['image/jpeg', 'image/png']);
 
 const CONSENT_STATEMENT =
-  'I consent to offline verification of my Aadhaar Secure QR Code and photograph against my registered profile details for KYC evaluation.';
+  'I consent to submission and manual review of my Aadhaar document and photograph against my profile details for KYC verification.';
 
 function parsePositiveId(rawId, label = 'ID') {
   const num = Number(rawId);
@@ -40,6 +33,16 @@ function parsePositiveId(rawId, label = 'ID') {
     throw new AppError(`Invalid ${label}.`, 400);
   }
   return num;
+}
+
+function formatDateOnlyForStorage(rawDob) {
+  if (!rawDob) return null;
+  if (rawDob instanceof Date && !Number.isNaN(rawDob.getTime())) {
+    return rawDob.toISOString().slice(0, 10);
+  }
+  const str = String(rawDob).trim();
+  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return isoMatch ? `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}` : null;
 }
 
 function assertCustomerKycScope(customer, auth) {
@@ -105,7 +108,9 @@ function validateAndDecodeUpload(
     throw new AppError(`${fieldLabel} file is required.`, 400);
   }
 
-  const fileName = path.basename(String(fileObj.fileName || '').trim()).slice(0, 255);
+  const fileName = path
+    .basename(String(fileObj.fileName || '').trim())
+    .slice(0, 255);
   const declaredMime = normalizeDeclaredMime(fileObj.mimeType, fileName);
   const rawDataUrl = String(fileObj.dataUrl || '').trim();
 
@@ -193,168 +198,15 @@ async function deleteStorageKeyQuietly(storageKey) {
   }
 }
 
-function decideFinalAadhaarKycStatus({
-  qrResult,
-  nameResult,
-  dobResult,
-  photoResult,
-  hasCustomerPhoto,
-}) {
-  if (qrResult.authenticityStatus === 'Invalid Signature') {
-    return {
-      kycStatus: 'Rejected',
-      precheckStatus: 'Manual Review',
-      uidaiQrStatus: 'Failed',
-      precheckSummary:
-        qrResult.authenticityMessage ||
-        'Aadhaar Secure QR payload failed integrity or signature validation.',
-      decisionReason:
-        qrResult.authenticityMessage ||
-        'Aadhaar Secure QR digital signature validation failed.',
-    };
+async function assertStoredFileAccessible(storageKey) {
+  if (!storageKey) return false;
+  try {
+    const fullPath = resolveEncryptedStoragePath(storageKey);
+    await fs.access(fullPath);
+    return true;
+  } catch {
+    return false;
   }
-
-  // Genuine cryptographic UIDAI verification succeeded (valid pinned non-expired official Secure QR cert)
-  if (qrResult.signatureVerified) {
-    if (nameResult.status === 'Mismatch') {
-      return {
-        kycStatus: 'Rejected',
-        precheckStatus: 'Manual Review',
-        uidaiQrStatus: 'Verified',
-        precheckSummary: nameResult.reason,
-        decisionReason:
-          nameResult.reason ||
-          'Aadhaar verified name does not match customer registered name.',
-      };
-    }
-
-    if (dobResult?.status === 'Mismatch') {
-      return {
-        kycStatus: 'Rejected',
-        precheckStatus: 'Manual Review',
-        uidaiQrStatus: 'Verified',
-        precheckSummary: dobResult.reason,
-        decisionReason:
-          dobResult.reason ||
-          'Aadhaar verified date of birth does not match customer registered date of birth.',
-      };
-    }
-
-    if (photoResult.status === 'Mismatch') {
-      return {
-        kycStatus: 'Rejected',
-        precheckStatus: 'Manual Review',
-        uidaiQrStatus: 'Verified',
-        precheckSummary: photoResult.message,
-        decisionReason:
-          photoResult.message ||
-          'Customer photo does not match photograph extracted from Aadhaar.',
-      };
-    }
-
-    const dobPassed =
-      !dobResult ||
-      dobResult.status === 'Matched' ||
-      dobResult.status === 'Not Evaluated';
-
-    if (
-      nameResult.status === 'Matched' &&
-      dobPassed &&
-      hasCustomerPhoto &&
-      photoResult.status === 'Matched'
-    ) {
-      return {
-        kycStatus: 'Verified',
-        precheckStatus: 'Pre-check Passed',
-        uidaiQrStatus: 'Verified',
-        precheckSummary:
-          'Cryptographic Secure QR verification and all demographic/photo checks passed.',
-        decisionReason:
-          'UIDAI Secure QR digital signature, demographic details, and photo match passed automatically.',
-      };
-    }
-
-    const reasons = [];
-    if (nameResult.status !== 'Matched') reasons.push(nameResult.reason);
-    if (dobResult && !dobPassed) reasons.push(dobResult.reason);
-    if (!hasCustomerPhoto) reasons.push('Customer photo not submitted for comparison.');
-    else if (photoResult.status !== 'Matched') reasons.push(photoResult.message);
-    const reasonText =
-      reasons.filter(Boolean).join(' ') ||
-      'Verification result is inconclusive and requires Admin Manual Review.';
-    return {
-      kycStatus: 'Manual Review',
-      precheckStatus: 'Manual Review',
-      uidaiQrStatus: 'Verified',
-      precheckSummary: reasonText,
-      decisionReason: reasonText,
-    };
-  }
-
-  // Interim free workflow: extract local PDF/QR hints & run optional visual pre-check.
-  // Cryptographic authenticity is NOT verified here; Admin MUST verify via UIDAI QR Reader.
-  const hasReadableSecureQr =
-    Boolean(qrResult.qrDetected) &&
-    qrResult.qrVersion !== 'non-secure' &&
-    qrResult.qrVersion !== 'malformed';
-  const dobPrecheckOk =
-    !dobResult ||
-    dobResult.status === 'Matched' ||
-    dobResult.status === 'Not Evaluated';
-  const photoPrecheckOk = hasCustomerPhoto && photoResult.status === 'Matched';
-
-  if (
-    hasReadableSecureQr &&
-    nameResult.status === 'Matched' &&
-    dobPrecheckOk &&
-    photoPrecheckOk
-  ) {
-    const summary =
-      'Automatic pre-check passed (readable Secure QR, name match, and visual photo similarity). Pending Admin verification via Official UIDAI QR Code Reader.';
-    return {
-      kycStatus: 'Pre-check Passed',
-      precheckStatus: 'Pre-check Passed',
-      uidaiQrStatus: 'Pending',
-      precheckSummary: summary,
-      decisionReason: summary,
-    };
-  }
-
-  const manualReasons = [];
-  if (!hasReadableSecureQr) {
-    manualReasons.push(
-      qrResult.authenticityMessage ||
-        'Document does not contain a readable UIDAI Secure QR code.'
-    );
-  }
-  if (nameResult.status !== 'Matched') {
-    manualReasons.push(
-      nameResult.reason ||
-        'Holder name could not be confirmed automatically against customer profile.'
-    );
-  }
-  if (dobResult && !dobPrecheckOk) {
-    manualReasons.push(dobResult.reason);
-  }
-  if (!hasCustomerPhoto) {
-    manualReasons.push('Customer photo not uploaded for optional visual similarity pre-check.');
-  } else if (photoResult.status !== 'Matched') {
-    manualReasons.push(
-      photoResult.message || 'Visual photo similarity pre-check requires Manual Review.'
-    );
-  }
-
-  const combinedReason =
-    manualReasons.filter(Boolean).join(' ') ||
-    'Manual Review required prior to official UIDAI QR verification.';
-
-  return {
-    kycStatus: 'Manual Review',
-    precheckStatus: 'Manual Review',
-    uidaiQrStatus: 'Pending',
-    precheckSummary: combinedReason,
-    decisionReason: combinedReason,
-  };
 }
 
 function validateCustomerPhotoPayload(fileObj) {
@@ -374,11 +226,10 @@ async function executeVerificationPipeline({
   auth,
   ipAddress,
   userAgent,
-  uidaiCertsDirOverride,
-  trustedSha256List,
+  recordUploadHistory = true,
 }) {
   const kycSettings = await systemSettingsModel.getAadhaarKycSettings();
-  const normalizedCustomerDob = normalizeDobForComparison(customerDob).fullDate || null;
+  const normalizedCustomerDob = formatDateOnlyForStorage(customerDob);
   const writtenPaths = [];
   let verificationId;
 
@@ -386,9 +237,15 @@ async function executeVerificationPipeline({
     Date.now() + kycSettings.retentionDays * 24 * 60 * 60 * 1000
   );
 
-  const setupConn = await pool.getConnection();
+  const conn = await pool.getConnection();
   try {
-    await setupConn.beginTransaction();
+    await conn.beginTransaction();
+
+    const existingCustomer = await customerModel.findCustomerById(
+      parsedCustomerId,
+      conn
+    );
+    const previousStatus = existingCustomer?.kycStatus || 'Not Submitted';
 
     const aadhaarStorageKey = await writeEncryptedFile(
       parsedCustomerId,
@@ -402,6 +259,9 @@ async function executeVerificationPipeline({
           writtenPaths
         )
       : null;
+
+    const decisionReason =
+      'Documents uploaded. Pending Admin manual review.';
 
     verificationId = await customerModel.createAadhaarKycVerification(
       {
@@ -419,238 +279,74 @@ async function executeVerificationPipeline({
         photoStorageKey,
         customerRegisteredName: customerFullName,
         customerRegisteredDob: normalizedCustomerDob,
-        kycStatus: 'Processing',
+        verificationMethod: 'MANUAL',
+        kycStatus: 'Manual Review',
+        decisionReason,
         retentionExpiresAt,
         actorId: auth.userId,
       },
-      setupConn
+      conn
     );
-
-    await customerModel.recalculateCustomerKycStatus(
-      parsedCustomerId,
-      auth.userId,
-      setupConn
-    );
-
-    await setupConn.commit();
-  } catch (error) {
-    await setupConn.rollback().catch(() => {});
-    for (const p of writtenPaths) {
-      await fs.unlink(p).catch(() => {});
-    }
-    throw error;
-  } finally {
-    setupConn.release();
-  }
-
-  const qrResult = await verifyUidaiSecureQrDocument(
-    aadhaarUpload.buffer,
-    aadhaarUpload.mimeType,
-    { certsDir: uidaiCertsDirOverride, trustedSha256List }
-  );
-
-  let extractedPhotoStorageKey = null;
-  if (qrResult.extractedPhotoPngBuffer) {
-    try {
-      extractedPhotoStorageKey = await writeEncryptedFile(
-        parsedCustomerId,
-        qrResult.extractedPhotoPngBuffer,
-        writtenPaths
-      );
-    } catch {
-      extractedPhotoStorageKey = null;
-    }
-  }
-
-  let nameResult = {
-    aadhaarNormalized: '',
-    customerNormalized: '',
-    status: 'Not Evaluated',
-    score: null,
-    reason: '',
-  };
-  let dobResult = {
-    aadhaarDobFormatted: '',
-    customerDobFormatted: normalizedCustomerDob || '',
-    status: 'Not Evaluated',
-    reason: '',
-  };
-  let photoResult = {
-    status: 'Not Evaluated',
-    confidence: null,
-    thresholdUsed: kycSettings.photoMatchThreshold,
-    message: '',
-  };
-
-  const extractedCandidateName =
-    qrResult.aadhaarVerifiedName ||
-    qrResult.precheckName ||
-    qrResult.extractedTextName ||
-    '';
-  const extractedCandidateDob =
-    qrResult.aadhaarVerifiedDob ||
-    qrResult.precheckDob ||
-    qrResult.extractedTextDob ||
-    '';
-
-  if (qrResult.authenticityStatus !== 'Invalid Signature') {
-    if (extractedCandidateName) {
-      nameResult = compareAadhaarNames(
-        extractedCandidateName,
-        customerFullName
-      );
-    } else if (qrResult.qrDetected && qrResult.qrVersion !== 'non-secure') {
-      nameResult = {
-        aadhaarNormalized: '',
-        customerNormalized: '',
-        status: 'Uncertain',
-        score: 0,
-        reason: 'Holder name was not found in Aadhaar document for comparison.',
-      };
-    }
-
-    if (extractedCandidateDob) {
-      dobResult = compareAadhaarDob(
-        extractedCandidateDob,
-        normalizedCustomerDob
-      );
-    }
-
-    if (qrResult.extractedPhotoPngBuffer && customerPhotoUpload?.buffer) {
-      photoResult = await matchAadhaarAndCustomerPhotos(
-        qrResult.extractedPhotoPngBuffer,
-        customerPhotoUpload.buffer,
-        {
-          matchThreshold: kycSettings.photoMatchThreshold,
-          uncertainLow: kycSettings.photoUncertainLow,
-        }
-      );
-    } else if (qrResult.signatureVerified && !qrResult.extractedPhotoPngBuffer) {
-      photoResult = {
-        status: 'No Aadhaar Photo',
-        confidence: null,
-        thresholdUsed: kycSettings.photoMatchThreshold,
-        message: 'Aadhaar photograph could not be extracted from the Secure QR.',
-      };
-    } else if (!customerPhotoUpload) {
-      photoResult = {
-        status: 'Not Evaluated',
-        confidence: null,
-        thresholdUsed: kycSettings.photoMatchThreshold,
-        message: 'Customer photo not uploaded for optional visual similarity pre-check.',
-      };
-    }
-  }
-
-  const finalDecision = decideFinalAadhaarKycStatus({
-    qrResult,
-    nameResult,
-    dobResult,
-    photoResult,
-    hasCustomerPhoto: Boolean(customerPhotoUpload),
-  });
-
-  const finalConn = await pool.getConnection();
-  try {
-    await finalConn.beginTransaction();
-
-    await customerModel.updateAadhaarKycVerificationResult(
-      verificationId,
-      {
-        aadhaarNumberMasked: qrResult.aadhaarNumberMasked,
-        aadhaarReferenceId: qrResult.aadhaarReferenceId,
-        extractedPhotoStorageKey,
-        qrDetected: qrResult.qrDetected,
-        qrVersion: qrResult.qrVersion,
-        signatureVerified: qrResult.signatureVerified,
-        authenticityStatus: qrResult.authenticityStatus,
-        authenticityMessage: qrResult.authenticityMessage,
-        certificateName: qrResult.certificateName,
-        certificateIssuer: qrResult.certificateIssuer,
-        certificateValidFrom: qrResult.certificateValidFrom,
-        certificateValidTo: qrResult.certificateValidTo,
-        certificateStatus: qrResult.certificateStatus,
-        aadhaarVerifiedName: qrResult.aadhaarVerifiedName,
-        nameNormalizedAadhaar: nameResult.aadhaarNormalized,
-        nameNormalizedCustomer: nameResult.customerNormalized,
-        nameMatchStatus: nameResult.status,
-        nameMatchScore: nameResult.score,
-        aadhaarVerifiedDob: dobResult.aadhaarDobFormatted || extractedCandidateDob || '',
-        customerRegisteredDob: normalizedCustomerDob,
-        dobMatchStatus: dobResult.status,
-        photoMatchStatus: photoResult.status,
-        photoConfidence: photoResult.confidence,
-        photoThresholdUsed: photoResult.thresholdUsed,
-        pdfTextExtracted: Boolean(qrResult.pdfTextExtracted),
-        extractedTextName: extractedCandidateName || null,
-        precheckStatus: finalDecision.precheckStatus,
-        precheckSummary: finalDecision.precheckSummary,
-        uidaiQrStatus: finalDecision.uidaiQrStatus,
-        uidaiQrVerifiedBy: qrResult.signatureVerified ? auth.userId : null,
-        uidaiQrVerifiedAt: qrResult.signatureVerified ? new Date() : null,
-        kycStatus: finalDecision.kycStatus,
-        decisionReason: finalDecision.decisionReason,
-        actorId: auth.userId,
-      },
-      finalConn
-    );
-
-    if (
-      finalDecision.kycStatus === 'Verified' ||
-      finalDecision.kycStatus === 'Rejected' ||
-      finalDecision.kycStatus === 'Failed'
-    ) {
-      await customerModel.syncAadhaarLegacyDocumentStatus(
-        parsedCustomerId,
-        {
-          verificationStatus:
-            finalDecision.kycStatus === 'Verified' ? 'Verified' : 'Rejected',
-          rejectionReason:
-            finalDecision.kycStatus === 'Verified'
-              ? null
-              : finalDecision.decisionReason,
-          actorId: auth.userId,
-        },
-        finalConn
-      );
-    }
 
     const nextCustomerKycStatus =
       await customerModel.recalculateCustomerKycStatus(
         parsedCustomerId,
         auth.userId,
-        finalConn
+        conn
       );
+
+    if (recordUploadHistory) {
+      const legacyDocId = await customerModel.findLatestAadhaarLegacyDocId(
+        parsedCustomerId,
+        conn
+      );
+      await customerModel.recordKycHistory(
+        {
+          customerId: parsedCustomerId,
+          kycDocumentId: legacyDocId,
+          action: 'UPLOADED',
+          previousStatus,
+          nextStatus: 'Manual Review',
+          remarks: `[MANUAL] Submitted Aadhaar document (${aadhaarUpload.fileName})${
+            customerPhotoUpload
+              ? ` and customer photo (${customerPhotoUpload.fileName})`
+              : ''
+          } for Admin manual review.`,
+          actorId: auth.userId,
+        },
+        conn
+      );
+    }
 
     await customerModel.createCustomerAuditLog(
       {
         customerId: parsedCustomerId,
         actorUserId: auth.userId,
-        eventType: 'AADHAAR_KYC_EVALUATED',
-        summary: `Aadhaar KYC verification #${verificationId} completed with status "${finalDecision.kycStatus}".`,
+        eventType: 'AADHAAR_KYC_SUBMITTED',
+        summary: `Aadhaar KYC documents #${verificationId} submitted for Admin manual review.`,
         details: {
           verificationId,
-          aadhaarNumberMasked: qrResult.aadhaarNumberMasked || null,
-          authenticityStatus: qrResult.authenticityStatus,
-          certificateStatus: qrResult.certificateStatus || 'Not Checked',
-          nameMatchStatus: nameResult.status,
-          dobMatchStatus: dobResult.status,
-          photoMatchStatus: photoResult.status,
-          kycStatus: finalDecision.kycStatus,
+          verificationMethod: 'MANUAL',
+          hasAadhaarFile: true,
+          hasCustomerPhoto: Boolean(customerPhotoUpload),
+          kycStatus: 'Manual Review',
           customerKycStatus: nextCustomerKycStatus,
         },
         ipAddress,
         userAgent,
       },
-      finalConn
+      conn
     );
 
-    await finalConn.commit();
+    await conn.commit();
   } catch (error) {
-    await finalConn.rollback().catch(() => {});
+    await conn.rollback().catch(() => {});
+    for (const p of writtenPaths) {
+      await fs.unlink(p).catch(() => {});
+    }
     throw error;
   } finally {
-    finalConn.release();
+    conn.release();
   }
 
   return verificationId;
@@ -662,13 +358,12 @@ async function submitAndVerifyAadhaarKyc({
   auth,
   ipAddress,
   userAgent,
-  uidaiCertsDirOverride,
 }) {
   const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
 
   if (payload?.consentAccepted !== true) {
     throw new AppError(
-      'Explicit customer consent is required before Aadhaar Offline Verification.',
+      'Explicit customer consent is required before submitting Aadhaar KYC.',
       400
     );
   }
@@ -679,9 +374,9 @@ async function submitAndVerifyAadhaarKyc({
     fieldLabel: 'Aadhaar document',
   });
 
-  const customerPhotoUpload = payload?.customerPhoto
-    ? validateCustomerPhotoPayload(payload.customerPhoto)
-    : null;
+  const customerPhotoUpload = validateCustomerPhotoPayload(
+    payload?.customerPhoto
+  );
 
   const customer = await customerModel.findCustomerById(parsedCustomerId);
   if (!customer) {
@@ -698,7 +393,7 @@ async function submitAndVerifyAadhaarKyc({
     auth,
     ipAddress,
     userAgent,
-    uidaiCertsDirOverride,
+    recordUploadHistory: true,
   });
 }
 
@@ -719,7 +414,9 @@ async function getAadhaarKycFileBinary({
     parsedCustomerId,
     parsedVerId
   );
-  if (!row) throw new AppError('Aadhaar KYC verification record not found.', 404);
+  if (!row) {
+    throw new AppError('Aadhaar KYC verification record not found.', 404);
+  }
 
   if (row.documents_deleted_at) {
     throw new AppError(
@@ -735,10 +432,6 @@ async function getAadhaarKycFileBinary({
     storageKey = row.photo_storage_key;
     fileName = row.photo_file_name;
     mimeType = row.photo_mime_type;
-  } else if (kind === 'extracted_photo') {
-    storageKey = row.extracted_photo_storage_key;
-    fileName = `aadhaar-extracted-${parsedVerId}.png`;
-    mimeType = 'image/png';
   } else {
     storageKey = row.aadhaar_storage_key;
     fileName = row.aadhaar_file_name;
@@ -754,7 +447,10 @@ async function getAadhaarKycFileBinary({
   try {
     encryptedBuf = await fs.readFile(fullPath);
   } catch {
-    throw new AppError('KYC document file could not be read from storage.', 404);
+    throw new AppError(
+      'KYC document file could not be read from storage.',
+      404
+    );
   }
 
   const plainBuffer = decryptBinaryBuffer(encryptedBuf);
@@ -765,7 +461,7 @@ async function reviewAadhaarKycVerification({
   customerId,
   verificationId,
   action,
-  uidaiQrStatus,
+  documentsConfirmed,
   remarks,
   auth,
   ipAddress,
@@ -773,7 +469,7 @@ async function reviewAadhaarKycVerification({
 }) {
   if (!auth || auth.role !== 'Admin') {
     throw new AppError(
-      'Only authorized Admin users can review or record UIDAI QR verification results.',
+      'Only authorized Admin users can approve or reject KYC.',
       403
     );
   }
@@ -783,31 +479,8 @@ async function reviewAadhaarKycVerification({
 
   const rawAction = String(action || '').trim().toLowerCase();
   const cleanAction = rawAction === 'verify' ? 'approve' : rawAction;
-  if (
-    cleanAction !== 'approve' &&
-    cleanAction !== 'reject' &&
-    cleanAction !== 'record_qr'
-  ) {
-    throw new AppError(
-      'Review action must be approve, reject, or record_qr.',
-      400
-    );
-  }
-
-  const allowedQrStatuses = new Map([
-    ['pending', 'Pending'],
-    ['verified', 'Verified'],
-    ['failed', 'Failed'],
-  ]);
-  const requestedQrKey = String(uidaiQrStatus || '').trim().toLowerCase();
-  const normalizedUidaiQr = requestedQrKey
-    ? allowedQrStatuses.get(requestedQrKey) || ''
-    : '';
-  if (requestedQrKey && !normalizedUidaiQr) {
-    throw new AppError(
-      'UIDAI QR verification result must be Pending, Verified, or Failed.',
-      400
-    );
+  if (cleanAction !== 'approve' && cleanAction !== 'reject') {
+    throw new AppError('Review action must be approve or reject.', 400);
   }
 
   const trimmedRemarks = String(remarks || '').trim().slice(0, 500);
@@ -828,97 +501,32 @@ async function reviewAadhaarKycVerification({
       throw new AppError('Aadhaar KYC verification record not found.', 404);
     }
 
-    const effectiveUidaiQrStatus =
-      normalizedUidaiQr || row.uidai_qr_status || 'Pending';
-
-    if (cleanAction === 'record_qr') {
-      if (!normalizedUidaiQr) {
-        throw new AppError(
-          'Specify UIDAI QR verification result (Pending, Verified, or Failed).',
-          400
-        );
-      }
-      if (normalizedUidaiQr === 'Failed' && trimmedRemarks.length < 3) {
-        throw new AppError(
-          'Enter a clear failure/rejection reason (at least 3 characters) when UIDAI QR verification failed.',
-          400
-        );
-      }
-
-      const nextStatus =
-        normalizedUidaiQr === 'Failed'
-          ? 'Rejected'
-          : row.precheck_status === 'Pre-check Passed'
-            ? 'Pre-check Passed'
-            : 'Manual Review';
-      const nextReason =
-        normalizedUidaiQr === 'Failed'
-          ? trimmedRemarks
-          : row.decision_reason ||
-            'Official UIDAI QR Code Reader result recorded; ready for final Admin verification.';
-
-      await customerModel.updateAadhaarKycAdminReview(
-        parsedVerId,
-        {
-          kycStatus: nextStatus,
-          decisionReason: nextReason,
-          uidaiQrStatus: normalizedUidaiQr,
-          uidaiQrRemarks: trimmedRemarks || null,
-          recordUidaiQrStamp: true,
-          updateAdminReview: false,
-          actorId: auth.userId,
-        },
-        conn
-      );
-
-      if (nextStatus === 'Rejected') {
-        await customerModel.syncAadhaarLegacyDocumentStatus(
-          parsedCustomerId,
-          {
-            verificationStatus: 'Rejected',
-            rejectionReason: trimmedRemarks,
-            actorId: auth.userId,
-          },
-          conn
-        );
-      }
-
-      const customerKycStatus = await customerModel.recalculateCustomerKycStatus(
-        parsedCustomerId,
-        auth.userId,
-        conn
-      );
-
-      await customerModel.createCustomerAuditLog(
-        {
-          customerId: parsedCustomerId,
-          actorUserId: auth.userId,
-          eventType: 'AADHAAR_UIDAI_QR_RECORDED',
-          summary: `Admin recorded Official UIDAI QR Reader result "${normalizedUidaiQr}" for Aadhaar KYC #${parsedVerId}.`,
-          details: {
-            verificationId: parsedVerId,
-            uidaiQrStatus: normalizedUidaiQr,
-            previousStatus: row.kyc_status,
-            nextStatus,
-            customerKycStatus,
-            remarks: trimmedRemarks || null,
-          },
-          ipAddress,
-          userAgent,
-        },
-        conn
-      );
-
-      await conn.commit();
-      return;
-    }
-
     if (cleanAction === 'approve') {
-      const hasGenuineEvidence =
-        Boolean(row.signature_verified) || effectiveUidaiQrStatus === 'Verified';
-      if (!hasGenuineEvidence) {
+      if (documentsConfirmed !== true) {
         throw new AppError(
-          'Additional verification is required before approval.',
+          'Please confirm that you have checked the documents.',
+          400
+        );
+      }
+
+      if (
+        row.documents_deleted_at ||
+        !row.aadhaar_storage_key ||
+        !row.photo_storage_key
+      ) {
+        throw new AppError(
+          'Required KYC documents (Aadhaar document and customer photograph) are missing.',
+          400
+        );
+      }
+
+      const [hasAadhaarOnDisk, hasPhotoOnDisk] = await Promise.all([
+        assertStoredFileAccessible(row.aadhaar_storage_key),
+        assertStoredFileAccessible(row.photo_storage_key),
+      ]);
+      if (!hasAadhaarOnDisk || !hasPhotoOnDisk) {
+        throw new AppError(
+          'Required KYC documents could not be found in storage.',
           400
         );
       }
@@ -930,28 +538,19 @@ async function reviewAadhaarKycVerification({
     }
 
     const nextStatus = cleanAction === 'approve' ? 'Verified' : 'Rejected';
-    const nextQrStatus =
-      cleanAction === 'approve'
-        ? 'Verified'
-        : normalizedUidaiQr ||
-          (row.uidai_qr_status === 'Verified' ? 'Verified' : 'Failed');
     const nextReason =
       trimmedRemarks ||
       (cleanAction === 'approve'
-        ? 'Verified after Official UIDAI QR Code Reader confirmation and Admin review.'
+        ? 'Manually verified after Admin document review.'
         : 'Rejected after Admin KYC review.');
 
     await customerModel.updateAadhaarKycAdminReview(
       parsedVerId,
       {
         kycStatus: nextStatus,
+        verificationMethod: 'MANUAL',
         decisionReason: nextReason,
         reviewRemarks: trimmedRemarks || nextReason,
-        uidaiQrStatus: nextQrStatus,
-        uidaiQrRemarks: trimmedRemarks || null,
-        recordUidaiQrStamp:
-          Boolean(normalizedUidaiQr) ||
-          (cleanAction === 'approve' && row.uidai_qr_status !== 'Verified'),
         updateAdminReview: true,
         actorId: auth.userId,
       },
@@ -974,6 +573,24 @@ async function reviewAadhaarKycVerification({
       conn
     );
 
+    const legacyDocId = await customerModel.findLatestAadhaarLegacyDocId(
+      parsedCustomerId,
+      conn
+    );
+    await customerModel.recordKycHistory(
+      {
+        customerId: parsedCustomerId,
+        kycDocumentId: legacyDocId,
+        action: cleanAction === 'approve' ? 'APPROVED' : 'REJECTED',
+        previousStatus: row.kyc_status,
+        nextStatus,
+        remarks:
+          cleanAction === 'approve' ? `[MANUAL] ${nextReason}` : nextReason,
+        actorId: auth.userId,
+      },
+      conn
+    );
+
     await customerModel.createCustomerAuditLog(
       {
         customerId: parsedCustomerId,
@@ -982,10 +599,10 @@ async function reviewAadhaarKycVerification({
           cleanAction === 'approve'
             ? 'AADHAAR_KYC_APPROVED'
             : 'AADHAAR_KYC_REJECTED',
-        summary: `Admin ${cleanAction === 'approve' ? 'verified' : 'rejected'} Aadhaar KYC #${parsedVerId} (${row.kyc_status} -> ${nextStatus}, UIDAI QR: ${nextQrStatus}).`,
+        summary: `Admin ${cleanAction === 'approve' ? 'manually verified' : 'rejected'} Aadhaar KYC #${parsedVerId} (${row.kyc_status} -> ${nextStatus}).`,
         details: {
           verificationId: parsedVerId,
-          uidaiQrStatus: nextQrStatus,
+          verificationMethod: 'MANUAL',
           previousStatus: row.kyc_status,
           nextStatus,
           customerKycStatus,

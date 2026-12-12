@@ -538,6 +538,156 @@ export function AuthorizedCorrectionModal({
   )
 }
 
+export function ManageCollectorModal({
+  isOpen,
+  loan,
+  collectors = [],
+  onClose,
+  onConfirm,
+}) {
+  const [collectorId, setCollectorId] = useState(
+    loan?.assignedCollectorId ? String(loan.assignedCollectorId) : '',
+  )
+  const [remarks, setRemarks] = useState('')
+  const [errorMsg, setErrorMsg] = useState('')
+  const [isSaving, setIsSaving] = useState(false)
+
+  if (!isOpen || !loan) return null
+
+  const hasInactiveAssigned =
+    Boolean(loan.assignedCollectorId) &&
+    !collectors.some(
+      (col) => String(col.id) === String(loan.assignedCollectorId),
+    )
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    if (isSaving) return
+    setErrorMsg('')
+    setIsSaving(true)
+    try {
+      await onConfirm({
+        assignedCollectorId: collectorId ? Number(collectorId) : null,
+        remarks: remarks.trim(),
+      })
+    } catch (err) {
+      setErrorMsg(
+        extractApiError(err, 'Unable to update collector assignment.'),
+      )
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  return (
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Manage Loan Collector"
+      subtitle="Assign, change, or remove the active Collector responsible for this loan."
+    >
+      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        {errorMsg ? (
+          <StatusBanner tone="error" title="Error" message={errorMsg} />
+        ) : null}
+
+        <div className="grid grid-cols-1 gap-3 rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] px-4 py-3 text-xs sm:grid-cols-2">
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
+              Loan ID
+            </p>
+            <p className="mt-0.5 font-mono font-semibold text-[#111111]">
+              {loan.loanCode}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
+              Customer Name
+            </p>
+            <p className="mt-0.5 font-semibold text-[#111111]">
+              {loan.customerName}
+            </p>
+          </div>
+          <div className="sm:col-span-2">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
+              Current Assigned Collector
+            </p>
+            <p className="mt-0.5 font-medium text-[#111111]">
+              {loan.assignedCollectorName || 'Unassigned'}
+            </p>
+          </div>
+        </div>
+
+        <div>
+          <label
+            htmlFor="manage-loan-collector"
+            className="mb-1.5 block text-xs font-medium text-[#111111]"
+          >
+            Assigned Collector
+          </label>
+          <select
+            id="manage-loan-collector"
+            value={collectorId}
+            disabled={isSaving}
+            onChange={(e) => setCollectorId(e.target.value)}
+            className="h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111111] focus:border-[#111111] focus:outline-none"
+          >
+            <option value="">Unassigned</option>
+            {collectors.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.fullName} (@{c.username})
+              </option>
+            ))}
+            {hasInactiveAssigned ? (
+              <option value={String(loan.assignedCollectorId)} disabled>
+                {loan.assignedCollectorName} (Inactive)
+              </option>
+            ) : null}
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor="manage-collector-remarks"
+            className="mb-1.5 block text-xs font-medium text-[#111111]"
+          >
+            Remarks (Optional)
+          </label>
+          <textarea
+            id="manage-collector-remarks"
+            rows={2}
+            maxLength={255}
+            disabled={isSaving}
+            placeholder="Optional assignment note for loan audit history..."
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            className="w-full rounded-lg border border-[#E5E7EB] bg-white p-3 text-sm text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none"
+          />
+        </div>
+
+        <div className="flex items-center justify-end gap-2.5 border-t border-[#E5E7EB] pt-4">
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={onClose}
+            className="inline-flex h-10 items-center rounded-lg border border-[#E5E7EB] bg-white px-4 text-xs font-medium text-[#111111] hover:border-[#111111]"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={isSaving}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#111111] px-4 text-xs font-medium text-white hover:bg-[#262626] disabled:opacity-50"
+          >
+            {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            {isSaving ? 'Saving...' : 'Save Assignment'}
+          </button>
+        </div>
+      </form>
+    </ModalDialog>
+  )
+}
+
 export function FilePreviewModal({ preview, onClose }) {
   const isPdf = preview?.mimeType === 'application/pdf'
   return (

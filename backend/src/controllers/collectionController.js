@@ -46,16 +46,27 @@ async function recordPayment(req, res) {
 }
 
 async function assignCollector(req, res) {
+  const hasAssignedCollectorKey = Object.prototype.hasOwnProperty.call(
+    req.body || {},
+    'assignedCollectorId'
+  );
+  const collectorId = hasAssignedCollectorKey
+    ? req.body.assignedCollectorId
+    : req.body?.collectorId;
+  const reason = req.body?.remarks ?? req.body?.reason;
+
   const data = await collectionService.assignLoanCollector({
     loanId: req.params.loanId,
-    collectorId: req.body?.collectorId,
-    reason: req.body?.reason,
+    collectorId,
+    reason,
     auth: req.auth,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
   res.status(200).json({
-    message: `Assigned ${data.assignedCollectorName} to ${data.loanCode}.`,
+    message: data.assignedCollectorName
+      ? `Assigned ${data.assignedCollectorName} to ${data.loanCode}.`
+      : `Collector assignment removed for ${data.loanCode}.`,
     ...data,
   });
 }

@@ -703,7 +703,7 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
     : null;
   if (validatedCustomerPhoto && payload?.aadhaarConsentAccepted !== true) {
     throw new AppError(
-      'Customer consent is required before running Aadhaar Offline Verification.',
+      'Customer consent is required before submitting Aadhaar KYC documents.',
       400
     );
   }
@@ -894,6 +894,7 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
       auth,
       ipAddress,
       userAgent,
+      recordUploadHistory: false,
     });
   }
 
@@ -1329,30 +1330,6 @@ async function reviewKycDocument({
     );
     if (!doc) {
       throw new AppError('KYC document not found.', 404);
-    }
-
-    if (
-      action === 'verify' &&
-      isAadhaarDocumentType({
-        code: doc.document_type_code,
-        name: doc.document_type_name,
-      })
-    ) {
-      const aadhaarRecords = await customerModel.listAadhaarKycVerifications(
-        parsedCustomerId,
-        conn
-      );
-      const latestAadhaar = aadhaarRecords[0];
-      if (
-        latestAadhaar &&
-        !latestAadhaar.signatureVerified &&
-        latestAadhaar.uidaiQrStatus !== 'Verified'
-      ) {
-        throw new AppError(
-          'Existing KYC approval cannot bypass Aadhaar UIDAI QR verification. Record Official UIDAI QR Reader result as Verified first.',
-          400
-        );
-      }
     }
 
     await customerModel.updateKycDocumentReview(

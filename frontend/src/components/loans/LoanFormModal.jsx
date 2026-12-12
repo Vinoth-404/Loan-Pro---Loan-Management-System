@@ -69,6 +69,9 @@ function createInitialFormState(metadata, existingLoan) {
       preferredDisbursementMethodId: l.preferredDisbursementMethodId
         ? String(l.preferredDisbursementMethodId)
         : '',
+      assignedCollectorId: l.assignedCollectorId
+        ? String(l.assignedCollectorId)
+        : '',
       guarantor: {
         fullName: g?.fullName || '',
         mobileNumber: g?.mobileNumber || '',
@@ -120,6 +123,7 @@ function createInitialFormState(metadata, existingLoan) {
     preferredDisbursementMethodId: paymentMethods[0]?.id
       ? String(paymentMethods[0].id)
       : '',
+    assignedCollectorId: '',
     guarantor: {
       fullName: '',
       mobileNumber: '',
@@ -158,7 +162,6 @@ export default function LoanFormModal({
           fullName: existingLoan.loan.customerName,
           mobileNumber: existingLoan.loan.customerMobile,
           kycStatus: existingLoan.loan.customerKycStatus,
-          assignedCollectorName: existingLoan.loan.assignedCollectorName,
         }
       : null,
   )
@@ -186,6 +189,7 @@ export default function LoanFormModal({
     [metadata],
   )
   const docTypes = useMemo(() => metadata?.documentTypes || [], [metadata])
+  const collectors = useMemo(() => metadata?.collectors || [], [metadata])
 
   const appliedDefaultsRef = useRef({
     loanType: !isEdit && Boolean((metadata?.loanTypes || []).length),
@@ -557,6 +561,17 @@ export default function LoanFormModal({
             }
           : null
 
+    const initialCollectorId = existingLoan?.loan?.assignedCollectorId
+      ? String(existingLoan.loan.assignedCollectorId)
+      : ''
+    const isUnchangedInactiveCollector =
+      isEdit &&
+      Boolean(form.assignedCollectorId) &&
+      form.assignedCollectorId === initialCollectorId &&
+      !collectors.some(
+        (col) => String(col.id) === String(form.assignedCollectorId),
+      )
+
     const payload = {
       ...(isEdit ? {} : { customerId: Number(selectedCustomer.id) }),
       loanTypeId: Number(form.loanTypeId),
@@ -577,6 +592,13 @@ export default function LoanFormModal({
       preferredDisbursementMethodId: form.preferredDisbursementMethodId
         ? Number(form.preferredDisbursementMethodId)
         : null,
+      ...(isUnchangedInactiveCollector
+        ? {}
+        : {
+            assignedCollectorId: form.assignedCollectorId
+              ? Number(form.assignedCollectorId)
+              : null,
+          }),
       guarantor: guarantorPayload,
       collaterals: form.collaterals,
       submitForApproval: Boolean(submitForApproval),
@@ -718,9 +740,6 @@ export default function LoanFormModal({
                 </p>
                 <p className="text-xs text-[#6B7280]">
                   Mobile: {selectedCustomer.mobileNumber}
-                  {selectedCustomer.assignedCollectorName
-                    ? ` · Collector: ${selectedCustomer.assignedCollectorName}`
-                    : ' · Collector: Unassigned'}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1089,6 +1108,44 @@ export default function LoanFormModal({
                 />
               </div>
               <FieldError message={fieldErrors.lateFeeValue} />
+            </div>
+
+            <div>
+              <label
+                htmlFor="loan-assigned-collector"
+                className="mb-1.5 block text-xs font-medium text-[#111111]"
+              >
+                Assigned Collector
+              </label>
+              <select
+                id="loan-assigned-collector"
+                value={form.assignedCollectorId}
+                onChange={(e) =>
+                  updateField('assignedCollectorId', e.target.value)
+                }
+                className="h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#111111] focus:border-[#111111] focus:outline-none"
+              >
+                <option value="">Unassigned</option>
+                {collectors.map((col) => (
+                  <option key={col.id} value={col.id}>
+                    {col.fullName} (@{col.username})
+                  </option>
+                ))}
+                {isEdit &&
+                existingLoan?.loan?.assignedCollectorId &&
+                !collectors.some(
+                  (col) =>
+                    String(col.id) ===
+                    String(existingLoan.loan.assignedCollectorId),
+                ) ? (
+                  <option
+                    value={String(existingLoan.loan.assignedCollectorId)}
+                    disabled
+                  >
+                    {existingLoan.loan.assignedCollectorName} (Inactive)
+                  </option>
+                ) : null}
+              </select>
             </div>
           </div>
 
