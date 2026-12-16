@@ -14,6 +14,7 @@ import {
   validateAccountIdentifier,
   validateRequired,
 } from '../utils/authValidation'
+import { getPostLoginRoute } from '../utils/portalPaths'
 
 const LOGIN_VALIDATORS = {
   username: (value) => validateAccountIdentifier(value),
@@ -68,14 +69,7 @@ export default function LoginPage() {
   }, [user])
 
   if (user) {
-    return (
-      <Navigate
-        to={
-          user.role === 'Collector' ? '/dashboard/my-customers' : '/dashboard'
-        }
-        replace
-      />
-    )
+    return <Navigate to={getPostLoginRoute(user)} replace />
   }
 
   const handleSubmit = async (event) => {
@@ -94,12 +88,7 @@ export default function LoginPage() {
         rememberMe: values.savePassword,
       })
       setAuthenticatedUser(data.user)
-      navigate(
-        data.user?.role === 'Collector'
-          ? '/dashboard/my-customers'
-          : '/dashboard',
-        { replace: true },
-      )
+      navigate(getPostLoginRoute(data.user), { replace: true })
     } catch (error) {
       setApiError(
         extractApiError(

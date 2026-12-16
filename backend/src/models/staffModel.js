@@ -16,6 +16,10 @@ function mapStaffRow(row) {
     role: row.role,
     status: row.status,
     isPermanentAdmin: row.role === 'Admin',
+    passwordStatus:
+      row.password_status === 'Set' ? 'Set' : 'Not Set',
+    forcePasswordChange: Boolean(row.force_password_change),
+    lastPasswordResetAt: row.last_password_reset_at || null,
     lastLoginAt: row.last_login_at || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -93,6 +97,14 @@ async function listStaff(
        u.email,
        u.role,
        u.status,
+       CASE
+         WHEN u.password_hash IS NOT NULL
+          AND TRIM(u.password_hash) <> ''
+          AND u.password_hash LIKE '$2%' THEN 'Set'
+         ELSE 'Not Set'
+       END AS password_status,
+       u.force_password_change,
+       u.last_password_reset_at,
        u.last_login_at,
        u.created_at,
        u.updated_at
@@ -127,6 +139,14 @@ async function findStaffById(id, conn = pool, { forUpdate = false } = {}) {
        email,
        role,
        status,
+       CASE
+         WHEN password_hash IS NOT NULL
+          AND TRIM(password_hash) <> ''
+          AND password_hash LIKE '$2%' THEN 'Set'
+         ELSE 'Not Set'
+       END AS password_status,
+       force_password_change,
+       last_password_reset_at,
        last_login_at,
        created_at,
        updated_at
@@ -172,14 +192,32 @@ async function findUserConflict(
 }
 
 async function createStaffUser(
-  { companyId, fullName, username, mobileNumber, email, passwordHash, role },
+  {
+    companyId,
+    fullName,
+    username,
+    mobileNumber,
+    email,
+    passwordHash,
+    role,
+    forcePasswordChange = false,
+  },
   conn = pool
 ) {
   const [result] = await conn.query(
     `INSERT INTO users (
-      company_id, full_name, username, mobile_number, email, password_hash, role, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Active')`,
-    [companyId || null, fullName, username, mobileNumber, email, passwordHash, role]
+      company_id, full_name, username, mobile_number, email, password_hash, force_password_change, role, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Active')`,
+    [
+      companyId || null,
+      fullName,
+      username,
+      mobileNumber,
+      email,
+      passwordHash,
+      forcePasswordChange ? 1 : 0,
+      role,
+    ]
   );
 
   const staffId = result.insertId;
@@ -189,6 +227,51 @@ async function createStaffUser(
   );
 
   return staffId;
+}
+
+async function resetStaffPassword(
+  id,
+  { passwordHash, actorUserId },
+  conn = pool
+) {
+  const [result] = await conn.query(
+    `UPDATE users
+     SET password_hash = ?,
+         force_password_change = 1,
+         token_version = COALESCE(token_version, 0) + 1,
+         last_password_reset_at = NOW(),
+         last_password_reset_by = ?
+     WHERE id = ? AND role <> 'Customer' AND role <> 'Admin'`,
+    [passwordHash, actorUserId || null, id]
+  );
+  return result.affectedRows > 0;
+}
+
+async function upsertTestingCredential(
+  { userId, encryptedPassword, actorUserId },
+  conn = pool
+) {
+  if (!encryptedPassword) return false;
+  await conn.query(
+    `INSERT INTO staff_testing_credentials (user_id, encrypted_password, updated_by)
+     VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       encrypted_password = VALUES(encrypted_password),
+       updated_by = VALUES(updated_by)`,
+    [userId, encryptedPassword, actorUserId || null]
+  );
+  return true;
+}
+
+async function findEncryptedTestingCredential(userId, conn = pool) {
+  const [rows] = await conn.query(
+    `SELECT encrypted_password
+     FROM staff_testing_credentials
+     WHERE user_id = ?
+     LIMIT 1`,
+    [userId]
+  );
+  return rows[0]?.encrypted_password || null;
 }
 
 async function updateStaffUser(
@@ -224,4 +307,7 @@ module.exports = {
   createStaffUser,
   updateStaffUser,
   updateStaffStatus,
+  resetStaffPassword,
+  upsertTestingCredential,
+  findEncryptedTestingCredential,
 };

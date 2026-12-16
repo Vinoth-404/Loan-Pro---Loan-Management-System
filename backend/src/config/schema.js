@@ -62,6 +62,10 @@ const SCHEMA_STATEMENTS = [
     password_hash VARCHAR(255) NOT NULL,
     role VARCHAR(80) NOT NULL DEFAULT 'Customer',
     status ENUM('Active', 'Inactive', 'Suspended') NOT NULL DEFAULT 'Active',
+    force_password_change TINYINT(1) NOT NULL DEFAULT 0,
+    last_password_reset_at TIMESTAMP NULL DEFAULT NULL,
+    last_password_reset_by BIGINT UNSIGNED NULL DEFAULT NULL,
+    token_version INT UNSIGNED NOT NULL DEFAULT 0,
     last_login_at TIMESTAMP NULL DEFAULT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -94,6 +98,18 @@ const SCHEMA_STATEMENTS = [
     UNIQUE KEY uq_refresh_tokens_hash (token_hash),
     KEY idx_refresh_tokens_user_active (user_id, revoked_at, expires_at),
     CONSTRAINT fk_refresh_tokens_user
+      FOREIGN KEY (user_id) REFERENCES users (id)
+      ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS staff_testing_credentials (
+    user_id BIGINT UNSIGNED NOT NULL,
+    encrypted_password TEXT NOT NULL,
+    updated_by BIGINT UNSIGNED NULL DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id),
+    CONSTRAINT fk_staff_testing_credentials_user
       FOREIGN KEY (user_id) REFERENCES users (id)
       ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
@@ -219,7 +235,7 @@ const SCHEMA_STATEMENTS = [
     permission_key VARCHAR(80) NOT NULL,
     module_key VARCHAR(40) NOT NULL,
     module_label VARCHAR(80) NOT NULL,
-    action_key ENUM('view', 'create', 'edit', 'toggle_status', 'export') NOT NULL,
+    action_key ENUM('view', 'create', 'edit', 'approve', 'toggle_status', 'export') NOT NULL,
     action_label VARCHAR(50) NOT NULL,
     display_order INT UNSIGNED NOT NULL DEFAULT 0,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -818,7 +834,7 @@ async function seedEssentialMasterData(targetPool = pool) {
 
 async function getColumnType(targetPool, dbName, tableName, columnName) {
   const [[row]] = await targetPool.query(
-    `SELECT DATA_TYPE AS dataType, CHARACTER_MAXIMUM_LENGTH AS maxLength, IS_NULLABLE AS isNullable
+    `SELECT DATA_TYPE AS dataType, COLUMN_TYPE AS columnType, CHARACTER_MAXIMUM_LENGTH AS maxLength, IS_NULLABLE AS isNullable
      FROM INFORMATION_SCHEMA.COLUMNS
      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?
      LIMIT 1`,
@@ -950,6 +966,18 @@ async function migrateCustomRoleSchema(targetPool, dbName) {
       'ALTER TABLE security_audit_logs MODIFY COLUMN target_role VARCHAR(80) NULL'
     );
   }
+
+  const permActionCol = await getColumnType(
+    targetPool,
+    dbName,
+    'permissions',
+    'action_key'
+  );
+  if (permActionCol && !String(permActionCol.columnType || '').includes("'approve'")) {
+    await targetPool.query(
+      "ALTER TABLE permissions MODIFY COLUMN action_key ENUM('view', 'create', 'edit', 'approve', 'toggle_status', 'export') NOT NULL"
+    );
+  }
 }
 
 async function ensureRoleForeignKeys(targetPool, dbName) {
@@ -1019,6 +1047,14 @@ async function seedRolesAndPermissions(targetPool = pool) {
       );
     }
   }
+
+  // Master Data is strictly Admin-only: safely clear any Manager grants/defaults
+  await targetPool.query(
+    `UPDATE role_permissions rp
+     INNER JOIN permissions p ON rp.permission_id = p.id
+     SET rp.is_granted = 0, rp.is_default = 0
+     WHERE rp.role_name = 'Manager' AND p.module_key = 'master_data'`
+  );
 }
 
 async function migrateCustomerKycSchema(targetPool, dbName) {
@@ -1213,6 +1249,54 @@ async function migrateStaffUsersSchema(targetPool, dbName) {
   if (!(await hasIndex(targetPool, dbName, 'users', 'uq_users_email'))) {
     await targetPool.query(
       'ALTER TABLE users ADD UNIQUE KEY uq_users_email (email)'
+    );
+  }
+
+  const forcePwdCol = await getColumnType(
+    targetPool,
+    dbName,
+    'users',
+    'force_password_change'
+  );
+  if (!forcePwdCol) {
+    await targetPool.query(
+      'ALTER TABLE users ADD COLUMN force_password_change TINYINT(1) NOT NULL DEFAULT 0 AFTER status'
+    );
+  }
+
+  const lastResetCol = await getColumnType(
+    targetPool,
+    dbName,
+    'users',
+    'last_password_reset_at'
+  );
+  if (!lastResetCol) {
+    await targetPool.query(
+      'ALTER TABLE users ADD COLUMN last_password_reset_at TIMESTAMP NULL DEFAULT NULL AFTER force_password_change'
+    );
+  }
+
+  const tokenVerCol = await getColumnType(
+    targetPool,
+    dbName,
+    'users',
+    'token_version'
+  );
+  if (!tokenVerCol) {
+    await targetPool.query(
+      'ALTER TABLE users ADD COLUMN token_version INT UNSIGNED NOT NULL DEFAULT 0 AFTER last_password_reset_at'
+    );
+  }
+
+  const resetByCol = await getColumnType(
+    targetPool,
+    dbName,
+    'users',
+    'last_password_reset_by'
+  );
+  if (!resetByCol) {
+    await targetPool.query(
+      'ALTER TABLE users ADD COLUMN last_password_reset_by BIGINT UNSIGNED NULL DEFAULT NULL AFTER last_password_reset_at'
     );
   }
 

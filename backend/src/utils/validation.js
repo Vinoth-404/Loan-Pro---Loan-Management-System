@@ -75,6 +75,33 @@ function generateRequestId() {
   return crypto.randomUUID();
 }
 
+const TEMP_PASS_UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const TEMP_PASS_LOWER = 'abcdefghjkmnpqrstuvwxyz';
+const TEMP_PASS_DIGITS = '23456789';
+const TEMP_PASS_SPECIAL = '@#$%&*!_-';
+const TEMP_PASS_ALL =
+  TEMP_PASS_UPPER + TEMP_PASS_LOWER + TEMP_PASS_DIGITS + TEMP_PASS_SPECIAL;
+
+function generateStrongTemporaryPassword(length = 12) {
+  const targetLen = Math.max(12, Math.min(32, Number(length) || 12));
+  const chars = [
+    TEMP_PASS_UPPER[crypto.randomInt(TEMP_PASS_UPPER.length)],
+    TEMP_PASS_LOWER[crypto.randomInt(TEMP_PASS_LOWER.length)],
+    TEMP_PASS_DIGITS[crypto.randomInt(TEMP_PASS_DIGITS.length)],
+    TEMP_PASS_SPECIAL[crypto.randomInt(TEMP_PASS_SPECIAL.length)],
+  ];
+  while (chars.length < targetLen) {
+    chars.push(TEMP_PASS_ALL[crypto.randomInt(TEMP_PASS_ALL.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
+
 module.exports = {
   AppError,
   normalizeIndianMobile,
@@ -82,4 +109,5 @@ module.exports = {
   validateStrongPassword,
   validateLogoDataUrl,
   generateRequestId,
+  generateStrongTemporaryPassword,
 };

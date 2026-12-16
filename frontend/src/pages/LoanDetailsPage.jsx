@@ -60,6 +60,7 @@ import {
   getScheduleStatusBadgeClass,
   INR_FORMATTER,
 } from '../utils/loanFormat'
+import { getPortalBasePath, hasUserPermission } from '../utils/portalPaths'
 
 function DetailItem({ label, value }) {
   return (
@@ -153,6 +154,16 @@ export default function LoanDetailsPage() {
   const auditLogs = detail?.auditLogs || []
 
   const isStaff = user?.role !== 'Customer'
+  const basePath = getPortalBasePath(user?.role)
+  const actorPerms = detail?.actorPermissions || {}
+  const canCreateLoan =
+    actorPerms.canCreate ?? hasUserPermission(user, 'loans.create')
+  const canEditLoan =
+    actorPerms.canEdit ?? hasUserPermission(user, 'loans.edit')
+  const canApproveLoan =
+    actorPerms.canApprove ?? hasUserPermission(user, 'loans.approve')
+  const canCancelLoan =
+    actorPerms.canToggleStatus ?? hasUserPermission(user, 'loans.toggle_status')
   const isCreator = Boolean(loan && user && Number(loan.createdById) === Number(user.id))
 
   const runDirectAction = async (fn, successTitle) => {
@@ -218,7 +229,7 @@ export default function LoanDetailsPage() {
       <div className={APP_UI.pageContainer}>
         <div>
           <Link
-            to="/dashboard/loans"
+            to={`${basePath}/loans`}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4B5563] hover:text-[#111111]"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -313,74 +324,82 @@ export default function LoanDetailsPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     {loan.status === 'Draft' ? (
                       <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditSeq((p) => ({ open: true, seq: p.seq + 1 }))
-                          }
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#111111] hover:border-[#111111]"
-                        >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                          Edit Draft
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() =>
-                            runDirectAction(
-                              () => submitLoan(loan.id),
-                              'Submitted for approval',
-                            )
-                          }
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#111111] px-3.5 text-xs font-medium text-white hover:bg-[#262626] disabled:opacity-50"
-                        >
-                          <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                          Submit for Approval
-                        </button>
+                        {canEditLoan ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditSeq((p) => ({ open: true, seq: p.seq + 1 }))
+                            }
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#111111] hover:border-[#111111]"
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            Edit Draft
+                          </button>
+                        ) : null}
+                        {canCreateLoan ? (
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() =>
+                              runDirectAction(
+                                () => submitLoan(loan.id),
+                                'Submitted for approval',
+                              )
+                            }
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#111111] px-3.5 text-xs font-medium text-white hover:bg-[#262626] disabled:opacity-50"
+                          >
+                            <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                            Submit for Approval
+                          </button>
+                        ) : null}
                       </>
                     ) : null}
 
                     {loan.status === 'Pending Approval' ? (
                       <>
-                        <button
-                          type="button"
-                          disabled={busyAction || isCreator}
-                          title={
-                            isCreator
-                              ? 'Loan creator cannot approve their own loan'
-                              : 'Approve loan application'
-                          }
-                          onClick={() =>
-                            runDirectAction(
-                              () => approveLoan(loan.id),
-                              'Loan approved',
-                            )
-                          }
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#111111] px-3.5 text-xs font-medium text-white hover:bg-[#262626] disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          <CheckCircle2
-                            className="h-3.5 w-3.5"
-                            aria-hidden="true"
-                          />
-                          {isCreator
-                            ? 'Approve (Other Approver Required)'
-                            : 'Approve Loan'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() =>
-                            setRejectSeq((p) => ({ open: true, seq: p.seq + 1 }))
-                          }
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#111111] bg-white px-3.5 text-xs font-medium text-[#111111] hover:bg-[#F3F4F6]"
-                        >
-                          <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                          Reject
-                        </button>
+                        {canApproveLoan ? (
+                          <button
+                            type="button"
+                            disabled={busyAction || isCreator}
+                            title={
+                              isCreator
+                                ? 'Loan creator cannot approve their own loan'
+                                : 'Approve loan application'
+                            }
+                            onClick={() =>
+                              runDirectAction(
+                                () => approveLoan(loan.id),
+                                'Loan approved',
+                              )
+                            }
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#111111] px-3.5 text-xs font-medium text-white hover:bg-[#262626] disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <CheckCircle2
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            {isCreator
+                              ? 'Approve (Other Approver Required)'
+                              : 'Approve Loan'}
+                          </button>
+                        ) : null}
+                        {canEditLoan ? (
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() =>
+                              setRejectSeq((p) => ({ open: true, seq: p.seq + 1 }))
+                            }
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#111111] bg-white px-3.5 text-xs font-medium text-[#111111] hover:bg-[#F3F4F6]"
+                          >
+                            <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                            Reject
+                          </button>
+                        ) : null}
                       </>
                     ) : null}
 
-                    {loan.status === 'Approved' ? (
+                    {loan.status === 'Approved' && canEditLoan ? (
                       <button
                         type="button"
                         disabled={busyAction}
@@ -400,7 +419,7 @@ export default function LoanDetailsPage() {
                       </button>
                     ) : null}
 
-                    {loan.status === 'Disbursement Pending' ? (
+                    {loan.status === 'Disbursement Pending' && canEditLoan ? (
                       <button
                         type="button"
                         disabled={busyAction}
@@ -417,7 +436,7 @@ export default function LoanDetailsPage() {
                       </button>
                     ) : null}
 
-                    {loan.status === 'Disbursed' ? (
+                    {loan.status === 'Disbursed' && canEditLoan ? (
                       <button
                         type="button"
                         disabled={busyAction}
@@ -437,7 +456,8 @@ export default function LoanDetailsPage() {
                       </button>
                     ) : null}
 
-                    {[
+                    {canCancelLoan &&
+                    [
                       'Draft',
                       'Pending Approval',
                       'Approved',
@@ -495,7 +515,7 @@ export default function LoanDetailsPage() {
                 </div>
                 {isStaff ? (
                   <Link
-                    to={`/dashboard/customers/${loan.customerId}`}
+                    to={`${basePath}/customers/${loan.customerId}`}
                     className="text-xs font-medium text-[#111111] underline"
                   >
                     View Customer Profile

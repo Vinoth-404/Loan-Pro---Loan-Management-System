@@ -24,3 +24,13 @@ export async function updateStaffStatus(id, status) {
   const { data } = await api.patch(`/staff/${id}/status`, { status })
   return data
 }
+
+export async function generateStaffPassword() {
+  const { data } = await api.post('/staff/generate-password')
+  return data
+}
+
+export async function resetStaffCredentials(id, mode = 'reset') {
+  const { data } = await api.post(`/staff/${id}/credentials/reset`, { mode })
+  return data
+}

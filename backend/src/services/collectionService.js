@@ -5,6 +5,7 @@ const collectionModel = require('../models/collectionModel');
 const companyModel = require('../models/companyModel');
 const customerModel = require('../models/customerModel');
 const loanModel = require('../models/loanModel');
+const rolePermissionModel = require('../models/rolePermissionModel');
 const {
   formatPaise,
   parseDecimalToScaledBigInt,
@@ -124,6 +125,24 @@ function getPeriodBounds(todayYmd, frequency) {
   return { periodStart: todayYmd, periodEnd: todayYmd };
 }
 
+async function getActorCollectionPermissions(auth) {
+  if (!auth) {
+    return { canCreate: false, canEdit: false, canExport: false };
+  }
+  if (auth.role === 'Admin') {
+    return { canCreate: true, canEdit: true, canExport: true };
+  }
+  if (auth.role === 'Customer') {
+    return { canCreate: false, canEdit: false, canExport: false };
+  }
+  const granted = new Set(await rolePermissionModel.getGrantedPermissionKeys(auth.role));
+  return {
+    canCreate: granted.has('collections.create'),
+    canEdit: granted.has('collections.edit'),
+    canExport: granted.has('collections.export'),
+  };
+}
+
 async function getOverview({ query = {}, auth }) {
   const scope = await resolveScopeFilters(auth);
   const today = getTodayYmd();
@@ -133,7 +152,7 @@ async function getOverview({ query = {}, auth }) {
   const page = Math.max(1, Number(query.page) || 1);
   const limit = Math.min(Math.max(1, Number(query.limit) || 15), 50);
 
-  const [summary, metadata, dailyCollections] = await Promise.all([
+  const [summary, metadata, dailyCollections, actorPermissions] = await Promise.all([
     collectionModel.getCollectionsSummary({
       ...scope,
       today,
@@ -155,6 +174,7 @@ async function getOverview({ query = {}, auth }) {
       limit,
       ...scope,
     }),
+    getActorCollectionPermissions(auth),
   ]);
 
   return {
@@ -164,6 +184,7 @@ async function getOverview({ query = {}, auth }) {
     periodEnd,
     summary,
     metadata,
+    actorPermissions,
     ...dailyCollections,
   };
 }
@@ -619,9 +640,17 @@ async function assignLoanCollector({
   ipAddress,
   userAgent,
 }) {
-  if (!auth || auth.role !== 'Admin') {
+  if (!auth) {
+    throw new AppError('Authentication required.', 401);
+  }
+  const canEditCollections =
+    auth.role === 'Admin' ||
+    (auth.role !== 'Collector' &&
+      auth.role !== 'Customer' &&
+      (await rolePermissionModel.hasRolePermission(auth.role, 'collections.edit')));
+  if (!canEditCollections) {
     throw new AppError(
-      'Only authorized Admin users can assign collection responsibility.',
+      'Only authorized Admin or permitted Manager users can assign collection responsibility.',
       403
     );
   }

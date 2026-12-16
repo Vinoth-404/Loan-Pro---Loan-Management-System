@@ -11,7 +11,8 @@ async function findAdminExists({ forUpdate = false } = {}, conn = pool) {
 async function findUserByIdentifier(identifier, normalizedMobile, conn = pool) {
   if (normalizedMobile) {
     const [rows] = await conn.query(
-      `SELECT id, company_id, full_name, username, mobile_number, password_hash, role, status
+      `SELECT id, company_id, staff_code, full_name, username, mobile_number, email,
+              password_hash, role, status, force_password_change, last_password_reset_at, token_version
        FROM users
        WHERE username = ? OR mobile_number = ?
        LIMIT 1`,
@@ -21,7 +22,8 @@ async function findUserByIdentifier(identifier, normalizedMobile, conn = pool) {
   }
 
   const [rows] = await conn.query(
-    `SELECT id, company_id, full_name, username, mobile_number, password_hash, role, status
+    `SELECT id, company_id, staff_code, full_name, username, mobile_number, email,
+            password_hash, role, status, force_password_change, last_password_reset_at, token_version
      FROM users
      WHERE username = ?
      LIMIT 1`,
@@ -32,7 +34,8 @@ async function findUserByIdentifier(identifier, normalizedMobile, conn = pool) {
 
 async function findUserById(id, conn = pool) {
   const [rows] = await conn.query(
-    `SELECT id, company_id, full_name, username, mobile_number, role, status
+    `SELECT id, company_id, staff_code, full_name, username, mobile_number, email,
+            role, status, force_password_change, last_password_reset_at, token_version
      FROM users
      WHERE id = ?
      LIMIT 1`,
@@ -43,7 +46,8 @@ async function findUserById(id, conn = pool) {
 
 async function findUserAuthById(id, conn = pool) {
   const [rows] = await conn.query(
-    `SELECT id, company_id, full_name, username, mobile_number, password_hash, role, status
+    `SELECT id, company_id, staff_code, full_name, username, mobile_number, email,
+            password_hash, role, status, force_password_change, last_password_reset_at, token_version
      FROM users
      WHERE id = ?
      LIMIT 1`,
@@ -54,7 +58,20 @@ async function findUserAuthById(id, conn = pool) {
 
 async function updateUserPassword(userId, passwordHash, conn = pool) {
   const [result] = await conn.query(
-    'UPDATE users SET password_hash = ? WHERE id = ?',
+    'UPDATE users SET password_hash = ?, token_version = COALESCE(token_version, 0) + 1 WHERE id = ?',
+    [passwordHash, userId]
+  );
+  return result.affectedRows > 0;
+}
+
+async function updatePasswordAndClearForce({ userId, passwordHash }, conn = pool) {
+  const [result] = await conn.query(
+    `UPDATE users
+     SET password_hash = ?,
+         force_password_change = 0,
+         last_password_reset_at = NOW(),
+         token_version = COALESCE(token_version, 0) + 1
+     WHERE id = ?`,
     [passwordHash, userId]
   );
   return result.affectedRows > 0;
@@ -131,4 +148,5 @@ module.exports = {
   countActiveAdmins,
   updateUserRole,
   updateUserPassword,
+  updatePasswordAndClearForce,
 };

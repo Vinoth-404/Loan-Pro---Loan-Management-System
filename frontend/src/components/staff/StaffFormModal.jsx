@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import { Check, Copy, KeyRound, Loader2, RefreshCw } from 'lucide-react'
 import { extractApiError } from '../../services/api'
+import { generateStaffPassword } from '../../services/staffService'
 import {
+  evaluatePasswordStrength,
   normalizeIndianMobile,
   validateConfirmPassword,
   validateFullName,
@@ -34,22 +36,8 @@ function validateStaffUsername(value) {
 }
 
 function validateStaffPassword(password) {
-  const raw = String(password || '')
-  if (!raw) return 'Password is required.'
-  if (raw.length < 8) return 'Password must be at least 8 characters.'
-  if (!/[A-Z]/.test(raw)) {
-    return 'Password must include at least one uppercase letter.'
-  }
-  if (!/[a-z]/.test(raw)) {
-    return 'Password must include at least one lowercase letter.'
-  }
-  if (!/\d/.test(raw)) {
-    return 'Password must include at least one number.'
-  }
-  if (!/[^A-Za-z0-9]/.test(raw)) {
-    return 'Password must include at least one special character.'
-  }
-  return ''
+  if (!password) return 'Password is required.'
+  return evaluatePasswordStrength(password).firstError
 }
 
 function buildInitialForm(initialStaff, assignableRoles) {
@@ -62,6 +50,8 @@ function buildInitialForm(initialStaff, assignableRoles) {
       username: initialStaff.username || '',
       password: '',
       confirmPassword: '',
+      forcePasswordChange: false,
+      isGeneratedPassword: false,
     }
   }
 
@@ -73,6 +63,8 @@ function buildInitialForm(initialStaff, assignableRoles) {
     username: '',
     password: '',
     confirmPassword: '',
+    forcePasswordChange: false,
+    isGeneratedPassword: false,
   }
 }
 
@@ -90,6 +82,9 @@ export default function StaffFormModal({
   const [form, setForm] = useState(() =>
     buildInitialForm(initialStaff, assignableRoles),
   )
+  const [generatedPreview, setGeneratedPreview] = useState('')
+  const [isGenerating, setIsGenerating] = useState(false)
+  const [copied, setCopied] = useState(false)
   const [errors, setErrors] = useState({})
   const [apiError, setApiError] = useState('')
   const [isSaving, setIsSaving] = useState(false)
@@ -117,11 +112,60 @@ export default function StaffFormModal({
 
   const handleFieldChange = (key) => (event) => {
     const value = event.target.value
-    setForm((prev) => ({ ...prev, [key]: value }))
+    setForm((prev) => ({
+      ...prev,
+      [key]: value,
+      ...(key === 'password' ? { isGeneratedPassword: false } : {}),
+    }))
+    if (key === 'password') {
+      setGeneratedPreview('')
+      setCopied(false)
+    }
     if (errors[key]) {
       setErrors((prev) => ({ ...prev, [key]: '' }))
     }
     if (apiError) setApiError('')
+  }
+
+  const handleGeneratePassword = async () => {
+    if (isGenerating || isSaving) return
+    setIsGenerating(true)
+    setApiError('')
+    setCopied(false)
+    try {
+      const data = await generateStaffPassword()
+      const nextPwd = data.password || ''
+      setForm((prev) => ({
+        ...prev,
+        password: nextPwd,
+        confirmPassword: nextPwd,
+        forcePasswordChange: true,
+        isGeneratedPassword: true,
+      }))
+      setGeneratedPreview(nextPwd)
+      setErrors((prev) => ({
+        ...prev,
+        password: '',
+        confirmPassword: '',
+      }))
+    } catch (error) {
+      setApiError(
+        extractApiError(error, 'Failed to generate a temporary password.'),
+      )
+    } finally {
+      setIsGenerating(false)
+    }
+  }
+
+  const handleCopyGenerated = async () => {
+    if (!generatedPreview) return
+    try {
+      await navigator.clipboard.writeText(generatedPreview)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setApiError('Unable to copy automatically. Copy the password manually.')
+    }
   }
 
   const validateAll = () => {
@@ -176,6 +220,8 @@ export default function StaffFormModal({
       if (!isEdit) {
         payload.password = form.password
         payload.confirmPassword = form.confirmPassword
+        payload.forcePasswordChange = Boolean(form.forcePasswordChange)
+        payload.isGeneratedPassword = Boolean(form.isGeneratedPassword)
       }
       await onSave(payload)
       onClose()
@@ -299,45 +345,118 @@ export default function StaffFormModal({
         </div>
 
         {!isEdit ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <PasswordField
-              id="staff-password"
-              label="Password"
-              value={form.password}
-              onChange={handleFieldChange('password')}
-              error={errors.password}
-              required
-              compact
-              autoComplete="new-password"
-              disabled={isSaving}
-            />
+          <div className="rounded-xl border border-[#E5E7EB] bg-[#FAFAFA] p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-3.5 w-3.5 text-[#111111]" aria-hidden="true" />
+                <span className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+                  Initial Login Credentials
+                </span>
+              </div>
 
-            <PasswordField
-              id="staff-confirm-password"
-              label="Confirm Password"
-              value={form.confirmPassword}
-              onChange={handleFieldChange('confirmPassword')}
-              error={errors.confirmPassword}
-              required
-              compact
-              autoComplete="new-password"
-              disabled={isSaving}
-            />
+              <button
+                type="button"
+                disabled={isGenerating || isSaving}
+                onClick={handleGeneratePassword}
+                className={APP_UI.rowBtn}
+              >
+                {isGenerating ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : generatedPreview ? (
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{generatedPreview ? 'Regenerate' : 'Generate Password'}</span>
+              </button>
+            </div>
+
+            {generatedPreview ? (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#111111] bg-white px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-[#6B7280]">
+                    Generated Temporary Password (copy before saving)
+                  </p>
+                  <p className="truncate font-mono text-sm font-semibold text-[#111111]">
+                    {generatedPreview}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyGenerated}
+                  className={APP_UI.rowBtnPrimary}
+                >
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>{copied ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <PasswordField
+                id="staff-password"
+                label="Initial Password"
+                value={form.password}
+                onChange={handleFieldChange('password')}
+                error={errors.password}
+                required
+                compact
+                autoComplete="new-password"
+                disabled={isSaving}
+              />
+
+              <PasswordField
+                id="staff-confirm-password"
+                label="Confirm Password"
+                value={form.confirmPassword}
+                onChange={handleFieldChange('confirmPassword')}
+                error={errors.confirmPassword}
+                required
+                compact
+                autoComplete="new-password"
+                disabled={isSaving}
+              />
+            </div>
+
+            <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-[#4B5563]">
+              <input
+                id="staff-force-password-change"
+                type="checkbox"
+                checked={Boolean(form.forcePasswordChange)}
+                disabled={isSaving}
+                onChange={(e) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    forcePasswordChange: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 rounded border-[#E5E7EB] accent-[#111111]"
+              />
+              <span>Require password change on first login</span>
+            </label>
           </div>
-        ) : null}
+        ) : (
+          <p className="rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] px-3 py-2 text-xs text-[#6B7280]">
+            Login passwords are protected. To issue a temporary password or reset credentials, open <span className="font-medium text-[#111111]">View Staff</span>.
+          </p>
+        )}
 
         <div className={APP_UI.modalFooter}>
           <button
             type="button"
             onClick={onClose}
-            disabled={isSaving}
+            disabled={isSaving || isGenerating}
             className={APP_UI.btnSecondary}
           >
             Cancel
           </button>
           <button
             type="submit"
-            disabled={isSaving || (!isEdit && roleOptions.length === 0)}
+            disabled={isSaving || isGenerating || (!isEdit && roleOptions.length === 0)}
             className={APP_UI.btnPrimary}
           >
             {isSaving ? (

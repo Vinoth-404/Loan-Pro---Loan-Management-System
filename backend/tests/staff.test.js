@@ -545,3 +545,127 @@ test('3. Edit Staff, Custom Role assignment, Activate/Deactivate, and Permanent 
   const setupStatus = await (await fetch(`${baseUrl}/setup/status`)).json();
   assert.equal(setupStatus.setupLocked, true);
 });
+
+test('4. Encrypted testing credential reveal, legacy bcrypt-only handling, reset sync, and production lock', async () => {
+  // Simulate a legacy account created before encrypted credential storage (e.g. kumar009)
+  const legacyRes = await fetch(`${baseUrl}/staff`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      fullName: 'Kumar Manager',
+      mobileNumber: '9876511188',
+      email: 'kumar009@loanpro.in',
+      role: 'Manager',
+      username: 'kumar009',
+      password: 'OldUser@123',
+      confirmPassword: 'OldUser@123',
+    }),
+  });
+  assert.equal(legacyRes.status, 201);
+  const kumarId = (await legacyRes.json()).staff.id;
+
+  // Verify encrypted credential row exists and never stores plaintext
+  const [[credRow]] = await dbConn.query(
+    'SELECT encrypted_password FROM staff_testing_credentials WHERE user_id = ?',
+    [kumarId]
+  );
+  assert.ok(credRow);
+  assert.ok(credRow.encrypted_password.startsWith('v1:'));
+  assert.equal(credRow.encrypted_password.includes('OldUser@123'), false);
+
+  // Staff list endpoint must never leak password or credentialAccess
+  const listRes = await fetch(`${baseUrl}/staff?search=kumar009`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(listRes.status, 200);
+  const listJson = JSON.stringify(await listRes.json());
+  assert.equal(listJson.includes('OldUser@123'), false);
+  assert.equal(listJson.includes('credentialAccess'), false);
+
+  // Remove testing row to verify legacy bcrypt-only account behavior
+  await dbConn.query(
+    'DELETE FROM staff_testing_credentials WHERE user_id = ?',
+    [kumarId]
+  );
+  const legacyDetailRes = await fetch(`${baseUrl}/staff/${kumarId}`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(legacyDetailRes.status, 200);
+  const legacyDetail = await legacyDetailRes.json();
+  assert.equal(legacyDetail.credentialAccess.revealEnabled, true);
+  assert.equal(legacyDetail.credentialAccess.testingPassword, null);
+  assert.equal(
+    legacyDetail.credentialAccess.unavailableReason,
+    'Password not available — Reset password to set a new testing password.'
+  );
+
+  // Admin resets password -> bcrypt hash & encrypted testing credential stay in sync
+  const resetRes = await fetch(`${baseUrl}/staff/${kumarId}/credentials/reset`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ mode: 'reset' }),
+  });
+  assert.equal(resetRes.status, 200);
+  const resetBody = await resetRes.json();
+  const nextTempPassword = resetBody.temporaryPassword;
+  assert.ok(nextTempPassword && nextTempPassword.length >= 12);
+  assert.equal(resetBody.staff.forcePasswordChange, true);
+  assert.equal(resetBody.credentialAccess.testingPassword, nextTempPassword);
+
+  // View Staff Details as Admin reveals the newly reset testing password
+  const afterResetDetailRes = await fetch(`${baseUrl}/staff/${kumarId}`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(afterResetDetailRes.status, 200);
+  const afterResetDetail = await afterResetDetailRes.json();
+  assert.equal(afterResetDetail.credentialAccess.testingPassword, nextTempPassword);
+
+  // New password logs in cleanly with bcrypt
+  const kumarLogin = await loginAs('kumar009', nextTempPassword);
+  assert.equal(kumarLogin.status, 200);
+  assert.equal(kumarLogin.body.user.forcePasswordChange, true);
+
+  // Non-Admin (Manager with staff.view/edit) cannot view passwords or reset credentials
+  const mgrDetailRes = await fetch(`${baseUrl}/staff/${kumarId}`, {
+    headers: { Authorization: `Bearer ${managerToken}` },
+  });
+  assert.equal(mgrDetailRes.status, 200);
+  const mgrDetail = await mgrDetailRes.json();
+  assert.equal(mgrDetail.actorPermissions.canManageCredentials, false);
+  assert.equal(mgrDetail.credentialAccess.revealEnabled, false);
+  assert.equal(mgrDetail.credentialAccess.testingPassword, null);
+
+  const mgrResetDenied = await fetch(
+    `${baseUrl}/staff/${kumarId}/credentials/reset`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${managerToken}`,
+      },
+      body: JSON.stringify({ mode: 'reset' }),
+    }
+  );
+  assert.equal(mgrResetDenied.status, 403);
+
+  // Simulate production NODE_ENV -> password reveal is completely disabled
+  const prevNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    const prodDetailRes = await fetch(`${baseUrl}/staff/${kumarId}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(prodDetailRes.status, 200);
+    const prodDetail = await prodDetailRes.json();
+    assert.equal(prodDetail.credentialAccess.revealEnabled, false);
+    assert.equal(prodDetail.credentialAccess.testingPassword, null);
+  } finally {
+    process.env.NODE_ENV = prevNodeEnv;
+  }
+});

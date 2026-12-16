@@ -51,7 +51,7 @@ router.post(
 );
 router.post(
   '/:id/approve',
-  requirePermission('loans.edit'),
+  requirePermission('loans.approve'),
   loanController.approveLoan
 );
 router.post(

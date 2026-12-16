@@ -2,8 +2,11 @@ import { Link } from 'react-router-dom'
 import { ArrowLeft, FolderClock } from 'lucide-react'
 import AdminLayout from '../components/dashboard/AdminLayout'
 import { APP_UI } from '../components/ui/layoutTokens'
+import { useAuth } from '../hooks/useAuth'
+import { getPortalHomePath } from '../utils/portalPaths'
 
 export default function ModulePlaceholderPage({ title }) {
+  const { user } = useAuth()
   return (
     <AdminLayout title={title}>
       <div className={APP_UI.pageContainer}>
@@ -20,7 +23,7 @@ export default function ModulePlaceholderPage({ title }) {
           </div>
           <h3 className="text-base font-semibold text-[#111111]">{title}</h3>
           <p className="mt-1.5 text-xs text-[#6B7280]">Not Available Yet</p>
-          <Link to="/dashboard" className={`mt-6 ${APP_UI.btnOutlineDark}`}>
+          <Link to={getPortalHomePath(user)} className={`mt-6 ${APP_UI.btnOutlineDark}`}>
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Back to Dashboard
           </Link>

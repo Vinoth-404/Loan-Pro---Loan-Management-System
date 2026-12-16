@@ -15,8 +15,10 @@ import {
   AppErrorState,
   AppLoadingState,
 } from '../ui/DataStates'
+import { useAuth } from '../../hooks/useAuth'
 import { APP_UI } from '../ui/layoutTokens'
 import StatusBanner from '../ui/StatusBanner'
+import { getPortalBasePath } from '../../utils/portalPaths'
 
 const DATE_PRESET_OPTIONS = [
   { value: 'all', label: 'All Time' },
@@ -39,6 +41,8 @@ export function ReportPageShell({
   topTabs = null,
   children,
 }) {
+  const { user } = useAuth()
+  const reportsHomePath = `${getPortalBasePath(user?.role)}/reports`
   const periodLabel =
     dateRange?.dateFrom || dateRange?.dateTo
       ? `${dateRange.dateFrom || 'Start'} to ${dateRange.dateTo || 'Present'}`
@@ -51,7 +55,7 @@ export function ReportPageShell({
         <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 print:hidden">
           <div className="flex flex-wrap items-center gap-3">
             <Link
-              to="/dashboard/reports"
+              to={reportsHomePath}
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#111111] transition-colors hover:border-[#111111] hover:bg-[#FAFAFA]"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />

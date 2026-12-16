@@ -17,6 +17,7 @@ import RolesPermissionsPanel from '../components/master-data/RolesPermissionsPan
 import { AppEmptyState, AppLoadingState } from '../components/ui/DataStates'
 import { APP_UI } from '../components/ui/layoutTokens'
 import StatusBanner from '../components/ui/StatusBanner'
+import { useAuth } from '../hooks/useAuth'
 import { extractApiError } from '../services/api'
 import {
   createMasterRecord,
@@ -26,6 +27,7 @@ import {
   updateMasterRecord,
 } from '../services/masterDataService'
 import { formatLoanDateTime as formatTimestamp } from '../utils/loanFormat'
+import { hasUserPermission } from '../utils/portalPaths'
 
 const DEFAULT_CATEGORIES = [
   { key: 'loan-types', label: 'Loan Types', singularLabel: 'Loan Type' },
@@ -62,8 +64,11 @@ const ROLES_PERMISSIONS_TAB = {
 }
 
 export default function MasterDataPage() {
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'Admin'
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES)
   const [activeCategoryKey, setActiveCategoryKey] = useState('loan-types')
+  const [actorPermissions, setActorPermissions] = useState(null)
   const [searchInput, setSearchInput] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -88,7 +93,14 @@ export default function MasterDataPage() {
     openSeq: 0,
   })
 
-  const isRolesTab = activeCategoryKey === ROLES_PERMISSIONS_TAB.key
+  const isRolesTab = isAdmin && activeCategoryKey === ROLES_PERMISSIONS_TAB.key
+  const canCreateMaster =
+    actorPermissions?.canCreate ?? hasUserPermission(user, 'master_data.create')
+  const canEditMaster =
+    actorPermissions?.canEdit ?? hasUserPermission(user, 'master_data.edit')
+  const canToggleMaster =
+    actorPermissions?.canToggleStatus ??
+    hasUserPermission(user, 'master_data.toggle_status')
 
   const activeCategory = isRolesTab
     ? ROLES_PERMISSIONS_TAB
@@ -126,6 +138,9 @@ export default function MasterDataPage() {
           signal
         )
         setRecords(data.items || [])
+        if (data.actorPermissions) {
+          setActorPermissions(data.actorPermissions)
+        }
         setPagination(
           data.pagination || { page: 1, limit: 25, total: 0, totalPages: 1 }
         )
@@ -182,6 +197,9 @@ export default function MasterDataPage() {
       .then((data) => {
         if (!active) return
         setRecords(data.items || [])
+        if (data.actorPermissions) {
+          setActorPermissions(data.actorPermissions)
+        }
         setPagination(
           data.pagination || { page: 1, limit: 25, total: 0, totalPages: 1 }
         )
@@ -281,7 +299,7 @@ export default function MasterDataPage() {
         <div className={APP_UI.pageHeaderBar}>
           <h2 className={APP_UI.pageTitle}>{activeCategory.label}</h2>
 
-          {!isRolesTab ? (
+          {!isRolesTab && canCreateMaster ? (
             <button
               type="button"
               onClick={openAddModal}
@@ -324,26 +342,28 @@ export default function MasterDataPage() {
               )
             })}
 
-            <button
-              type="button"
-              onClick={() => handleCategoryChange(ROLES_PERMISSIONS_TAB.key)}
-              aria-current={isRolesTab ? 'page' : undefined}
-              className={
-                isRolesTab ? APP_UI.tabBtnActive : APP_UI.tabBtnInactive
-              }
-            >
-              <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{ROLES_PERMISSIONS_TAB.label}</span>
-              <span
-                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                  isRolesTab
-                    ? 'bg-white/20 text-white'
-                    : 'bg-[#F3F4F6] text-[#111111]'
-                }`}
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={() => handleCategoryChange(ROLES_PERMISSIONS_TAB.key)}
+                aria-current={isRolesTab ? 'page' : undefined}
+                className={
+                  isRolesTab ? APP_UI.tabBtnActive : APP_UI.tabBtnInactive
+                }
               >
-                4
-              </span>
-            </button>
+                <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{ROLES_PERMISSIONS_TAB.label}</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                    isRolesTab
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[#F3F4F6] text-[#111111]'
+                  }`}
+                >
+                  4
+                </span>
+              </button>
+            ) : null}
           </div>
         </nav>
 
@@ -476,7 +496,9 @@ export default function MasterDataPage() {
                             icon={Database}
                             message={`No ${activeCategory.label.toLowerCase()} found`}
                             action={
-                              !debouncedSearch && statusFilter === 'all' ? (
+                              canCreateMaster &&
+                              !debouncedSearch &&
+                              statusFilter === 'all' ? (
                                 <button
                                   type="button"
                                   onClick={openAddModal}
@@ -560,38 +582,48 @@ export default function MasterDataPage() {
 
                             <td className={APP_UI.tableCellActions}>
                               <div className={APP_UI.tableActionsWrap}>
-                                <button
-                                  type="button"
-                                  onClick={() => openEditModal(item)}
-                                  disabled={isToggling}
-                                  className={APP_UI.rowBtn}
-                                >
-                                  <Pencil
-                                    className="h-3.5 w-3.5"
-                                    aria-hidden="true"
-                                  />
-                                  Edit
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleStatus(item)}
-                                  disabled={isToggling}
-                                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#111111] bg-white px-2.5 text-xs font-medium text-[#111111] transition-colors hover:bg-[#F3F4F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] disabled:cursor-not-allowed disabled:border-[#E5E7EB] disabled:text-[#9CA3AF]"
-                                >
-                                  {isToggling ? (
-                                    <Loader2
-                                      className="h-3.5 w-3.5 animate-spin"
-                                      aria-hidden="true"
-                                    />
-                                  ) : (
-                                    <Power
+                                {canEditMaster ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditModal(item)}
+                                    disabled={isToggling}
+                                    className={APP_UI.rowBtn}
+                                  >
+                                    <Pencil
                                       className="h-3.5 w-3.5"
                                       aria-hidden="true"
                                     />
-                                  )}
-                                  {item.isActive ? 'Deactivate' : 'Activate'}
-                                </button>
+                                    Edit
+                                  </button>
+                                ) : null}
+
+                                {canToggleMaster ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleStatus(item)}
+                                    disabled={isToggling}
+                                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#111111] bg-white px-2.5 text-xs font-medium text-[#111111] transition-colors hover:bg-[#F3F4F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] disabled:cursor-not-allowed disabled:border-[#E5E7EB] disabled:text-[#9CA3AF]"
+                                  >
+                                    {isToggling ? (
+                                      <Loader2
+                                        className="h-3.5 w-3.5 animate-spin"
+                                        aria-hidden="true"
+                                      />
+                                    ) : (
+                                      <Power
+                                        className="h-3.5 w-3.5"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    {item.isActive ? 'Deactivate' : 'Activate'}
+                                  </button>
+                                ) : null}
+
+                                {!canEditMaster && !canToggleMaster ? (
+                                  <span className="text-xs text-[#9CA3AF]">
+                                    View only
+                                  </span>
+                                ) : null}
                               </div>
                             </td>
                           </tr>

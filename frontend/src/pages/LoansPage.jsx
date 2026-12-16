@@ -22,6 +22,7 @@ import {
   INR_FORMATTER,
   LOAN_STATUS_OPTIONS,
 } from '../utils/loanFormat'
+import { getPortalBasePath, hasUserPermission } from '../utils/portalPaths'
 
 export default function LoansPage() {
   const navigate = useNavigate()
@@ -151,7 +152,9 @@ export default function LoansPage() {
     statusFilter !== 'all' ||
     collectorFilter !== 'all'
 
-  const canCreateLoan = user?.role !== 'Customer'
+  const canCreateLoan =
+    user?.role === 'Admin' || hasUserPermission(user, 'loans.create')
+  const basePath = getPortalBasePath(user?.role)
 
   return (
     <AdminLayout title="Loans">
@@ -351,7 +354,7 @@ export default function LoansPage() {
                       <td className={APP_UI.tableCellActions}>
                         <button
                           type="button"
-                          onClick={() => navigate(`/dashboard/loans/${loan.id}`)}
+                          onClick={() => navigate(`${basePath}/loans/${loan.id}`)}
                           className={APP_UI.rowBtn}
                         >
                           <Eye className="h-3.5 w-3.5" aria-hidden="true" />

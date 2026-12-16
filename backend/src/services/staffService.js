@@ -6,7 +6,13 @@ const refreshTokenModel = require('../models/refreshTokenModel');
 const rolePermissionModel = require('../models/rolePermissionModel');
 const staffModel = require('../models/staffModel');
 const {
+  decryptStaffCredential,
+  encryptStaffCredential,
+  isStaffCredentialRevealEnabled,
+} = require('../utils/staffCredentialCrypto');
+const {
   AppError,
+  generateStrongTemporaryPassword,
   normalizeIndianMobile,
   validateStrongPassword,
   validateUsername,
@@ -127,6 +133,7 @@ async function getActorStaffPermissions(auth) {
       canCreate: true,
       canEdit: true,
       canToggleStatus: true,
+      canManageCredentials: true,
     };
   }
 
@@ -141,6 +148,50 @@ async function getActorStaffPermissions(auth) {
     canCreate,
     canEdit,
     canToggleStatus,
+    canManageCredentials: false,
+  };
+}
+
+async function buildCredentialReveal(staff, auth, conn = pool) {
+  if (!auth || auth.role !== 'Admin' || staff?.isPermanentAdmin) {
+    return {
+      revealEnabled: false,
+      hasStoredTestingPassword: false,
+      testingPassword: null,
+      unavailableReason: null,
+    };
+  }
+
+  if (!isStaffCredentialRevealEnabled()) {
+    return {
+      revealEnabled: false,
+      hasStoredTestingPassword: false,
+      testingPassword: null,
+      unavailableReason: 'Password display is disabled in production.',
+    };
+  }
+
+  const encrypted = await staffModel.findEncryptedTestingCredential(
+    staff.id,
+    conn
+  );
+  const decrypted = encrypted ? decryptStaffCredential(encrypted) : null;
+
+  if (!decrypted) {
+    return {
+      revealEnabled: true,
+      hasStoredTestingPassword: false,
+      testingPassword: null,
+      unavailableReason:
+        'Password not available — Reset password to set a new testing password.',
+    };
+  }
+
+  return {
+    revealEnabled: true,
+    hasStoredTestingPassword: true,
+    testingPassword: decrypted,
+    unavailableReason: null,
   };
 }
 
@@ -171,11 +222,13 @@ async function getStaffDetails({ staffId, auth }) {
     throw new AppError('Staff member not found.', 404);
   }
 
-  const [roleMeta, rolePermissions, actorPermissions] = await Promise.all([
-    rolePermissionModel.findRoleByIdentifier(staff.role),
-    rolePermissionModel.getRolePermissions(staff.role),
-    getActorStaffPermissions(auth),
-  ]);
+  const [roleMeta, rolePermissions, actorPermissions, credentialAccess] =
+    await Promise.all([
+      rolePermissionModel.findRoleByIdentifier(staff.role),
+      rolePermissionModel.getRolePermissions(staff.role),
+      getActorStaffPermissions(auth),
+      buildCredentialReveal(staff, auth),
+    ]);
 
   return {
     staff,
@@ -183,6 +236,7 @@ async function getStaffDetails({ staffId, auth }) {
     modules: PERMISSION_MODULES,
     permissions: rolePermissions,
     actorPermissions,
+    credentialAccess,
   };
 }
 
@@ -207,8 +261,13 @@ async function createStaff({
     throw new AppError('Passwords do not match.', 400);
   }
 
+  const forcePasswordChange = Boolean(
+    payload?.forcePasswordChange || payload?.isGeneratedPassword
+  );
+
   const roleDef = await resolveAssignableStaffRole(validated.role);
   const passwordHash = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
+  const encryptedTestingPassword = encryptStaffCredential(password);
 
   const conn = await pool.getConnection();
   let createdStaff;
@@ -239,10 +298,22 @@ async function createStaff({
         mobileNumber: validated.mobileNumber,
         email: validated.email,
         passwordHash,
+        forcePasswordChange,
         role: roleDef.roleName,
       },
       conn
     );
+
+    if (encryptedTestingPassword) {
+      await staffModel.upsertTestingCredential(
+        {
+          userId: newStaffId,
+          encryptedPassword: encryptedTestingPassword,
+          actorUserId,
+        },
+        conn
+      );
+    }
 
     createdStaff = await staffModel.findStaffById(newStaffId, conn);
 
@@ -257,6 +328,7 @@ async function createStaff({
           staffCode: createdStaff.staffCode,
           username: createdStaff.username,
           role: createdStaff.role,
+          forcePasswordChange,
         },
         ipAddress,
         userAgent,
@@ -454,10 +526,129 @@ async function updateStaffStatus({
   return { staff: updatedStaff };
 }
 
+function generateTemporaryPasswordOption({ auth }) {
+  if (!auth || auth.role !== 'Admin') {
+    throw new AppError(
+      'Only authorized Admin accounts can generate staff credentials.',
+      403
+    );
+  }
+  return {
+    password: generateStrongTemporaryPassword(12),
+  };
+}
+
+async function resetStaffCredentials({
+  staffId,
+  mode = 'reset',
+  auth,
+  ipAddress,
+  userAgent,
+}) {
+  if (!auth || auth.role !== 'Admin') {
+    throw new AppError(
+      'Only authorized Admin accounts can generate or reset staff credentials.',
+      403
+    );
+  }
+
+  const parsedId = Number(staffId);
+  if (!Number.isInteger(parsedId) || parsedId <= 0) {
+    throw new AppError('Invalid staff ID.', 400);
+  }
+
+  const normalizedMode =
+    String(mode || 'reset').trim().toLowerCase() === 'temporary'
+      ? 'temporary'
+      : 'reset';
+  const temporaryPassword = generateStrongTemporaryPassword(12);
+  const passwordHash = await bcrypt.hash(temporaryPassword, BCRYPT_SALT_ROUNDS);
+  const encryptedTestingPassword = encryptStaffCredential(temporaryPassword);
+
+  const conn = await pool.getConnection();
+  let updatedStaff;
+  let credentialAccess;
+  try {
+    await conn.beginTransaction();
+
+    const existing = await staffModel.findStaffById(parsedId, conn, {
+      forUpdate: true,
+    });
+    if (!existing) {
+      throw new AppError('Staff member not found.', 404);
+    }
+    if (existing.isPermanentAdmin) {
+      throw new AppError(
+        'The permanent Admin account credentials cannot be reset through Staff Management.',
+        403
+      );
+    }
+
+    await staffModel.resetStaffPassword(
+      existing.id,
+      { passwordHash, actorUserId: auth.userId },
+      conn
+    );
+    if (encryptedTestingPassword) {
+      await staffModel.upsertTestingCredential(
+        {
+          userId: existing.id,
+          encryptedPassword: encryptedTestingPassword,
+          actorUserId: auth.userId,
+        },
+        conn
+      );
+    }
+    await refreshTokenModel.revokeAllUserRefreshTokens(existing.id, conn);
+
+    updatedStaff = await staffModel.findStaffById(existing.id, conn);
+    credentialAccess = await buildCredentialReveal(updatedStaff, auth, conn);
+
+    await rolePermissionModel.createSecurityAuditLog(
+      {
+        actorUserId: auth.userId,
+        eventType:
+          normalizedMode === 'temporary'
+            ? 'STAFF_TEMP_PASSWORD_GENERATED'
+            : 'STAFF_PASSWORD_RESET',
+        targetRole: updatedStaff.role,
+        summary:
+          normalizedMode === 'temporary'
+            ? `Generated temporary login password for staff account ${updatedStaff.staffCode} (${updatedStaff.username}).`
+            : `Reset login password for staff account ${updatedStaff.staffCode} (${updatedStaff.username}).`,
+        details: {
+          staffId: updatedStaff.id,
+          staffCode: updatedStaff.staffCode,
+          username: updatedStaff.username,
+          forcePasswordChange: true,
+        },
+        ipAddress,
+        userAgent,
+      },
+      conn
+    );
+
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    throw error;
+  } finally {
+    conn.release();
+  }
+
+  return {
+    staff: updatedStaff,
+    credentialAccess,
+    temporaryPassword,
+  };
+}
+
 module.exports = {
   listStaff,
   getStaffDetails,
   createStaff,
   updateStaff,
   updateStaffStatus,
+  generateTemporaryPasswordOption,
+  resetStaffCredentials,
 };

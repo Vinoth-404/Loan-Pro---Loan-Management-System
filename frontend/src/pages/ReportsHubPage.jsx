@@ -17,8 +17,10 @@ import {
   AppLoadingState,
 } from '../components/ui/DataStates'
 import { APP_UI } from '../components/ui/layoutTokens'
+import { useAuth } from '../hooks/useAuth'
 import { extractApiError } from '../services/api'
 import { getReportsCatalog } from '../services/reportService'
+import { rewritePortalPath } from '../utils/portalPaths'
 
 const REPORT_ICON_MAP = {
   loans: Wallet,
@@ -31,6 +33,7 @@ const REPORT_ICON_MAP = {
 }
 
 export default function ReportsHubPage() {
+  const { user } = useAuth()
   const [reports, setReports] = useState([])
   const [isLoading, setIsLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
@@ -105,7 +108,7 @@ export default function ReportsHubPage() {
               return (
                 <Link
                   key={rep.key}
-                  to={rep.path}
+                  to={rewritePortalPath(rep.path, user?.role)}
                   className="group flex min-h-[126px] flex-1 basis-full flex-col justify-between rounded-xl border border-[#E5E7EB] bg-white p-5 transition-colors hover:border-[#111111] sm:basis-[calc(50%-12px)] lg:basis-[calc(25%-18px)]"
                 >
                   <div className="flex items-start justify-between gap-3">

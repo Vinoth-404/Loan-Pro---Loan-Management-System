@@ -35,6 +35,13 @@ async function authenticate(req, _res, next) {
       );
     }
 
+    if (
+      payload.tokenVersion !== undefined &&
+      Number(payload.tokenVersion) !== Number(user.token_version || 0)
+    ) {
+      return next(new AppError('Invalid or expired access token.', 401));
+    }
+
     req.auth = {
       userId: user.id,
       role: user.role,

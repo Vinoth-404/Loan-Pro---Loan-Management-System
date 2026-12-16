@@ -15,6 +15,7 @@ import AdminLayout from '../components/dashboard/AdminLayout'
 import { AppEmptyState, AppLoadingState } from '../components/ui/DataStates'
 import { APP_UI } from '../components/ui/layoutTokens'
 import StatusBanner from '../components/ui/StatusBanner'
+import { useAuth } from '../hooks/useAuth'
 import { extractApiError } from '../services/api'
 import {
   createCustomer,
@@ -22,6 +23,7 @@ import {
   updateCustomer,
 } from '../services/customerService'
 import { formatLoanDate as formatDate } from '../utils/loanFormat'
+import { getPortalBasePath } from '../utils/portalPaths'
 
 const KYC_FILTER_OPTIONS = [
   { value: 'all', label: 'All KYC' },
@@ -69,6 +71,8 @@ function KycBadge({ status }) {
 }
 
 export default function CustomersPage() {
+  const { user } = useAuth()
+  const basePath = getPortalBasePath(user?.role)
   const navigate = useNavigate()
 
   const [searchInput, setSearchInput] = useState('')
@@ -555,7 +559,7 @@ export default function CustomersPage() {
                           <button
                             type="button"
                             onClick={() =>
-                              navigate(`/dashboard/customers/${customer.id}`)
+                              navigate(`${basePath}/customers/${customer.id}`)
                             }
                             className="max-w-full truncate underline-offset-2 hover:underline"
                           >
@@ -567,7 +571,7 @@ export default function CustomersPage() {
                           <button
                             type="button"
                             onClick={() =>
-                              navigate(`/dashboard/customers/${customer.id}`)
+                              navigate(`${basePath}/customers/${customer.id}`)
                             }
                             className="max-w-full truncate text-left underline-offset-2 hover:underline"
                           >
@@ -610,7 +614,7 @@ export default function CustomersPage() {
                             <button
                               type="button"
                               onClick={() =>
-                                navigate(`/dashboard/customers/${customer.id}`)
+                                navigate(`${basePath}/customers/${customer.id}`)
                               }
                               className={APP_UI.rowBtn}
                             >

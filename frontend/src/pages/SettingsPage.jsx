@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Building2,
   DatabaseBackup,
@@ -16,7 +16,9 @@ import ModalShell from '../components/ui/ModalShell'
 import PasswordField from '../components/ui/PasswordField'
 import StatusBanner from '../components/ui/StatusBanner'
 import { useSettings } from '../hooks/useSettings'
+import { useAuth } from '../hooks/useAuth'
 import { extractApiError, setAccessToken } from '../services/api'
+import { hasUserPermission } from '../utils/portalPaths'
 import {
   changeOwnPassword,
   downloadDatabaseBackup,
@@ -82,7 +84,15 @@ function validateStrongPasswordClient(password) {
 }
 
 export default function SettingsPage() {
+  const { user } = useAuth()
   const { applyPreferences, refreshPreferences } = useSettings()
+  const isAdmin = user?.role === 'Admin'
+  const [actorPermissions, setActorPermissions] = useState(null)
+  const canEditSettings =
+    actorPermissions?.canEdit ?? hasUserPermission(user, 'settings.edit')
+  const visibleTabs = isAdmin
+    ? SETTINGS_TABS
+    : SETTINGS_TABS.filter((tab) => tab.key !== 'backup')
   const [activeTab, setActiveTab] = useState('company')
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -132,31 +142,6 @@ export default function SettingsPage() {
   const [confirmModalOpen, setConfirmModalOpen] = useState(false)
   const [isRestoringBackup, setIsRestoringBackup] = useState(false)
 
-  const fetchSettingsData = useCallback(async (signal) => {
-    const data = await getAdminSettings(signal)
-    setCompanyForm({
-      companyName: data.companyProfile?.companyName || '',
-      mobileNumber: data.companyProfile?.mobileNumber || '',
-      email: data.companyProfile?.email || '',
-      address: data.companyProfile?.address || '',
-    })
-    setBusinessForm({
-      currency: data.businessSettings?.currency || 'INR',
-      dateFormat: data.businessSettings?.dateFormat || 'DD MMM YYYY',
-      financialYear:
-        data.businessSettings?.financialYear || 'April - March',
-    })
-    if (data.options) {
-      setOptions({
-        currencies: data.options.currencies || FALLBACK_CURRENCY_OPTIONS,
-        dateFormats:
-          data.options.dateFormats || FALLBACK_DATE_FORMAT_OPTIONS,
-        financialYears:
-          data.options.financialYears || FALLBACK_FINANCIAL_YEAR_OPTIONS,
-      })
-    }
-  }, [])
-
   useEffect(() => {
     let active = true
     const controller = new AbortController()
@@ -166,7 +151,30 @@ export default function SettingsPage() {
         if (!active) return null
         setIsLoading(true)
         setLoadError('')
-        return fetchSettingsData(controller.signal)
+        return getAdminSettings(controller.signal)
+      })
+      .then((data) => {
+        if (!active || !data) return
+        setActorPermissions(data.actorPermissions || null)
+        setCompanyForm({
+          companyName: data.companyProfile?.companyName || '',
+          mobileNumber: data.companyProfile?.mobileNumber || '',
+          email: data.companyProfile?.email || '',
+          address: data.companyProfile?.address || '',
+        })
+        setBusinessForm({
+          currency: data.businessSettings?.currency || 'INR',
+          dateFormat: data.businessSettings?.dateFormat || 'DD MMM YYYY',
+          financialYear:
+            data.businessSettings?.financialYear || 'April - March',
+        })
+        setOptions({
+          currencies: data.options?.currencies || FALLBACK_CURRENCY_OPTIONS,
+          dateFormats:
+            data.options?.dateFormats || FALLBACK_DATE_FORMAT_OPTIONS,
+          financialYears:
+            data.options?.financialYears || FALLBACK_FINANCIAL_YEAR_OPTIONS,
+        })
       })
       .catch((error) => {
         if (
@@ -185,7 +193,7 @@ export default function SettingsPage() {
       active = false
       controller.abort()
     }
-  }, [fetchSettingsData, reloadTick])
+  }, [reloadTick])
 
   const handleTabChange = (tabKey) => {
     setActiveTab(tabKey)
@@ -421,7 +429,7 @@ export default function SettingsPage() {
         fileInputRef.current.value = ''
       }
       await refreshPreferences().catch(() => {})
-      await fetchSettingsData()
+      setReloadTick((t) => t + 1)
       setBanner({
         type: 'success',
         message:
@@ -453,7 +461,7 @@ export default function SettingsPage() {
           aria-label="Settings sections"
           className={APP_UI.tabList}
         >
-          {SETTINGS_TABS.map(({ key, label, icon: Icon }) => {
+          {visibleTabs.map(({ key, label, icon: Icon }) => {
             const isActive = activeTab === key
             return (
               <button
@@ -524,7 +532,7 @@ export default function SettingsPage() {
                             setCompanyErrors((p) => ({ ...p, companyName: '' }))
                           }
                         }}
-                        disabled={isSavingCompany}
+                        disabled={isSavingCompany || !canEditSettings}
                         placeholder="Enter company name"
                         className={APP_UI.modalInput}
                       />
@@ -555,7 +563,7 @@ export default function SettingsPage() {
                             }))
                           }
                         }}
-                        disabled={isSavingCompany}
+                        disabled={isSavingCompany || !canEditSettings}
                         placeholder="10-digit mobile number"
                         className={APP_UI.modalInput}
                       />
@@ -583,7 +591,7 @@ export default function SettingsPage() {
                             setCompanyErrors((p) => ({ ...p, email: '' }))
                           }
                         }}
-                        disabled={isSavingCompany}
+                        disabled={isSavingCompany || !canEditSettings}
                         placeholder="company@example.com"
                         className={APP_UI.modalInput}
                       />
@@ -611,7 +619,7 @@ export default function SettingsPage() {
                             setCompanyErrors((p) => ({ ...p, address: '' }))
                           }
                         }}
-                        disabled={isSavingCompany}
+                        disabled={isSavingCompany || !canEditSettings}
                         placeholder="Enter company address"
                         className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none disabled:bg-[#F9FAFB] disabled:text-[#6B7280]"
                       />
@@ -623,22 +631,28 @@ export default function SettingsPage() {
                     </div>
                   </div>
 
-                  <div className="flex justify-end border-t border-[#E5E7EB] pt-4">
-                    <button
-                      type="submit"
-                      disabled={isSavingCompany}
-                      className={APP_UI.btnPrimary}
-                    >
-                      {isSavingCompany ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                      <span>
-                        {isSavingCompany ? 'Saving...' : 'Save Company Profile'}
-                      </span>
-                    </button>
-                  </div>
+                  {canEditSettings ? (
+                    <div className="flex justify-end border-t border-[#E5E7EB] pt-4">
+                      <button
+                        type="submit"
+                        disabled={isSavingCompany}
+                        className={APP_UI.btnPrimary}
+                      >
+                        {isSavingCompany ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>
+                          {isSavingCompany ? 'Saving...' : 'Save Company Profile'}
+                        </span>
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="border-t border-[#E5E7EB] pt-4 text-xs text-[#6B7280]">
+                      View-only access: Company Profile updates require settings edit permission.
+                    </p>
+                  )}
                 </form>
               </section>
             ) : null}
@@ -670,7 +684,7 @@ export default function SettingsPage() {
                             currency: e.target.value,
                           }))
                         }
-                        disabled={isSavingBusiness}
+                        disabled={isSavingBusiness || !canEditSettings}
                         className={APP_UI.modalInput}
                       >
                         {options.currencies.map((opt) => (
@@ -694,7 +708,7 @@ export default function SettingsPage() {
                             dateFormat: e.target.value,
                           }))
                         }
-                        disabled={isSavingBusiness}
+                        disabled={isSavingBusiness || !canEditSettings}
                         className={APP_UI.modalInput}
                       >
                         {options.dateFormats.map((opt) => (
@@ -718,7 +732,7 @@ export default function SettingsPage() {
                             financialYear: e.target.value,
                           }))
                         }
-                        disabled={isSavingBusiness}
+                        disabled={isSavingBusiness || !canEditSettings}
                         className={APP_UI.modalInput}
                       >
                         {options.financialYears.map((opt) => (
@@ -730,22 +744,28 @@ export default function SettingsPage() {
                     </div>
                   </div>
 
-                  <div className="flex justify-end border-t border-[#E5E7EB] pt-4">
-                    <button
-                      type="submit"
-                      disabled={isSavingBusiness}
-                      className={APP_UI.btnPrimary}
-                    >
-                      {isSavingBusiness ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                      <span>
-                        {isSavingBusiness ? 'Saving...' : 'Save Business Settings'}
-                      </span>
-                    </button>
-                  </div>
+                  {canEditSettings ? (
+                    <div className="flex justify-end border-t border-[#E5E7EB] pt-4">
+                      <button
+                        type="submit"
+                        disabled={isSavingBusiness}
+                        className={APP_UI.btnPrimary}
+                      >
+                        {isSavingBusiness ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>
+                          {isSavingBusiness ? 'Saving...' : 'Save Business Settings'}
+                        </span>
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="border-t border-[#E5E7EB] pt-4 text-xs text-[#6B7280]">
+                      View-only access: Business Settings updates require settings edit permission.
+                    </p>
+                  )}
                 </form>
               </section>
             ) : null}
@@ -854,7 +874,7 @@ export default function SettingsPage() {
             ) : null}
 
             {/* 4. Backup & Restore */}
-            {activeTab === 'backup' ? (
+            {isAdmin && activeTab === 'backup' ? (
               <section className={APP_UI.sectionCard}>
                 <div className={APP_UI.sectionCardHeader}>
                   <h3 className="text-sm font-semibold text-[#111111]">

@@ -9,8 +9,8 @@ async function getPreferences(_req, res) {
   res.status(200).json(preferences);
 }
 
-async function getSettings(_req, res) {
-  const settings = await settingsService.getAdminSettings();
+async function getSettings(req, res) {
+  const settings = await settingsService.getAdminSettings(req.auth);
   res.status(200).json(settings);
 }
 

@@ -21,6 +21,7 @@ import { useAuth } from '../hooks/useAuth'
 import { extractApiError } from '../services/api'
 import { listCustomers } from '../services/customerService'
 import { formatLoanDate as formatDate } from '../utils/loanFormat'
+import { getPortalBasePath } from '../utils/portalPaths'
 
 const KYC_FILTER_OPTIONS = [
   { value: 'all', label: 'All KYC' },
@@ -325,7 +326,9 @@ export default function MyCustomersPage() {
                           <button
                             type="button"
                             onClick={() =>
-                              navigate(`/dashboard/customers/${customer.id}`)
+                              navigate(
+                                `${getPortalBasePath(user?.role)}/customers/${customer.id}`,
+                              )
                             }
                             className={APP_UI.rowBtn}
                           >

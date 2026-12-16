@@ -38,6 +38,7 @@ const ACTION_COLUMNS = [
   { key: 'view', label: 'View' },
   { key: 'create', label: 'Create' },
   { key: 'edit', label: 'Edit' },
+  { key: 'approve', label: 'Approve' },
   { key: 'toggle_status', label: 'Activate / Deactivate' },
   { key: 'export', label: 'Export' },
 ]
@@ -467,8 +468,12 @@ export default function RolesPermissionsPanel() {
     })
   }
 
+  function isAdminOnlyModuleForRole(moduleKey) {
+    return selectedRole === 'Manager' && moduleKey === 'master_data'
+  }
+
   function handleToggleModuleSwitch(mod) {
-    if (!isConfigurable) return
+    if (!isConfigurable || isAdminOnlyModuleForRole(mod.moduleKey)) return
     setActionBanner(null)
 
     const modKeys = (mod.actions || []).map(
@@ -500,7 +505,8 @@ export default function RolesPermissionsPanel() {
   }
 
   function handleTogglePermission(permissionKey) {
-    if (!isConfigurable) return
+    const moduleKey = String(permissionKey || '').split('.')[0]
+    if (!isConfigurable || isAdminOnlyModuleForRole(moduleKey)) return
     setActionBanner(null)
     setDraftKeys((prev) =>
       prev.includes(permissionKey)
@@ -510,7 +516,7 @@ export default function RolesPermissionsPanel() {
   }
 
   function handleToggleModuleRow(moduleItem) {
-    if (!isConfigurable) return
+    if (!isConfigurable || isAdminOnlyModuleForRole(moduleItem.moduleKey)) return
     setActionBanner(null)
     const moduleKeys = (moduleItem.actions || []).map(
       (actionKey) => `${moduleItem.moduleKey}.${actionKey}`,
@@ -942,12 +948,15 @@ export default function RolesPermissionsPanel() {
                 const modKeys = (mod.actions || []).map(
                   (actionKey) => `${mod.moduleKey}.${actionKey}`,
                 )
-                const enabledActionCount = modKeys.filter((key) =>
-                  draftKeys.includes(key),
-                ).length
-                const isEnabled = enabledActionCount > 0
+                const isAdminOnlyModule = isAdminOnlyModuleForRole(mod.moduleKey)
+                const enabledActionCount = isAdminOnlyModule
+                  ? 0
+                  : modKeys.filter((key) => draftKeys.includes(key)).length
+                const isEnabled = !isAdminOnlyModule && enabledActionCount > 0
                 const isPartial =
-                  isEnabled && enabledActionCount < modKeys.length
+                  !isAdminOnlyModule &&
+                  isEnabled &&
+                  enabledActionCount < modKeys.length
 
                 return (
                   <div
@@ -959,6 +968,12 @@ export default function RolesPermissionsPanel() {
                         <span className="text-sm font-medium text-[#111111]">
                           {mod.moduleLabel}
                         </span>
+                        {isAdminOnlyModule ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2 py-0.5 text-[10px] font-medium text-[#4B5563]">
+                            <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                            Admin Only
+                          </span>
+                        ) : null}
                         {isPartial ? (
                           <span className="rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2 py-0.5 text-[10px] font-medium text-[#4B5563]">
                             {enabledActionCount} of {modKeys.length} actions
@@ -980,24 +995,34 @@ export default function RolesPermissionsPanel() {
                       >
                         {isEnabled ? 'ON' : 'OFF'}
                       </span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={isEnabled}
-                        aria-label={`Toggle ${mod.moduleLabel} access`}
-                        onClick={() => handleToggleModuleSwitch(mod)}
-                        className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
-                          isEnabled
-                            ? 'border-[#111111] bg-[#111111]'
-                            : 'border-[#D1D5DB] bg-[#E5E7EB]'
-                        }`}
-                      >
+                      {isAdminOnlyModule ? (
                         <span
-                          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
-                            isEnabled ? 'translate-x-6' : 'translate-x-1'
+                          aria-label={`${mod.moduleLabel} is restricted to Admin only`}
+                          className="inline-flex h-7 items-center gap-1 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-[11px] font-medium text-[#6B7280]"
+                        >
+                          <Lock className="h-3 w-3" aria-hidden="true" />
+                          Restricted
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isEnabled}
+                          aria-label={`Toggle ${mod.moduleLabel} access`}
+                          onClick={() => handleToggleModuleSwitch(mod)}
+                          className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
+                            isEnabled
+                              ? 'border-[#111111] bg-[#111111]'
+                              : 'border-[#D1D5DB] bg-[#E5E7EB]'
                           }`}
-                        />
-                      </button>
+                        >
+                          <span
+                            className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                              isEnabled ? 'translate-x-6' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                      )}
                     </div>
                   </div>
                 )
@@ -1062,7 +1087,11 @@ export default function RolesPermissionsPanel() {
                           const rowKeys = (mod.actions || []).map(
                             (actionKey) => `${mod.moduleKey}.${actionKey}`,
                           )
+                          const isAdminOnlyModule = isAdminOnlyModuleForRole(
+                            mod.moduleKey,
+                          )
                           const allRowChecked =
+                            !isAdminOnlyModule &&
                             rowKeys.length > 0 &&
                             rowKeys.every((key) => draftKeys.includes(key))
 
@@ -1072,7 +1101,15 @@ export default function RolesPermissionsPanel() {
                               className={APP_UI.tableBodyRow}
                             >
                               <td className={APP_UI.tableCellStrong}>
-                                {mod.moduleLabel}
+                                <div className="flex items-center gap-2">
+                                  <span>{mod.moduleLabel}</span>
+                                  {isAdminOnlyModule ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2 py-0.5 text-[10px] font-medium text-[#4B5563]">
+                                      <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                                      Admin Only
+                                    </span>
+                                  ) : null}
+                                </div>
                               </td>
 
                               {ACTION_COLUMNS.map((col) => {
@@ -1088,7 +1125,9 @@ export default function RolesPermissionsPanel() {
                                 }
 
                                 const permissionKey = `${mod.moduleKey}.${col.key}`
-                                const checked = draftKeys.includes(permissionKey)
+                                const checked =
+                                  !isAdminOnlyModule &&
+                                  draftKeys.includes(permissionKey)
 
                                 return (
                                   <td
@@ -1099,28 +1138,35 @@ export default function RolesPermissionsPanel() {
                                       id={`perm-${selectedRole}-${permissionKey}`}
                                       type="checkbox"
                                       checked={checked}
+                                      disabled={isAdminOnlyModule}
                                       onChange={() =>
                                         handleTogglePermission(permissionKey)
                                       }
                                       aria-label={`${mod.moduleLabel} ${col.label}`}
-                                      className="h-4 w-4 cursor-pointer rounded border-[#D1D5DB] accent-[#111111]"
+                                      className="h-4 w-4 cursor-pointer rounded border-[#D1D5DB] accent-[#111111] disabled:cursor-not-allowed disabled:opacity-40"
                                     />
                                   </td>
                                 )
                               })}
 
                               <td className={APP_UI.tableCellActions}>
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleModuleRow(mod)}
-                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2 text-[11px] font-medium text-[#111111] transition-colors hover:border-[#111111] hover:bg-[#F3F4F6]"
-                                >
-                                  <CheckSquare
-                                    className="h-3 w-3"
-                                    aria-hidden="true"
-                                  />
-                                  {allRowChecked ? 'Clear' : 'All'}
-                                </button>
+                                {isAdminOnlyModule ? (
+                                  <span className="text-[11px] font-medium text-[#6B7280]">
+                                    Admin Only
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleModuleRow(mod)}
+                                    className="inline-flex h-7 items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2 text-[11px] font-medium text-[#111111] transition-colors hover:border-[#111111] hover:bg-[#F3F4F6]"
+                                  >
+                                    <CheckSquare
+                                      className="h-3 w-3"
+                                      aria-hidden="true"
+                                    />
+                                    {allRowChecked ? 'Clear' : 'All'}
+                                  </button>
+                                )}
                               </td>
                             </tr>
                           )

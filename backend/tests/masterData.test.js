@@ -27,6 +27,7 @@ let server;
 let baseUrl;
 let dbConn;
 let adminToken;
+let managerToken;
 let customerToken;
 
 async function resetMasterTablesOnTestDb() {
@@ -89,13 +90,22 @@ test.before(async () => {
   }).then((r) => r.json());
   adminToken = adminLogin.accessToken;
 
-  // Create a Customer user for RBAC check
-  const custHash = await bcrypt.hash('Strong@123', 10);
+  // Create Manager and Customer users for strict Admin-only RBAC check
+  const userHash = await bcrypt.hash('Strong@123', 10);
   await dbConn.query(
     `INSERT INTO users (full_name, username, mobile_number, password_hash, role, status)
-     VALUES ('Test Customer', 'master_cust', '9876543298', ?, 'Customer', 'Active')`,
-    [custHash]
+     VALUES
+       ('Test Manager', 'master_mgr', '9876543297', ?, 'Manager', 'Active'),
+       ('Test Customer', 'master_cust', '9876543298', ?, 'Customer', 'Active')`,
+    [userHash, userHash]
   );
+  const mgrLogin = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identifier: 'master_mgr', password: 'Strong@123' }),
+  }).then((r) => r.json());
+  managerToken = mgrLogin.accessToken;
+
   const custLogin = await fetch(`${baseUrl}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -153,6 +163,29 @@ test('master data API enforces authentication (401) and Admin-only RBAC (403)', 
     body: JSON.stringify({ name: 'Unauthorized Loan' }),
   });
   assert.equal(custPost.status, 403);
+
+  // Manager is strictly blocked from all Master Data APIs (GET, POST, PUT, PATCH)
+  for (const [method, endpoint, body] of [
+    ['GET', '/master-data/categories', undefined],
+    ['GET', '/master-data/interest-types', undefined],
+    ['POST', '/master-data/loan-types', { name: 'Manager Blocked Loan' }],
+    ['PUT', '/master-data/interest-types/1', { name: 'Blocked Rename' }],
+    ['PATCH', '/master-data/interest-types/1/status', { isActive: false }],
+  ]) {
+    const res = await fetch(`${baseUrl}${endpoint}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${managerToken}`,
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    assert.equal(
+      res.status,
+      403,
+      `Expected 403 for Manager ${method} ${endpoint}, got ${res.status}`
+    );
+  }
 });
 
 test('CRUD, FK references, duplicate validation, search/filter, and soft deactivation work', async () => {

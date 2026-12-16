@@ -36,6 +36,7 @@ import {
   getScheduleStatusBadgeClass,
   INR_FORMATTER,
 } from '../utils/loanFormat'
+import { getPortalBasePath, hasUserPermission } from '../utils/portalPaths'
 
 const FREQUENCY_TABS = [
   {
@@ -90,7 +91,15 @@ function SummaryCard({ label, value }) {
 export default function CollectionsPage() {
   const { user } = useAuth()
   const isStaff = user?.role !== 'Customer'
-  const isAdmin = user?.role === 'Admin'
+  const basePath = getPortalBasePath(user?.role)
+  const canCollectPayment =
+    isStaff &&
+    (user?.role === 'Admin' || hasUserPermission(user, 'collections.create'))
+  const canAssignCollector =
+    user?.role === 'Admin' ||
+    (user?.role !== 'Collector' &&
+      user?.role !== 'Customer' &&
+      hasUserPermission(user, 'collections.edit'))
 
   const [activeFrequency, setActiveFrequency] = useState('DAILY')
   const [filtersByTab, setFiltersByTab] = useState({
@@ -585,7 +594,7 @@ export default function CollectionsPage() {
                       </td>
                       <td className="truncate px-4 py-3 font-mono font-medium text-[#111111]">
                         <Link
-                          to={`/dashboard/loans/${row.loanId}`}
+                          to={`${basePath}/loans/${row.loanId}`}
                           className="underline decoration-[#D1D5DB] underline-offset-2 hover:decoration-[#111111]"
                         >
                           {row.loanCode}
@@ -617,7 +626,7 @@ export default function CollectionsPage() {
                       </td>
                       <td className={APP_UI.tableCellActions}>
                         <div className={APP_UI.tableActionsWrap}>
-                          {isStaff &&
+                          {canCollectPayment &&
                           row.loanStatus === 'Active' &&
                           row.balanceAmount > 0 ? (
                             <button
@@ -634,7 +643,7 @@ export default function CollectionsPage() {
                               Collect Payment
                             </button>
                           ) : null}
-                          {isAdmin && row.loanStatus === 'Active' ? (
+                          {canAssignCollector && row.loanStatus === 'Active' ? (
                             <button
                               type="button"
                               title={`Collector: ${row.assignedCollectorName}`}
@@ -658,8 +667,8 @@ export default function CollectionsPage() {
                               </span>
                             </button>
                           ) : null}
-                          {(!isStaff || row.balanceAmount <= 0 || row.loanStatus !== 'Active') &&
-                          (!isAdmin || row.loanStatus !== 'Active') ? (
+                          {(!canCollectPayment || row.balanceAmount <= 0 || row.loanStatus !== 'Active') &&
+                          (!canAssignCollector || row.loanStatus !== 'Active') ? (
                             <span className="text-[#9CA3AF]">—</span>
                           ) : null}
                         </div>
@@ -806,7 +815,7 @@ export default function CollectionsPage() {
                       </td>
                       <td className="truncate px-4 py-3 font-mono font-medium text-[#111111]">
                         <Link
-                          to={`/dashboard/loans/${item.loanId}`}
+                          to={`${basePath}/loans/${item.loanId}`}
                           className="underline decoration-[#D1D5DB] underline-offset-2 hover:decoration-[#111111]"
                         >
                           {item.loanCode}

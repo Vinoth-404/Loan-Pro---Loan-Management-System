@@ -1,6 +1,45 @@
 const { getCategoryConfig } = require('../config/masterDataCatalog');
 const masterDataModel = require('../models/masterDataModel');
+const rolePermissionModel = require('../models/rolePermissionModel');
 const { AppError } = require('../utils/validation');
+
+async function getActorMasterDataPermissions(auth) {
+  if (!auth) {
+    return {
+      canView: false,
+      canCreate: false,
+      canEdit: false,
+      canToggleStatus: false,
+      canManageRoles: false,
+    };
+  }
+  if (auth.role === 'Admin') {
+    return {
+      canView: true,
+      canCreate: true,
+      canEdit: true,
+      canToggleStatus: true,
+      canManageRoles: true,
+    };
+  }
+  if (auth.role === 'Customer') {
+    return {
+      canView: false,
+      canCreate: false,
+      canEdit: false,
+      canToggleStatus: false,
+      canManageRoles: false,
+    };
+  }
+  const granted = new Set(await rolePermissionModel.getGrantedPermissionKeys(auth.role));
+  return {
+    canView: granted.has('master_data.view'),
+    canCreate: granted.has('master_data.create'),
+    canEdit: granted.has('master_data.edit'),
+    canToggleStatus: granted.has('master_data.toggle_status'),
+    canManageRoles: false,
+  };
+}
 
 function requireCategory(categoryKey) {
   const config = getCategoryConfig(categoryKey);
@@ -171,16 +210,19 @@ async function getCategories() {
   return masterDataModel.getCategorySummaries();
 }
 
-async function listCategoryRecords(categoryKey, query = {}) {
+async function listCategoryRecords(categoryKey, query = {}, auth = null) {
   const config = requireCategory(categoryKey);
-  const result = await masterDataModel.listRecords(config, {
-    search: query.search || '',
-    status: query.status || 'all',
-    page: query.page || 1,
-    limit: query.limit || 25,
-    sortBy: query.sortBy || 'name',
-    sortOrder: query.sortOrder || 'asc',
-  });
+  const [result, actorPermissions] = await Promise.all([
+    masterDataModel.listRecords(config, {
+      search: query.search || '',
+      status: query.status || 'all',
+      page: query.page || 1,
+      limit: query.limit || 25,
+      sortBy: query.sortBy || 'name',
+      sortOrder: query.sortOrder || 'asc',
+    }),
+    getActorMasterDataPermissions(auth),
+  ]);
 
   return {
     category: {
@@ -189,6 +231,7 @@ async function listCategoryRecords(categoryKey, query = {}) {
       singularLabel: config.singularLabel,
       description: config.description,
     },
+    actorPermissions,
     ...result,
   };
 }
@@ -271,6 +314,7 @@ async function toggleCategoryRecordStatus(categoryKey, rawId, payload, actorId) 
 
 module.exports = {
   getCategories,
+  getActorMasterDataPermissions,
   listCategoryRecords,
   createCategoryRecord,
   updateCategoryRecord,

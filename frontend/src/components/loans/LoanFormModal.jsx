@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import StatusBanner from '../ui/StatusBanner'
+import { useAuth } from '../../hooks/useAuth'
 import { extractApiError } from '../../services/api'
 import {
   previewLoanSchedule,
@@ -22,6 +23,7 @@ import {
   readFileAsUploadPayload,
 } from '../../utils/loanFormat'
 import { validateLoanForm } from '../../utils/loanValidation'
+import { getPortalBasePath } from '../../utils/portalPaths'
 
 function FieldError({ message }) {
   if (!message) return null
@@ -140,6 +142,7 @@ export default function LoanFormModal({
   onClose,
   onSave,
 }) {
+  const { user } = useAuth()
   const dialogRef = useRef(null)
   const fieldRefs = useRef({})
   const titleId = useId()
@@ -735,7 +738,7 @@ export default function LoanFormModal({
                 </span>
                 {selectedCustomer.kycStatus !== 'Verified' ? (
                   <Link
-                    to={`/dashboard/customers/${selectedCustomer.id}`}
+                    to={`${getPortalBasePath(user?.role)}/customers/${selectedCustomer.id}`}
                     className="text-xs font-medium text-[#111111] underline"
                   >
                     Verify KYC

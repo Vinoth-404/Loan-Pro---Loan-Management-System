@@ -43,6 +43,7 @@ const ACTION_LABELS = {
   view: 'View',
   create: 'Create',
   edit: 'Edit',
+  approve: 'Approve',
   toggle_status: 'Activate / Deactivate',
   export: 'Export',
 };
@@ -64,7 +65,7 @@ const PERMISSION_MODULES = [
     moduleKey: 'loans',
     moduleLabel: 'Loans',
     moduleDescription: 'Create, update, and monitor customer loan accounts and schedules.',
-    actions: ['view', 'create', 'edit', 'toggle_status', 'export'],
+    actions: ['view', 'create', 'edit', 'approve', 'toggle_status', 'export'],
   },
   {
     moduleKey: 'collections',
@@ -131,6 +132,7 @@ const DEFAULT_ROLE_GRANTS = {
     'loans.view',
     'loans.create',
     'loans.edit',
+    'loans.approve',
     'loans.toggle_status',
     'loans.export',
     'collections.view',
@@ -144,7 +146,6 @@ const DEFAULT_ROLE_GRANTS = {
     'staff.view',
     'reports.view',
     'reports.export',
-    'master_data.view',
     'settings.view',
   ]),
   Collector: new Set([

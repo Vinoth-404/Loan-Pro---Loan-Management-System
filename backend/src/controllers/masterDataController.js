@@ -1,14 +1,18 @@
 const masterDataService = require('../services/masterDataService');
 
-async function getCategories(_req, res) {
-  const categories = await masterDataService.getCategories();
-  res.status(200).json({ categories });
+async function getCategories(req, res) {
+  const [categories, actorPermissions] = await Promise.all([
+    masterDataService.getCategories(),
+    masterDataService.getActorMasterDataPermissions(req.auth),
+  ]);
+  res.status(200).json({ categories, actorPermissions });
 }
 
 async function listRecords(req, res) {
   const result = await masterDataService.listCategoryRecords(
     req.params.category,
-    req.query
+    req.query,
+    req.auth
   );
   res.status(200).json(result);
 }

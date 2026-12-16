@@ -47,6 +47,7 @@ import {
   formatLoanDateTime as formatDateTime,
   INR_FORMATTER,
 } from '../utils/loanFormat'
+import { getPortalBasePath } from '../utils/portalPaths'
 
 const PROFILE_TABS = [
   { key: 'personal', label: 'Personal Details' },
@@ -416,7 +417,11 @@ export default function CustomerProfilePage() {
         {/* Back Breadcrumb */}
         <div>
           <Link
-            to={isCollectorUser ? '/dashboard/my-customers' : '/dashboard/customers'}
+            to={
+              isCollectorUser
+                ? '/dashboard/my-customers'
+                : `${getPortalBasePath(user?.role)}/customers`
+            }
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4B5563] hover:text-[#111111]"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1119,7 +1124,7 @@ export default function CustomerProfilePage() {
                             <td className={APP_UI.tableCellActions}>
                               {loan.id ? (
                                 <Link
-                                  to={`/dashboard/loans/${loan.id}`}
+                                  to={`${getPortalBasePath(user?.role)}/loans/${loan.id}`}
                                   className={APP_UI.rowBtn}
                                 >
                                   View Loan

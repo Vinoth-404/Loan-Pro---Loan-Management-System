@@ -3,6 +3,7 @@ const { pool } = require('../config/db');
 const accountModel = require('../models/accountModel');
 const customerModel = require('../models/customerModel');
 const loanModel = require('../models/loanModel');
+const rolePermissionModel = require('../models/rolePermissionModel');
 const systemSettingsModel = require('../models/systemSettingsModel');
 const {
   encryptDocumentNumber,
@@ -501,6 +502,53 @@ async function getLoanList({ query, auth }) {
   return {
     ...listData,
     metadata,
+  };
+}
+
+async function getActorLoanPermissions(auth) {
+  if (!auth) {
+    return {
+      canView: false,
+      canCreate: false,
+      canEdit: false,
+      canApprove: false,
+      canToggleStatus: false,
+      canExport: false,
+      canApplyCorrection: false,
+    };
+  }
+  if (auth.role === 'Admin') {
+    return {
+      canView: true,
+      canCreate: true,
+      canEdit: true,
+      canApprove: true,
+      canToggleStatus: true,
+      canExport: true,
+      canApplyCorrection: true,
+    };
+  }
+  if (auth.role === 'Customer') {
+    return {
+      canView: true,
+      canCreate: false,
+      canEdit: false,
+      canApprove: false,
+      canToggleStatus: false,
+      canExport: false,
+      canApplyCorrection: false,
+    };
+  }
+
+  const granted = new Set(await rolePermissionModel.getGrantedPermissionKeys(auth.role));
+  return {
+    canView: granted.has('loans.view'),
+    canCreate: granted.has('loans.create'),
+    canEdit: granted.has('loans.edit'),
+    canApprove: granted.has('loans.approve'),
+    canToggleStatus: granted.has('loans.toggle_status'),
+    canExport: granted.has('loans.export'),
+    canApplyCorrection: false,
   };
 }
 
@@ -1801,6 +1849,7 @@ async function applyAuthorizedCorrection({
 
 module.exports = {
   getLoanMeta,
+  getActorLoanPermissions,
   searchLoanCustomers,
   previewRepaymentSchedule,
   getLoanList,

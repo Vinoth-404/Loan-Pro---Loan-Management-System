@@ -226,6 +226,11 @@ async function getRolePermissions(roleName, conn = pool) {
   }));
 }
 
+async function getGrantedPermissionKeys(roleName, conn = pool) {
+  const rows = await getRolePermissions(roleName, conn);
+  return rows.filter((row) => row.isGranted).map((row) => row.permissionKey);
+}
+
 async function hasRolePermission(roleName, permissionKey, conn = pool) {
   const [rows] = await conn.query(
     `SELECT rp.is_granted
@@ -337,6 +342,7 @@ module.exports = {
   updateCustomRoleStatus,
   deleteCustomRole,
   getRolePermissions,
+  getGrantedPermissionKeys,
   hasRolePermission,
   listAllPermissions,
   upsertRolePermissionGrant,

@@ -11,6 +11,7 @@ import {
   LogOut,
   Menu,
   Settings,
+  UserCheck,
   UserCog,
   Users,
   Wallet,
@@ -18,27 +19,55 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../hooks/useAuth'
 import { useSettings } from '../../hooks/useSettings'
+import {
+  getPortalBasePath,
+  hasModuleAccess,
+  rewritePortalPath,
+} from '../../utils/portalPaths'
 
-const SIDEBAR_ITEMS = [
-  { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard, end: true },
-  { label: 'Customers', to: '/dashboard/customers', icon: Users },
-  { label: 'Loans', to: '/dashboard/loans', icon: Wallet },
-  { label: 'Collections', to: '/dashboard/collections', icon: CalendarCheck },
+const MODULE_SIDEBAR_ITEMS = [
   {
+    moduleKey: 'dashboard',
+    label: 'Dashboard',
+    to: '/dashboard',
+    icon: LayoutDashboard,
+    end: true,
+  },
+  { moduleKey: 'customers', label: 'Customers', to: '/dashboard/customers', icon: Users },
+  { moduleKey: 'loans', label: 'Loans', to: '/dashboard/loans', icon: Wallet },
+  {
+    moduleKey: 'collections',
+    label: 'Collections',
+    to: '/dashboard/collections',
+    icon: CalendarCheck,
+  },
+  {
+    moduleKey: 'accounts',
     label: 'Accounts',
     to: '/dashboard/accounts/transactions',
     activePrefix: '/dashboard/accounts',
     icon: BookOpen,
   },
-  { label: 'Staff Management', to: '/dashboard/staff', icon: UserCog },
   {
+    moduleKey: 'staff',
+    label: 'Staff Management',
+    to: '/dashboard/staff',
+    icon: UserCog,
+  },
+  {
+    moduleKey: 'reports',
     label: 'Reports',
     to: '/dashboard/reports',
     activePrefix: '/dashboard/reports',
     icon: FileBarChart,
   },
-  { label: 'Master Data', to: '/dashboard/master-data', icon: Database },
-  { label: 'Settings', to: '/dashboard/settings', icon: Settings },
+  {
+    moduleKey: 'master_data',
+    label: 'Master Data',
+    to: '/dashboard/master-data',
+    icon: Database,
+  },
+  { moduleKey: 'settings', label: 'Settings', to: '/dashboard/settings', icon: Settings },
 ]
 
 const COLLECTOR_SIDEBAR_ITEMS = [
@@ -53,19 +82,58 @@ const COLLECTOR_SIDEBAR_ITEMS = [
   },
 ]
 
-const ACCOUNTS_SUBNAV = [
-  { label: 'Transactions', to: '/dashboard/accounts/transactions' },
-  { label: 'Income', to: '/dashboard/accounts/income' },
-  { label: 'Expenses', to: '/dashboard/accounts/expenses' },
-  { label: 'Cash & Bank', to: '/dashboard/accounts/cash-bank' },
-  { label: 'Profit & Loss', to: '/dashboard/accounts/profit-loss' },
+const ACCOUNTS_SUBNAV_PATHS = [
+  { label: 'Transactions', slug: 'transactions' },
+  { label: 'Income', slug: 'income' },
+  { label: 'Expenses', slug: 'expenses' },
+  { label: 'Cash & Bank', slug: 'cash-bank' },
+  { label: 'Profit & Loss', slug: 'profit-loss' },
 ]
 
-function SidebarNav({ onNavigate, companyName, userRole }) {
+function SidebarNav({ onNavigate, companyName, user }) {
   const { pathname } = useLocation()
+  const userRole = user?.role
   const isCollector = userRole === 'Collector'
-  const navItems = isCollector ? COLLECTOR_SIDEBAR_ITEMS : SIDEBAR_ITEMS
-  const inAccounts = !isCollector && pathname.startsWith('/dashboard/accounts')
+  const isManager = userRole === 'Manager'
+  const basePath = getPortalBasePath(userRole)
+  const accountsPrefix = `${basePath}/accounts`
+  const inAccounts = !isCollector && pathname.startsWith(accountsPrefix)
+
+  let navItems = MODULE_SIDEBAR_ITEMS
+  if (isCollector) {
+    navItems = COLLECTOR_SIDEBAR_ITEMS
+  } else if (isManager) {
+    navItems = [
+      ...MODULE_SIDEBAR_ITEMS.filter(
+        (item) =>
+          item.moduleKey !== 'master_data' &&
+          hasModuleAccess(user, item.moduleKey),
+      ).map((item) => ({
+        ...item,
+        to: rewritePortalPath(item.to, 'Manager'),
+        activePrefix: item.activePrefix
+          ? rewritePortalPath(item.activePrefix, 'Manager')
+          : undefined,
+      })),
+      {
+        moduleKey: 'profile',
+        label: 'Profile & Security',
+        to: '/manager/profile',
+        icon: UserCheck,
+      },
+    ]
+  }
+
+  const portalSubtitle = isManager
+    ? 'Manager Portal'
+    : isCollector
+      ? 'Collector Portal'
+      : 'Admin Console'
+
+  const accountsSubnav = ACCOUNTS_SUBNAV_PATHS.map((sub) => ({
+    label: sub.label,
+    to: `${accountsPrefix}/${sub.slug}`,
+  }))
 
   return (
     <div className="flex h-full flex-col bg-white">
@@ -82,7 +150,7 @@ function SidebarNav({ onNavigate, companyName, userRole }) {
             {companyName || 'Loan Pro Management'}
           </p>
           <p className="truncate text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
-            {isCollector ? 'Collector Portal' : 'Admin Console'}
+            {portalSubtitle}
           </p>
         </div>
       </div>
@@ -110,9 +178,9 @@ function SidebarNav({ onNavigate, companyName, userRole }) {
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="truncate">{label}</span>
               </NavLink>
-              {activePrefix === '/dashboard/accounts' && inAccounts ? (
+              {activePrefix === accountsPrefix && inAccounts ? (
                 <ul className="mt-1 ml-7 flex flex-col gap-0.5 border-l border-[#E5E7EB] pl-2.5">
-                  {ACCOUNTS_SUBNAV.map((sub) => (
+                  {accountsSubnav.map((sub) => (
                     <li key={sub.to}>
                       <NavLink
                         to={sub.to}
@@ -175,7 +243,7 @@ export default function AdminLayout({ title, companyName, children }) {
       {/* Desktop Sidebar */}
       <aside className="hidden print:hidden lg:block lg:w-64 lg:shrink-0 lg:border-r lg:border-[#E5E7EB] lg:bg-white">
         <div className="sticky top-0 h-screen">
-          <SidebarNav companyName={resolvedCompanyName} userRole={user?.role} />
+          <SidebarNav companyName={resolvedCompanyName} user={user} />
         </div>
       </aside>
 
@@ -202,7 +270,7 @@ export default function AdminLayout({ title, companyName, children }) {
             </button>
             <SidebarNav
               companyName={resolvedCompanyName}
-              userRole={user?.role}
+              user={user}
               onNavigate={() => setMobileMenuOpen(false)}
             />
           </aside>

@@ -122,7 +122,7 @@ test('1. Enforces strict Admin authorization on all Settings & Backup endpoints'
   const unauthRes = await fetch(`${baseUrl}/settings`);
   assert.equal(unauthRes.status, 401);
 
-  // Non-Admin roles blocked on every Settings management endpoint
+  // Collector and Customer blocked on every Settings management endpoint
   const protectedEndpoints = [
     ['GET', '/settings'],
     ['PUT', '/settings/company'],
@@ -132,7 +132,7 @@ test('1. Enforces strict Admin authorization on all Settings & Backup endpoints'
     ['POST', '/settings/backup/restore'],
   ];
 
-  for (const token of [managerToken, collectorToken, customerToken]) {
+  for (const token of [collectorToken, customerToken]) {
     for (const [method, endpoint] of protectedEndpoints) {
       const res = await fetch(`${baseUrl}${endpoint}`, {
         method,
@@ -145,9 +145,40 @@ test('1. Enforces strict Admin authorization on all Settings & Backup endpoints'
       assert.equal(
         res.status,
         403,
-        `Expected 403 for ${method} ${endpoint} with non-Admin token, got ${res.status}`
+        `Expected 403 for ${method} ${endpoint} with non-permitted role, got ${res.status}`
       );
     }
+  }
+
+  // Manager has settings.view by default (200 on GET /settings) but lacks settings.edit
+  // and is strictly forbidden from Admin-only Backup & Restore endpoints.
+  const mgrGetRes = await fetch(`${baseUrl}/settings`, {
+    headers: { Authorization: `Bearer ${managerToken}` },
+  });
+  assert.equal(mgrGetRes.status, 200);
+  const mgrGetBody = await mgrGetRes.json();
+  assert.equal(mgrGetBody.actorPermissions?.canEdit, false);
+  assert.equal(mgrGetBody.actorPermissions?.canBackup, false);
+
+  for (const [method, endpoint] of [
+    ['PUT', '/settings/company'],
+    ['PUT', '/settings/business'],
+    ['GET', '/settings/backup'],
+    ['POST', '/settings/backup/restore'],
+  ]) {
+    const res = await fetch(`${baseUrl}${endpoint}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${managerToken}`,
+      },
+      body: method === 'GET' ? undefined : JSON.stringify({}),
+    });
+    assert.equal(
+      res.status,
+      403,
+      `Expected 403 for ${method} ${endpoint} with Manager default role, got ${res.status}`
+    );
   }
 
   // Non-sensitive runtime preferences readable by authenticated staff

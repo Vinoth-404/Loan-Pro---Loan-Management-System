@@ -1,6 +1,14 @@
 const path = require('path');
 const loanService = require('../services/loanService');
 
+async function withActorPermissions(payload, auth) {
+  const actorPermissions = await loanService.getActorLoanPermissions(auth);
+  return {
+    ...payload,
+    actorPermissions,
+  };
+}
+
 async function getMeta(_req, res) {
   const data = await loanService.getLoanMeta();
   res.status(200).json(data);
@@ -24,7 +32,7 @@ async function listLoans(req, res) {
     query: req.query,
     auth: req.auth,
   });
-  res.status(200).json(data);
+  res.status(200).json(await withActorPermissions(data, req.auth));
 }
 
 async function getLoanDetails(req, res) {
@@ -32,7 +40,7 @@ async function getLoanDetails(req, res) {
     loanId: req.params.id,
     auth: req.auth,
   });
-  res.status(200).json(data);
+  res.status(200).json(await withActorPermissions(data, req.auth));
 }
 
 async function createLoan(req, res) {
@@ -42,10 +50,15 @@ async function createLoan(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
-  res.status(201).json({
-    message: `Loan "${data.loan.loanCode}" created successfully (${data.loan.status}).`,
-    ...data,
-  });
+  res.status(201).json(
+    await withActorPermissions(
+      {
+        message: `Loan "${data.loan.loanCode}" created successfully (${data.loan.status}).`,
+        ...data,
+      },
+      req.auth
+    )
+  );
 }
 
 async function updateLoanDraft(req, res) {
@@ -56,10 +69,15 @@ async function updateLoanDraft(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
-  res.status(200).json({
-    message: `Loan "${data.loan.loanCode}" updated successfully.`,
-    ...data,
-  });
+  res.status(200).json(
+    await withActorPermissions(
+      {
+        message: `Loan "${data.loan.loanCode}" updated successfully.`,
+        ...data,
+      },
+      req.auth
+    )
+  );
 }
 
 async function submitLoan(req, res) {
@@ -69,10 +87,15 @@ async function submitLoan(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
-  res.status(200).json({
-    message: `Loan "${data.loan.loanCode}" submitted for approval.`,
-    ...data,
-  });
+  res.status(200).json(
+    await withActorPermissions(
+      {
+        message: `Loan "${data.loan.loanCode}" submitted for approval.`,
+        ...data,
+      },
+      req.auth
+    )
+  );
 }
 
 async function approveLoan(req, res) {
@@ -83,10 +106,15 @@ async function approveLoan(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
-  res.status(200).json({
-    message: `Loan "${data.loan.loanCode}" approved.`,
-    ...data,
-  });
+  res.status(200).json(
+    await withActorPermissions(
+      {
+        message: `Loan "${data.loan.loanCode}" approved.`,
+        ...data,
+      },
+      req.auth
+    )
+  );
 }
 
 async function rejectLoan(req, res) {
@@ -97,10 +125,15 @@ async function rejectLoan(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
-  res.status(200).json({
-    message: `Loan "${data.loan.loanCode}" rejected.`,
-    ...data,
-  });
+  res.status(200).json(
+    await withActorPermissions(
+      {
+        message: `Loan "${data.loan.loanCode}" rejected.`,
+        ...data,
+      },
+      req.auth
+    )
+  );
 }
 
 async function cancelLoan(req, res) {
@@ -111,10 +144,15 @@ async function cancelLoan(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
-  res.status(200).json({
-    message: `Loan "${data.loan.loanCode}" cancelled.`,
-    ...data,
-  });
+  res.status(200).json(
+    await withActorPermissions(
+      {
+        message: `Loan "${data.loan.loanCode}" cancelled.`,
+        ...data,
+      },
+      req.auth
+    )
+  );
 }
 
 async function moveToDisbursementPending(req, res) {
@@ -124,10 +162,15 @@ async function moveToDisbursementPending(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
-  res.status(200).json({
-    message: `Loan "${data.loan.loanCode}" moved to Disbursement Pending.`,
-    ...data,
-  });
+  res.status(200).json(
+    await withActorPermissions(
+      {
+        message: `Loan "${data.loan.loanCode}" moved to Disbursement Pending.`,
+        ...data,
+      },
+      req.auth
+    )
+  );
 }
 
 async function disburseLoan(req, res) {
@@ -138,10 +181,15 @@ async function disburseLoan(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
-  res.status(200).json({
-    message: `Loan "${data.loan.loanCode}" disbursed successfully.`,
-    ...data,
-  });
+  res.status(200).json(
+    await withActorPermissions(
+      {
+        message: `Loan "${data.loan.loanCode}" disbursed successfully.`,
+        ...data,
+      },
+      req.auth
+    )
+  );
 }
 
 async function activateLoan(req, res) {
@@ -151,10 +199,15 @@ async function activateLoan(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
-  res.status(200).json({
-    message: `Loan "${data.loan.loanCode}" activated.`,
-    ...data,
-  });
+  res.status(200).json(
+    await withActorPermissions(
+      {
+        message: `Loan "${data.loan.loanCode}" activated.`,
+        ...data,
+      },
+      req.auth
+    )
+  );
 }
 
 async function addCollateral(req, res) {
@@ -165,10 +218,15 @@ async function addCollateral(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
-  res.status(201).json({
-    message: 'Collateral added successfully.',
-    ...data,
-  });
+  res.status(201).json(
+    await withActorPermissions(
+      {
+        message: 'Collateral added successfully.',
+        ...data,
+      },
+      req.auth
+    )
+  );
 }
 
 async function verifyCollateral(req, res) {
@@ -180,10 +238,15 @@ async function verifyCollateral(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
-  res.status(200).json({
-    message: `Collateral updated to ${req.body?.verificationStatus}.`,
-    ...data,
-  });
+  res.status(200).json(
+    await withActorPermissions(
+      {
+        message: `Collateral updated to ${req.body?.verificationStatus}.`,
+        ...data,
+      },
+      req.auth
+    )
+  );
 }
 
 async function viewCollateralFile(req, res) {
@@ -219,10 +282,15 @@ async function applyCorrection(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
-  res.status(200).json({
-    message: `Authorized correction logged for "${data.loan.loanCode}".`,
-    ...data,
-  });
+  res.status(200).json(
+    await withActorPermissions(
+      {
+        message: `Authorized correction logged for "${data.loan.loanCode}".`,
+        ...data,
+      },
+      req.auth
+    )
+  );
 }
 
 module.exports = {

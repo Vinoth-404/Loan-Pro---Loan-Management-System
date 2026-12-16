@@ -43,6 +43,10 @@ let customerToken;
 
 async function resetRbacTablesOnTestDb() {
   assertSafeTestDatabase(TEST_DB, 'reset RBAC tables');
+  await dbConn.query(
+    'DELETE FROM master_loan_types WHERE name IN (?, ?)',
+    ['Manager Permitted Loan', 'Manager Permitted Loan Updated']
+  );
   await dbConn.query('DELETE FROM security_audit_logs');
   await dbConn.query('DELETE FROM role_permissions');
   await dbConn.query('DELETE FROM permissions');
@@ -164,7 +168,13 @@ test('1. Existing Admin login and Dashboard overview continue working', async ()
   });
   assert.equal(adminDash.status, 200);
 
-  for (const token of [managerToken, collectorToken, customerToken]) {
+  // Manager has dashboard.view granted by default in Phase 2 Manager Portal
+  const mgrDash = await fetch(`${baseUrl}/dashboard/overview`, {
+    headers: { Authorization: `Bearer ${managerToken}` },
+  });
+  assert.equal(mgrDash.status, 200);
+
+  for (const token of [collectorToken, customerToken]) {
     const res = await fetch(`${baseUrl}/dashboard/overview`, {
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -313,28 +323,58 @@ test('4. Admin and Customer roles cannot be modified or restricted, and system r
   }
 });
 
-test('5. Configurable Manager & Collector permission changes take immediate effect and log audit entries', async () => {
-  // Baseline: Manager has master_data.view (200) but not master_data.create (403)
-  const mgrViewBefore = await fetch(`${baseUrl}/master-data/loan-types`, {
+test('5. Configurable Manager & Collector permission changes take immediate effect while Master Data remains Admin-only', async () => {
+  // Master Data endpoints are strictly Admin-only -> 403 for Manager on GET and POST
+  const mgrMasterBefore = await fetch(`${baseUrl}/master-data/loan-types`, {
     headers: { Authorization: `Bearer ${managerToken}` },
   });
-  assert.equal(mgrViewBefore.status, 200);
+  assert.equal(mgrMasterBefore.status, 403);
 
-  const mgrCreateBefore = await fetch(`${baseUrl}/master-data/loan-types`, {
+  // Admin cannot grant master_data.* permissions to Manager
+  const enableMasterAttempt = await fetch(
+    `${baseUrl}/master-data/roles/Manager/permissions`,
+    {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        grantedKeys: [...DEFAULT_ROLE_GRANTS.Manager, 'master_data.view'],
+      }),
+    }
+  );
+  assert.equal(enableMasterAttempt.status, 403);
+
+  // Baseline: Manager has staff.view (200) but not staff.create (403)
+  const mgrStaffViewBefore = await fetch(`${baseUrl}/staff`, {
+    headers: { Authorization: `Bearer ${managerToken}` },
+  });
+  assert.equal(mgrStaffViewBefore.status, 200);
+
+  const mgrStaffCreateBefore = await fetch(`${baseUrl}/staff`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${managerToken}`,
     },
-    body: JSON.stringify({ name: 'Should Fail Before Grant' }),
+    body: JSON.stringify({
+      fullName: 'Unauthorized Staff',
+      mobileNumber: '9876519901',
+      email: 'unauth.staff@test.local',
+      role: 'Collector',
+      username: 'unauth_staff_01',
+      password: 'Strong@123',
+      confirmPassword: 'Strong@123',
+    }),
   });
-  assert.equal(mgrCreateBefore.status, 403);
+  assert.equal(mgrStaffCreateBefore.status, 403);
 
-  // Admin grants master_data.create and master_data.edit to Manager
+  // Admin grants staff.create and staff.edit to Manager
   const grantedForManager = [
     ...DEFAULT_ROLE_GRANTS.Manager,
-    'master_data.create',
-    'master_data.edit',
+    'staff.create',
+    'staff.edit',
   ];
   const grantRes = await fetch(
     `${baseUrl}/master-data/roles/Manager/permissions`,
@@ -354,51 +394,56 @@ test('5. Configurable Manager & Collector permission changes take immediate effe
   assert.equal(grantBody.auditLogs[0].eventType, 'ROLE_PERMISSIONS_UPDATED');
   assert.equal(grantBody.auditLogs[0].actorUsername, 'rbac_admin');
 
-  // Manager can IMMEDIATELY create and edit, while toggle_status still returns 403
-  const mgrCreateAfter = await fetch(`${baseUrl}/master-data/loan-types`, {
+  // Manager can IMMEDIATELY create and edit staff, while toggle_status still returns 403
+  const mgrCreateAfter = await fetch(`${baseUrl}/staff`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${managerToken}`,
     },
     body: JSON.stringify({
-      name: 'Manager Permitted Loan',
-      description: 'Created immediately after Admin granted master_data.create',
+      fullName: 'Manager Created Collector',
+      mobileNumber: '9876519902',
+      email: 'mgr.created.col@test.local',
+      role: 'Collector',
+      username: 'mgr_created_col_01',
+      password: 'Strong@123',
+      confirmPassword: 'Strong@123',
     }),
   });
   assert.equal(mgrCreateAfter.status, 201);
-  const createdItem = (await mgrCreateAfter.json()).item;
+  const createdItem = (await mgrCreateAfter.json()).staff;
 
-  const mgrEditAfter = await fetch(
-    `${baseUrl}/master-data/loan-types/${createdItem.id}`,
-    {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${managerToken}`,
-      },
-      body: JSON.stringify({
-        name: 'Manager Permitted Loan Updated',
-        description: 'Updated immediately',
-      }),
-    }
-  );
+  const mgrEditAfter = await fetch(`${baseUrl}/staff/${createdItem.id}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${managerToken}`,
+    },
+    body: JSON.stringify({
+      fullName: 'Manager Updated Collector',
+      mobileNumber: '9876519902',
+      email: 'mgr.created.col@test.local',
+      role: 'Collector',
+      username: 'mgr_created_col_01',
+    }),
+  });
   assert.equal(mgrEditAfter.status, 200);
 
   const mgrToggleDenied = await fetch(
-    `${baseUrl}/master-data/loan-types/${createdItem.id}/status`,
+    `${baseUrl}/staff/${createdItem.id}/status`,
     {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${managerToken}`,
       },
-      body: JSON.stringify({ isActive: false }),
+      body: JSON.stringify({ status: 'Inactive' }),
     }
   );
   assert.equal(mgrToggleDenied.status, 403);
 
-  // Admin restores Manager defaults -> create becomes 403 immediately
+  // Admin restores Manager defaults -> staff.create becomes 403 immediately
   const restoreRes = await fetch(
     `${baseUrl}/master-data/roles/Manager/permissions/restore`,
     {
@@ -410,21 +455,26 @@ test('5. Configurable Manager & Collector permission changes take immediate effe
   const restoreBody = await restoreRes.json();
   assert.equal(restoreBody.auditLogs[0].eventType, 'ROLE_PERMISSIONS_RESTORED');
 
-  const mgrCreateAfterRestore = await fetch(
-    `${baseUrl}/master-data/loan-types`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${managerToken}`,
-      },
-      body: JSON.stringify({ name: 'Should Fail After Restore' }),
-    }
-  );
+  const mgrCreateAfterRestore = await fetch(`${baseUrl}/staff`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${managerToken}`,
+    },
+    body: JSON.stringify({
+      fullName: 'Should Fail After Restore',
+      mobileNumber: '9876519903',
+      email: 'fail.after.restore@test.local',
+      role: 'Collector',
+      username: 'fail_after_restore',
+      password: 'Strong@123',
+      confirmPassword: 'Strong@123',
+    }),
+  });
   assert.equal(mgrCreateAfterRestore.status, 403);
 
-  // Collector test: grant master_data.view temporarily, verify 200, then restore
-  const colViewBefore = await fetch(`${baseUrl}/master-data/loan-types`, {
+  // Collector test: grant accounts.view temporarily, verify 200, then restore -> 403
+  const colViewBefore = await fetch(`${baseUrl}/accounts/overview`, {
     headers: { Authorization: `Bearer ${collectorToken}` },
   });
   assert.equal(colViewBefore.status, 403);
@@ -438,13 +488,13 @@ test('5. Configurable Manager & Collector permission changes take immediate effe
         Authorization: `Bearer ${adminToken}`,
       },
       body: JSON.stringify({
-        grantedKeys: [...DEFAULT_ROLE_GRANTS.Collector, 'master_data.view'],
+        grantedKeys: [...DEFAULT_ROLE_GRANTS.Collector, 'accounts.view'],
       }),
     }
   );
   assert.equal(colGrantRes.status, 200);
 
-  const colViewAfter = await fetch(`${baseUrl}/master-data/loan-types`, {
+  const colViewAfter = await fetch(`${baseUrl}/accounts/overview`, {
     headers: { Authorization: `Bearer ${collectorToken}` },
   });
   assert.equal(colViewAfter.status, 200);
@@ -454,7 +504,7 @@ test('5. Configurable Manager & Collector permission changes take immediate effe
     headers: { Authorization: `Bearer ${adminToken}` },
   });
 
-  const colViewRevoked = await fetch(`${baseUrl}/master-data/loan-types`, {
+  const colViewRevoked = await fetch(`${baseUrl}/accounts/overview`, {
     headers: { Authorization: `Bearer ${collectorToken}` },
   });
   assert.equal(colViewRevoked.status, 403);
@@ -495,7 +545,7 @@ test('7. Validates unknown permission keys with 400 error', async () => {
   assert.equal(badRes.status, 400);
 });
 
-test('8. Module metadata includes descriptions and turning Master Data OFF denies access while preserving other modules', async () => {
+test('8. Module metadata includes descriptions, Master Data stays OFF for Manager, and toggling Reports OFF preserves other modules', async () => {
   const matrixRes = await fetch(
     `${baseUrl}/master-data/roles/Manager/permissions`,
     { headers: { Authorization: `Bearer ${adminToken}` } }
@@ -510,10 +560,17 @@ test('8. Module metadata includes descriptions and turning Master Data OFF denie
       `Missing moduleDescription for ${mod.moduleKey}`
     );
   }
+  // Master Data must have 0 grants on Manager by default
+  assert.equal(
+    matrixBody.permissions.filter(
+      (p) => p.moduleKey === 'master_data' && p.isGranted
+    ).length,
+    0
+  );
 
-  // Simulate turning Master Data OFF for Manager while keeping all non-master-data grants intact
-  const nonMasterGranted = matrixBody.permissions
-    .filter((p) => p.isGranted && p.moduleKey !== 'master_data')
+  // Simulate turning Reports OFF for Manager while keeping all non-reports grants intact
+  const nonReportsGranted = matrixBody.permissions
+    .filter((p) => p.isGranted && p.moduleKey !== 'reports')
     .map((p) => p.permissionKey);
 
   const offRes = await fetch(
@@ -524,28 +581,35 @@ test('8. Module metadata includes descriptions and turning Master Data OFF denie
         'Content-Type': 'application/json',
         Authorization: `Bearer ${adminToken}`,
       },
-      body: JSON.stringify({ grantedKeys: nonMasterGranted }),
+      body: JSON.stringify({ grantedKeys: nonReportsGranted }),
     }
   );
   assert.equal(offRes.status, 200);
   const offBody = await offRes.json();
   assert.equal(
     offBody.permissions.filter(
-      (p) => p.moduleKey === 'master_data' && p.isGranted
+      (p) => p.moduleKey === 'reports' && p.isGranted
     ).length,
     0
   );
   assert.equal(
     offBody.permissions.filter((p) => p.moduleKey === 'loans' && p.isGranted)
       .length,
-    5
+    Array.from(DEFAULT_ROLE_GRANTS.Manager).filter((k) =>
+      k.startsWith('loans.')
+    ).length
   );
 
-  // Manager should now get 403 on Master Data endpoints
-  const deniedGet = await fetch(`${baseUrl}/master-data/loan-types`, {
+  // Manager should now get 403 on Reports endpoints while Master Data stays 403
+  const deniedReports = await fetch(`${baseUrl}/reports`, {
     headers: { Authorization: `Bearer ${managerToken}` },
   });
-  assert.equal(deniedGet.status, 403);
+  assert.equal(deniedReports.status, 403);
+
+  const deniedMaster = await fetch(`${baseUrl}/master-data/loan-types`, {
+    headers: { Authorization: `Bearer ${managerToken}` },
+  });
+  assert.equal(deniedMaster.status, 403);
 
   // Restore defaults cleanly
   const restoreRes = await fetch(
@@ -700,7 +764,7 @@ test('10. Custom role permissions enforce middleware, support user-role assignme
   });
   assert.equal(noDashApi.status, 403);
 
-  // Admin grants master_data.view to Senior Auditor -> immediately returns 200
+  // Admin grants accounts.view to Senior Auditor -> accounts overview returns 200, accounts create still 403, Master Data remains 403
   const grantRes = await fetch(
     `${baseUrl}/master-data/roles/${encodeURIComponent('Senior Auditor')}/permissions`,
     {
@@ -709,23 +773,28 @@ test('10. Custom role permissions enforce middleware, support user-role assignme
         'Content-Type': 'application/json',
         Authorization: `Bearer ${adminToken}`,
       },
-      body: JSON.stringify({ grantedKeys: ['master_data.view'] }),
+      body: JSON.stringify({ grantedKeys: ['accounts.view'] }),
     }
   );
   assert.equal(grantRes.status, 200);
 
-  const allowedViewRes = await fetch(`${baseUrl}/master-data/loan-types`, {
+  const allowedViewRes = await fetch(`${baseUrl}/accounts/overview`, {
     headers: { Authorization: `Bearer ${auditorToken}` },
   });
   assert.equal(allowedViewRes.status, 200);
 
-  const deniedCreateRes = await fetch(`${baseUrl}/master-data/loan-types`, {
+  const deniedMasterRes = await fetch(`${baseUrl}/master-data/loan-types`, {
+    headers: { Authorization: `Bearer ${auditorToken}` },
+  });
+  assert.equal(deniedMasterRes.status, 403);
+
+  const deniedCreateRes = await fetch(`${baseUrl}/accounts/income`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${auditorToken}`,
     },
-    body: JSON.stringify({ name: 'Should Deny Auditor Create' }),
+    body: JSON.stringify({ title: 'Should Deny Auditor Income' }),
   });
   assert.equal(deniedCreateRes.status, 403);
 

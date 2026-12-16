@@ -33,6 +33,30 @@ export async function fetchCurrentUser(signal) {
   return data.user
 }
 
+export async function changePassword({
+  currentPassword,
+  newPassword,
+  confirmNewPassword,
+}) {
+  const { data } = await api.post('/auth/change-password', {
+    currentPassword,
+    newPassword,
+    confirmNewPassword,
+  })
+  if (data?.accessToken) {
+    setAccessToken(data.accessToken)
+    markSessionHint(true)
+  }
+  return data
+}
+
+export async function requestForgotPasswordOtp(identifier) {
+  const { data } = await api.post('/auth/forgot-password/request-otp', {
+    identifier,
+  })
+  return data
+}
+
 export async function logout() {
   try {
     await api.post('/auth/logout')

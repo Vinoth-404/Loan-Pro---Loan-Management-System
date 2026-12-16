@@ -1,6 +1,7 @@
 const env = require('../config/env');
 const { pool } = require('../config/db');
 const companyModel = require('../models/companyModel');
+const rolePermissionModel = require('../models/rolePermissionModel');
 
 async function getExistingTableSet() {
   const [rows] = await pool.query(
@@ -13,7 +14,12 @@ async function getExistingTableSet() {
   return new Set(rows.map((row) => row.TABLE_NAME));
 }
 
-async function getAdminDashboardSummary() {
+async function getAdminDashboardSummary({ auth = null } = {}) {
+  const canViewStaffActivity =
+    !auth ||
+    auth.role === 'Admin' ||
+    (await rolePermissionModel.hasRolePermission(auth.role, 'staff.view'));
+
   const [company, [customerRows], existingTables] = await Promise.all([
     companyModel.findPrimaryCompany(),
     pool.query(
@@ -87,19 +93,35 @@ async function getAdminDashboardSummary() {
   }
 
   // Real recent system activity from MySQL users table
-  const [activityRows] = await pool.query(
-    `SELECT
-       id,
-       full_name,
-       username,
-       role,
-       status,
-       created_at,
-       last_login_at
-     FROM users
-     ORDER BY COALESCE(last_login_at, created_at) DESC
-     LIMIT 10`
-  );
+  // If non-Admin lacks staff.view permission, hide internal staff records from activity
+  const activitySql = canViewStaffActivity
+    ? `SELECT
+         id,
+         full_name,
+         username,
+         role,
+         status,
+         created_at,
+         last_login_at
+       FROM users
+       ORDER BY COALESCE(last_login_at, created_at) DESC
+       LIMIT 10`
+    : `SELECT
+         id,
+         full_name,
+         username,
+         role,
+         status,
+         created_at,
+         last_login_at
+       FROM users
+       WHERE role = 'Customer' OR id = ?
+       ORDER BY COALESCE(last_login_at, created_at) DESC
+       LIMIT 10`;
+
+  const [activityRows] = canViewStaffActivity
+    ? await pool.query(activitySql)
+    : await pool.query(activitySql, [auth.userId]);
 
   const recentActivity = activityRows.map((row) => {
     const hasLoggedIn = Boolean(row.last_login_at);
