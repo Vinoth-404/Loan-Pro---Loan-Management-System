@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
 import {
-  ArrowRight,
   CalendarCheck,
   Clock,
   Inbox,
@@ -22,17 +20,8 @@ import {
   formatLoanDateTime as formatDateTime,
   INR_FORMATTER,
 } from '../utils/loanFormat'
-import { hasModuleAccess } from '../utils/portalPaths'
 
 const COUNT_FORMATTER = new Intl.NumberFormat('en-IN')
-
-const QUICK_MODULES = [
-  { key: 'customers', label: 'Customers', to: '/manager/customers' },
-  { key: 'loans', label: 'Loans', to: '/manager/loans' },
-  { key: 'collections', label: 'Collections', to: '/manager/collections' },
-  { key: 'accounts', label: 'Accounts', to: '/manager/accounts/transactions' },
-  { key: 'reports', label: 'Reports', to: '/manager/reports' },
-]
 
 function OverviewCard({ label, value, icon: Icon, isLoading }) {
   return (
@@ -58,7 +47,7 @@ function OverviewCard({ label, value, icon: Icon, isLoading }) {
 }
 
 export default function ManagerDashboardPage() {
-  const { user, refreshCurrentUser } = useAuth()
+  const { refreshCurrentUser } = useAuth()
   const [dashboardData, setDashboardData] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
@@ -121,9 +110,6 @@ export default function ManagerDashboardPage() {
   const recentActivity = dashboardData?.recentActivity || []
   const upcomingCollections = dashboardData?.upcomingCollections || []
   const company = dashboardData?.company
-  const permittedShortcuts = QUICK_MODULES.filter((mod) =>
-    hasModuleAccess(user, mod.key),
-  )
 
   return (
     <AdminLayout title="Dashboard" companyName={company?.name}>
@@ -189,21 +175,6 @@ export default function ManagerDashboardPage() {
             />
           </div>
         </section>
-
-        {/* Permitted Workspace Shortcuts */}
-        {permittedShortcuts.length > 0 ? (
-          <section
-            aria-label="Quick module navigation"
-            className="flex flex-wrap gap-2.5"
-          >
-            {permittedShortcuts.map((item) => (
-              <Link key={item.key} to={item.to} className={APP_UI.btnSecondary}>
-                <span>Open {item.label}</span>
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Link>
-            ))}
-          </section>
-        ) : null}
 
         {/* Recent Activity & Upcoming Collections */}
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">

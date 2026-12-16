@@ -13,6 +13,7 @@ import {
   validateConfirmPassword,
 } from '../utils/authValidation'
 import { formatLoanDateTime } from '../utils/loanFormat'
+import { hasModuleAccess, MANAGER_MODULE_ENTRIES } from '../utils/portalPaths'
 
 function ProfileField({ label, value, mono = false }) {
   return (
@@ -33,6 +34,9 @@ function ProfileField({ label, value, mono = false }) {
 
 export default function ManagerProfilePage() {
   const { user, setAuthenticatedUser } = useAuth()
+  const hasAnyAccessibleModule =
+    user?.role === 'Admin' ||
+    MANAGER_MODULE_ENTRIES.some((entry) => hasModuleAccess(user, entry.key))
 
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -105,6 +109,14 @@ export default function ManagerProfilePage() {
         <div className={APP_UI.pageHeaderBar}>
           <h2 className={APP_UI.pageTitle}>Profile & Security</h2>
         </div>
+
+        {!hasAnyAccessibleModule ? (
+          <StatusBanner
+            tone="warning"
+            title="No Module Access Enabled"
+            message="No Manager portal modules are currently enabled for your account. Contact an Admin to request module access."
+          />
+        ) : null}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* Account Details Card */}

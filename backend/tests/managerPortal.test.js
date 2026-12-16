@@ -147,9 +147,9 @@ test.before(async () => {
   collectorToken = (await loginWithCookies('mgr_portal_col')).body.accessToken;
   customerToken = (await loginWithCookies('portal_cust')).body.accessToken;
 
-  // Ensure at least one active document type and loan type exist for loan workflow tests
+  // Ensure an active Aadhaar Card document type and loan type exist for loan workflow tests
   let [[docTypeRow]] = await dbConn.query(
-    `SELECT id FROM master_document_types WHERE is_active = 1 LIMIT 1`
+    `SELECT id FROM master_document_types WHERE name = 'Aadhaar Card' AND is_active = 1 LIMIT 1`
   );
   if (!docTypeRow) {
     const dtRes = await fetch(`${baseUrl}/master-data/document-types`, {
