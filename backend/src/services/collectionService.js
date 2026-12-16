@@ -260,6 +260,7 @@ async function recordPayment({
 
   const transactionReference = trimOptional(payload?.transactionReference, 120);
   const idempotencyKey = trimOptional(payload?.idempotencyKey, 100);
+  const allowAdvanceAllocation = Boolean(payload?.allowAdvanceAllocation);
   const today = getTodayYmd();
 
   const conn = await pool.getConnection();
@@ -318,108 +319,179 @@ async function recordPayment({
         409
       );
     }
-    if (paymentPaise > remainingPaise) {
-      throw new AppError(
-        `Payment amount (₹${formatPaise(paymentPaise)}) cannot exceed the remaining installment balance (₹${formatPaise(remainingPaise)}).`,
-        400
+
+    let targetSchedules = [row];
+    if (!allowAdvanceAllocation) {
+      if (paymentPaise > remainingPaise) {
+        throw new AppError(
+          `Payment amount (₹${formatPaise(paymentPaise)}) cannot exceed the remaining installment balance (₹${formatPaise(remainingPaise)}).`,
+          400
+        );
+      }
+    } else {
+      const [candidateSchedules] = await conn.query(
+        `SELECT
+           id AS schedule_id,
+           installment_number,
+           due_date,
+           principal_due,
+           interest_due,
+           total_due,
+           amount_paid,
+           remaining_amount,
+           status AS schedule_status
+         FROM loan_repayment_schedules
+         WHERE loan_id = ?
+           AND installment_number >= ?
+           AND remaining_amount > 0
+           AND status <> 'Paid'
+         ORDER BY installment_number ASC
+         FOR UPDATE`,
+        [row.loan_id, row.installment_number]
       );
+      targetSchedules = candidateSchedules;
+      const maxAllocatablePaise = targetSchedules.reduce(
+        (sum, sched) =>
+          sum +
+          parseDecimalToScaledBigInt(
+            sched.remaining_amount,
+            2,
+            'Remaining Balance'
+          ),
+        0n
+      );
+      if (paymentPaise > maxAllocatablePaise) {
+        throw new AppError(
+          `Payment amount (₹${formatPaise(paymentPaise)}) cannot exceed remaining balance across upcoming installments (₹${formatPaise(maxAllocatablePaise)}).`,
+          400
+        );
+      }
     }
-
-    const prevPaidPaise = parseDecimalToScaledBigInt(
-      row.amount_paid,
-      2,
-      'Previous Paid Amount'
-    );
-    const interestDuePaise = parseDecimalToScaledBigInt(
-      row.interest_due,
-      2,
-      'Interest Due'
-    );
-
-    const [[priorSplit]] = await conn.query(
-      `SELECT
-         COALESCE(SUM(interest_paid), 0) AS prevInterestPaid
-       FROM collections
-       WHERE schedule_id = ?`,
-      [scheduleId]
-    );
-    const prevInterestPaidPaise = parseDecimalToScaledBigInt(
-      priorSplit?.prevInterestPaid ?? '0.00',
-      2,
-      'Prior Interest Paid'
-    );
-    const interestRemainingPaise =
-      interestDuePaise > prevInterestPaidPaise
-        ? interestDuePaise - prevInterestPaidPaise
-        : 0n;
-    const interestPaidPaise =
-      paymentPaise <= interestRemainingPaise
-        ? paymentPaise
-        : interestRemainingPaise;
-    const principalPaidPaise = paymentPaise - interestPaidPaise;
-
-    const nextSchedulePaidPaise = prevPaidPaise + paymentPaise;
-    const nextScheduleRemainingPaise = remainingPaise - paymentPaise;
-    const nextScheduleStatus =
-      nextScheduleRemainingPaise === 0n ? 'Paid' : 'Partial';
 
     const company = await companyModel.findPrimaryCompany();
     const companyName = company?.company_name || 'Loan Pro Management';
     const effectiveCollectorId =
       row.loan_collector_id || row.customer_collector_id || null;
 
-    const tempReceipt = `TMP-${crypto.randomUUID()}`.slice(0, 40);
-    const [insertRes] = await conn.query(
-      `INSERT INTO collections (
-        receipt_number, loan_id, schedule_id, customer_id, payment_method_id,
-        loan_code, payment_method_name, installment_number, payment_date,
-        principal_paid, interest_paid, penalty_paid, amount_paid, total_paid,
-        remaining_installment_balance, remaining_loan_balance,
-        transaction_reference, idempotency_key, recorded_by,
-        collector_id_snapshot, company_name_snapshot
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?, 0.00, ?, ?, ?, ?, ?)`,
-      [
-        tempReceipt,
-        row.loan_id,
-        scheduleId,
-        row.customer_id,
-        pmRow.id,
-        row.loan_code,
-        pmRow.name,
-        row.installment_number,
-        paymentDate,
-        formatPaise(principalPaidPaise),
-        formatPaise(interestPaidPaise),
-        formatPaise(paymentPaise),
-        formatPaise(paymentPaise),
-        formatPaise(nextScheduleRemainingPaise),
-        transactionReference || null,
-        idempotencyKey || null,
-        auth.userId,
-        effectiveCollectorId,
-        companyName,
-      ]
-    );
+    const allocatedRecords = [];
+    let remainingToAllocatePaise = paymentPaise;
 
-    const collectionId = insertRes.insertId;
-    const receiptNumber = `RCP-${String(collectionId).padStart(5, '0')}`;
+    for (let idx = 0; idx < targetSchedules.length && remainingToAllocatePaise > 0n; idx += 1) {
+      const sched = targetSchedules[idx];
+      const schedRemainingPaise = parseDecimalToScaledBigInt(
+        sched.remaining_amount,
+        2,
+        'Remaining Balance'
+      );
+      if (schedRemainingPaise <= 0n) continue;
 
-    await conn.query(
-      `UPDATE loan_repayment_schedules
-       SET amount_paid = ?,
-           remaining_amount = ?,
-           status = ?
-       WHERE id = ?`,
-      [
-        formatPaise(nextSchedulePaidPaise),
-        formatPaise(nextScheduleRemainingPaise),
-        nextScheduleStatus,
-        scheduleId,
-      ]
-    );
+      const allocPaise =
+        remainingToAllocatePaise <= schedRemainingPaise
+          ? remainingToAllocatePaise
+          : schedRemainingPaise;
+      const prevPaidPaise = parseDecimalToScaledBigInt(
+        sched.amount_paid,
+        2,
+        'Previous Paid Amount'
+      );
+      const interestDuePaise = parseDecimalToScaledBigInt(
+        sched.interest_due,
+        2,
+        'Interest Due'
+      );
 
-    if (typeof _afterInsertHook === 'function') {
-      await _afterInsertHook(conn);
+      const [[priorSplit]] = await conn.query(
+        `SELECT
+           COALESCE(SUM(interest_paid), 0) AS prevInterestPaid
+         FROM collections
+         WHERE schedule_id = ?`,
+        [sched.schedule_id]
+      );
+      const prevInterestPaidPaise = parseDecimalToScaledBigInt(
+        priorSplit?.prevInterestPaid ?? '0.00',
+        2,
+        'Prior Interest Paid'
+      );
+      const interestRemainingPaise =
+        interestDuePaise > prevInterestPaidPaise
+          ? interestDuePaise - prevInterestPaidPaise
+          : 0n;
+      const interestPaidPaise =
+        allocPaise <= interestRemainingPaise
+          ? allocPaise
+          : interestRemainingPaise;
+      const principalPaidPaise = allocPaise - interestPaidPaise;
+
+      const nextSchedulePaidPaise = prevPaidPaise + allocPaise;
+      const nextScheduleRemainingPaise = schedRemainingPaise - allocPaise;
+      const nextScheduleStatus =
+        nextScheduleRemainingPaise === 0n ? 'Paid' : 'Partial';
+
+      const tempReceipt = `TMP-${crypto.randomUUID()}`.slice(0, 40);
+      const [insertRes] = await conn.query(
+        `INSERT INTO collections (
+          receipt_number, loan_id, schedule_id, customer_id, payment_method_id,
+          loan_code, payment_method_name, installment_number, payment_date,
+          principal_paid, interest_paid, penalty_paid, amount_paid, total_paid,
+          remaining_installment_balance, remaining_loan_balance,
+          transaction_reference, idempotency_key, recorded_by,
+          collector_id_snapshot, company_name_snapshot
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?, 0.00, ?, ?, ?, ?, ?)`,
+        [
+          tempReceipt,
+          row.loan_id,
+          sched.schedule_id,
+          row.customer_id,
+          pmRow.id,
+          row.loan_code,
+          pmRow.name,
+          sched.installment_number,
+          paymentDate,
+          formatPaise(principalPaidPaise),
+          formatPaise(interestPaidPaise),
+          formatPaise(allocPaise),
+          formatPaise(allocPaise),
+          formatPaise(nextScheduleRemainingPaise),
+          transactionReference || null,
+          allocatedRecords.length === 0 ? idempotencyKey || null : null,
+          auth.userId,
+          effectiveCollectorId,
+          companyName,
+        ]
+      );
+
+      const collectionId = insertRes.insertId;
+      const receiptNumber = `RCP-${String(collectionId).padStart(5, '0')}`;
+
+      await conn.query(
+        `UPDATE loan_repayment_schedules
+         SET amount_paid = ?,
+             remaining_amount = ?,
+             status = ?
+         WHERE id = ?`,
+        [
+          formatPaise(nextSchedulePaidPaise),
+          formatPaise(nextScheduleRemainingPaise),
+          nextScheduleStatus,
+          sched.schedule_id,
+        ]
+      );
+
+      if (allocatedRecords.length === 0 && typeof _afterInsertHook === 'function') {
+        await _afterInsertHook(conn);
+      }
+
+      allocatedRecords.push({
+        collectionId,
+        receiptNumber,
+        scheduleId: sched.schedule_id,
+        installmentNumber: Number(sched.installment_number),
+        allocPaise,
+        principalPaidPaise,
+        interestPaidPaise,
+        nextScheduleRemainingPaise,
+      });
+      remainingToAllocatePaise -= allocPaise;
     }
 
     const [[loanAgg]] = await conn.query(
@@ -456,13 +528,21 @@ async function recordPayment({
     const isLoanClosed = loanOutstandingPaise === 0n;
     const nextLoanStatus = isLoanClosed ? 'Closed' : 'Active';
 
-    await conn.query(
-      `UPDATE collections
-       SET receipt_number = ?,
-           remaining_loan_balance = ?
-       WHERE id = ?`,
-      [receiptNumber, formatPaise(loanOutstandingPaise), collectionId]
-    );
+    let runningLoanBalancePaise = loanOutstandingPaise + paymentPaise;
+    for (const rec of allocatedRecords) {
+      runningLoanBalancePaise -= rec.allocPaise;
+      await conn.query(
+        `UPDATE collections
+         SET receipt_number = ?,
+             remaining_loan_balance = ?
+         WHERE id = ?`,
+        [
+          rec.receiptNumber,
+          formatPaise(runningLoanBalancePaise),
+          rec.collectionId,
+        ]
+      );
+    }
 
     await conn.query(
       `UPDATE loans
@@ -482,6 +562,11 @@ async function recordPayment({
       ]
     );
 
+    const primaryRecord = allocatedRecords[0];
+    const receiptSummaryList = allocatedRecords
+      .map((r) => `#${r.installmentNumber} (${r.receiptNumber})`)
+      .join(', ');
+
     await loanModel.insertAuditLog(
       {
         loanId: row.loan_id,
@@ -489,19 +574,42 @@ async function recordPayment({
         eventType: 'COLLECTION_PAYMENT_RECORDED',
         previousStatus: 'Active',
         nextStatus: nextLoanStatus,
-        summary: `Collected ₹${formatPaise(paymentPaise)} on installment #${row.installment_number} (${receiptNumber}) via ${pmRow.name}.`,
+        summary:
+          allocatedRecords.length > 1
+            ? `Collected ₹${formatPaise(paymentPaise)} across ${allocatedRecords.length} installments (${receiptSummaryList}) via ${pmRow.name}.`
+            : `Collected ₹${formatPaise(paymentPaise)} on installment #${primaryRecord.installmentNumber} (${primaryRecord.receiptNumber}) via ${pmRow.name}.`,
         details: {
-          collectionId,
-          receiptNumber,
-          scheduleId,
-          installmentNumber: Number(row.installment_number),
+          collectionId: primaryRecord.collectionId,
+          receiptNumber: primaryRecord.receiptNumber,
+          scheduleId: primaryRecord.scheduleId,
+          installmentNumber: primaryRecord.installmentNumber,
           paymentAmount: Number(formatPaise(paymentPaise)),
-          principalPaid: Number(formatPaise(principalPaidPaise)),
-          interestPaid: Number(formatPaise(interestPaidPaise)),
+          principalPaid: Number(
+            formatPaise(
+              allocatedRecords.reduce((s, r) => s + r.principalPaidPaise, 0n)
+            )
+          ),
+          interestPaid: Number(
+            formatPaise(
+              allocatedRecords.reduce((s, r) => s + r.interestPaidPaise, 0n)
+            )
+          ),
           paymentMethod: pmRow.name,
           transactionReference: transactionReference || null,
-          remainingInstallmentBalance: Number(formatPaise(nextScheduleRemainingPaise)),
+          remainingInstallmentBalance: Number(
+            formatPaise(primaryRecord.nextScheduleRemainingPaise)
+          ),
           remainingLoanBalance: Number(formatPaise(loanOutstandingPaise)),
+          allocations: allocatedRecords.map((r) => ({
+            collectionId: r.collectionId,
+            receiptNumber: r.receiptNumber,
+            scheduleId: r.scheduleId,
+            installmentNumber: r.installmentNumber,
+            amountPaid: Number(formatPaise(r.allocPaise)),
+            remainingInstallmentBalance: Number(
+              formatPaise(r.nextScheduleRemainingPaise)
+            ),
+          })),
         },
         ipAddress,
         userAgent,
@@ -514,46 +622,48 @@ async function recordPayment({
       conn
     );
     if (ledgerAccount) {
-      if (principalPaidPaise > 0n) {
-        await accountModel.insertLedgerEntry(
-          {
-            transactionDate: paymentDate,
-            transactionType: 'Principal Repayment',
-            category: 'Principal Repayment',
-            description: `Principal repayment ${row.loan_code} #${row.installment_number} (${receiptNumber})`,
-            amountDecimal: formatPaise(principalPaidPaise),
-            paymentMethodId: pmRow.id,
-            paymentMethodName: pmRow.name,
-            accountId: ledgerAccount.id,
-            sourceType: 'collection_principal',
-            sourceId: collectionId,
-            recordedBy: auth.userId,
-            ipAddress,
-            userAgent,
-          },
-          conn
-        );
-      }
+      for (const rec of allocatedRecords) {
+        if (rec.principalPaidPaise > 0n) {
+          await accountModel.insertLedgerEntry(
+            {
+              transactionDate: paymentDate,
+              transactionType: 'Principal Repayment',
+              category: 'Principal Repayment',
+              description: `Principal repayment ${row.loan_code} #${rec.installmentNumber} (${rec.receiptNumber})`,
+              amountDecimal: formatPaise(rec.principalPaidPaise),
+              paymentMethodId: pmRow.id,
+              paymentMethodName: pmRow.name,
+              accountId: ledgerAccount.id,
+              sourceType: 'collection_principal',
+              sourceId: rec.collectionId,
+              recordedBy: auth.userId,
+              ipAddress,
+              userAgent,
+            },
+            conn
+          );
+        }
 
-      if (interestPaidPaise > 0n) {
-        await accountModel.insertLedgerEntry(
-          {
-            transactionDate: paymentDate,
-            transactionType: 'Income',
-            category: 'Loan Interest Received',
-            description: `Interest collected ${row.loan_code} #${row.installment_number} (${receiptNumber})`,
-            amountDecimal: formatPaise(interestPaidPaise),
-            paymentMethodId: pmRow.id,
-            paymentMethodName: pmRow.name,
-            accountId: ledgerAccount.id,
-            sourceType: 'collection_interest',
-            sourceId: collectionId,
-            recordedBy: auth.userId,
-            ipAddress,
-            userAgent,
-          },
-          conn
-        );
+        if (rec.interestPaidPaise > 0n) {
+          await accountModel.insertLedgerEntry(
+            {
+              transactionDate: paymentDate,
+              transactionType: 'Income',
+              category: 'Loan Interest Received',
+              description: `Interest collected ${row.loan_code} #${rec.installmentNumber} (${rec.receiptNumber})`,
+              amountDecimal: formatPaise(rec.interestPaidPaise),
+              paymentMethodId: pmRow.id,
+              paymentMethodName: pmRow.name,
+              accountId: ledgerAccount.id,
+              sourceType: 'collection_interest',
+              sourceId: rec.collectionId,
+              recordedBy: auth.userId,
+              ipAddress,
+              userAgent,
+            },
+            conn
+          );
+        }
       }
     }
 
@@ -578,14 +688,18 @@ async function recordPayment({
         customerId: row.customer_id,
         actorUserId: auth.userId,
         eventType: 'COLLECTION_PAYMENT_RECORDED',
-        summary: `Payment ₹${formatPaise(paymentPaise)} recorded for ${row.loan_code} (Receipt ${receiptNumber}).`,
+        summary:
+          allocatedRecords.length > 1
+            ? `Payment ₹${formatPaise(paymentPaise)} recorded across ${allocatedRecords.length} installments for ${row.loan_code} (${receiptSummaryList}).`
+            : `Payment ₹${formatPaise(paymentPaise)} recorded for ${row.loan_code} (Receipt ${primaryRecord.receiptNumber}).`,
         details: {
-          receiptNumber,
+          receiptNumber: primaryRecord.receiptNumber,
           loanId: row.loan_id,
           loanCode: row.loan_code,
-          installmentNumber: Number(row.installment_number),
+          installmentNumber: primaryRecord.installmentNumber,
           paymentAmount: Number(formatPaise(paymentPaise)),
           paymentMethod: pmRow.name,
+          allocatedInstallmentsCount: allocatedRecords.length,
         },
         ipAddress,
         userAgent,
@@ -595,9 +709,18 @@ async function recordPayment({
 
     await conn.commit();
 
-    const created = await collectionModel.findReceiptById(collectionId);
+    const receiptResults = await Promise.all(
+      allocatedRecords.map((rec) =>
+        collectionModel.findReceiptById(rec.collectionId)
+      )
+    );
+    const receipts = receiptResults
+      .map((item) => item?.receipt)
+      .filter(Boolean);
     return {
-      receipt: created.receipt,
+      receipt: receipts[0],
+      receipts,
+      allocatedInstallmentsCount: receipts.length,
       loanClosed: isLoanClosed,
     };
   } catch (error) {
@@ -619,9 +742,17 @@ async function assignLoanCollector({
   ipAddress,
   userAgent,
 }) {
-  if (!auth || auth.role !== 'Admin') {
+  if (!auth) {
+    throw new AppError('Authentication required.', 401);
+  }
+  const canEditCollections =
+    auth.role === 'Admin' ||
+    (auth.role !== 'Collector' &&
+      auth.role !== 'Customer' &&
+      (await rolePermissionModel.hasRolePermission(auth.role, 'collections.edit')));
+  if (!canEditCollections) {
     throw new AppError(
-      'Only authorized Admin users can assign collection responsibility.',
+      'Only authorized Admin or permitted Manager users can assign collection responsibility.',
       403
     );
   }

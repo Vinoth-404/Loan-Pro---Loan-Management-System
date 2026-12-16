@@ -39,8 +39,15 @@ async function recordPayment(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
+  const totalAllocated = Array.isArray(data.receipts)
+    ? data.receipts.reduce((sum, r) => sum + Number(r.paymentAmount || 0), 0)
+    : Number(data.receipt.paymentAmount || 0);
+  const message =
+    Number(data.allocatedInstallmentsCount || 1) > 1
+      ? `Payment of ₹${totalAllocated.toFixed(2)} allocated across ${data.allocatedInstallmentsCount} installments (starting ${data.receipt.receiptNumber}).`
+      : `Payment of ₹${Number(data.receipt.paymentAmount).toFixed(2)} recorded (Receipt ${data.receipt.receiptNumber}).`;
   res.status(201).json({
-    message: `Payment of ₹${Number(data.receipt.paymentAmount).toFixed(2)} recorded (Receipt ${data.receipt.receiptNumber}).`,
+    message,
     ...data,
   });
 }

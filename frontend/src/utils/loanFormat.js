@@ -151,8 +151,16 @@ export function getLoanStatusBadgeClass(status) {
 }
 
 export function getScheduleStatusBadgeClass(status) {
-  if (status === 'Paid') return 'bg-[#111111] text-white'
-  if (status === 'Due Today' || status === 'Partial' || status === 'Overdue') {
+  if (status === 'Paid' || status === 'Paid in Advance') {
+    return 'bg-[#111111] text-white'
+  }
+  if (
+    status === 'Due Today' ||
+    status === 'Partial' ||
+    status === 'Partially Paid' ||
+    status === 'Overdue' ||
+    status === 'Partially Paid Overdue'
+  ) {
     return 'border border-[#111111] bg-white text-[#111111]'
   }
   return 'border border-[#E5E7EB] bg-[#FAFAFA] text-[#6B7280]'

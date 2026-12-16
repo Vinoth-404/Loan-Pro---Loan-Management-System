@@ -58,7 +58,15 @@ const FREQUENCY_TABS = [
   },
 ]
 
-const STATUS_OPTIONS = ['Due Today', 'Partial', 'Overdue', 'Upcoming', 'Paid']
+const STATUS_OPTIONS = [
+  'Paid',
+  'Paid in Advance',
+  'Upcoming',
+  'Due Today',
+  'Partially Paid',
+  'Overdue',
+  'Partially Paid Overdue',
+]
 const FRIENDLY_LOAD_ERROR = 'Unable to load collections. Please try again.'
 
 const createInitialTabFilters = () => ({
@@ -377,7 +385,7 @@ export default function CollectionsPage() {
         {/* Frequency Summary Metrics */}
         <section
           aria-label={`${activeTabMeta.label} collections metrics`}
-          className={APP_UI.kpiGrid4}
+          className={APP_UI.kpiGrid5}
         >
           <SummaryCard label={activeTabMeta.dueLabel} value={summary?.periodDue} />
           <SummaryCard
@@ -389,6 +397,10 @@ export default function CollectionsPage() {
             value={summary?.pendingCollection}
           />
           <SummaryCard label="Overdue Amount" value={summary?.overdueAmount} />
+          <SummaryCard
+            label="Advance Payments"
+            value={summary?.advancePayments}
+          />
         </section>
 
         {loadError ? (
@@ -608,12 +620,22 @@ export default function CollectionsPage() {
                       </td>
                       <td className="px-4 py-3">
                         <span
+                          title={
+                            row.actualPaymentDate
+                              ? `Paid on ${formatLoanDate(row.actualPaymentDate)}`
+                              : undefined
+                          }
                           className={`inline-flex max-w-full truncate items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${getScheduleStatusBadgeClass(
                             row.status,
                           )}`}
                         >
                           {row.status}
                         </span>
+                        {row.status === 'Paid in Advance' && row.actualPaymentDate ? (
+                          <span className="mt-0.5 block text-[11px] text-[#6B7280]">
+                            Paid {formatLoanDate(row.actualPaymentDate)}
+                          </span>
+                        ) : null}
                       </td>
                       <td className={APP_UI.tableCellActions}>
                         <div className={APP_UI.tableActionsWrap}>

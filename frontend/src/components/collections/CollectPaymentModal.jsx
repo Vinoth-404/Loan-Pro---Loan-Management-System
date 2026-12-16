@@ -18,7 +18,8 @@ function buildAttemptKey() {
 
 function validatePaymentInput({
   paymentAmount,
-  remainingBalance,
+  maxAllowedBalance,
+  allowAdvanceAllocation,
   paymentDate,
   paymentMethodId,
 }) {
@@ -33,8 +34,10 @@ function validatePaymentInput({
     const num = Number(strAmt)
     if (!Number.isFinite(num) || num <= 0) {
       errors.paymentAmount = 'Payment Amount must be greater than zero.'
-    } else if (num > Number(remainingBalance)) {
-      errors.paymentAmount = `Payment Amount cannot exceed remaining balance (${INR_FORMATTER.format(remainingBalance)}).`
+    } else if (num > Number(maxAllowedBalance)) {
+      errors.paymentAmount = allowAdvanceAllocation
+        ? `Payment Amount cannot exceed remaining loan balance (${INR_FORMATTER.format(maxAllowedBalance)}).`
+        : `Payment Amount cannot exceed remaining balance (${INR_FORMATTER.format(maxAllowedBalance)}).`
     }
   }
 
@@ -66,6 +69,11 @@ export default function CollectPaymentModal({
   const remainingBalance = Number(
     installment?.balanceAmount ?? installment?.remainingAmount ?? 0,
   )
+  const loanOutstandingBalance = Math.max(
+    remainingBalance,
+    Number(installment?.loanOutstandingAmount ?? remainingBalance),
+  )
+  const canAllocateAdvance = loanOutstandingBalance > remainingBalance
   const dueAmount = Number(
     installment?.installmentAmount ?? installment?.totalDue ?? 0,
   )
@@ -76,6 +84,7 @@ export default function CollectPaymentModal({
   const [paymentAmount, setPaymentAmount] = useState(() =>
     remainingBalance > 0 ? remainingBalance.toFixed(2) : '',
   )
+  const [allowAdvanceAllocation, setAllowAdvanceAllocation] = useState(false)
   const [paymentDate, setPaymentDate] = useState(() => getTodayInputDate())
   const [paymentMethodId, setPaymentMethodId] = useState(() =>
     paymentMethods[0]?.id ? String(paymentMethods[0].id) : '',
@@ -87,6 +96,10 @@ export default function CollectPaymentModal({
 
   if (!isOpen || !installment) return null
 
+  const maxAllowedBalance = allowAdvanceAllocation
+    ? loanOutstandingBalance
+    : remainingBalance
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (isSubmitting) return
@@ -94,7 +107,8 @@ export default function CollectPaymentModal({
 
     const check = validatePaymentInput({
       paymentAmount,
-      remainingBalance,
+      maxAllowedBalance,
+      allowAdvanceAllocation,
       paymentDate,
       paymentMethodId,
     })
@@ -117,6 +131,7 @@ export default function CollectPaymentModal({
         paymentMethodId: Number(paymentMethodId),
         transactionReference: transactionReference.trim(),
         idempotencyKey: attemptKeyRef.current,
+        allowAdvanceAllocation,
       })
       onSuccess?.(response)
     } catch (error) {
@@ -320,6 +335,31 @@ export default function CollectPaymentModal({
             />
           </div>
         </div>
+
+        {canAllocateAdvance ? (
+          <label className="flex items-start gap-2.5 rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] px-3 py-2.5 text-xs text-[#111111]">
+            <input
+              type="checkbox"
+              checked={allowAdvanceAllocation}
+              disabled={isSubmitting}
+              onChange={(e) => {
+                setAllowAdvanceAllocation(e.target.checked)
+                if (fieldErrors.paymentAmount) {
+                  setFieldErrors((prev) => ({ ...prev, paymentAmount: '' }))
+                }
+              }}
+              className="mt-0.5 h-3.5 w-3.5 rounded border-[#D1D5DB] text-[#111111] focus:ring-[#111111]"
+            />
+            <span>
+              Allocate excess amount across upcoming installments (Advance /
+              Multi-installment up to{' '}
+              <span className="font-semibold tabular-nums">
+                {INR_FORMATTER.format(loanOutstandingBalance)}
+              </span>
+              )
+            </span>
+          </label>
+        ) : null}
 
         <div className="flex items-center justify-end gap-2.5 border-t border-[#E5E7EB] pt-4">
           <button

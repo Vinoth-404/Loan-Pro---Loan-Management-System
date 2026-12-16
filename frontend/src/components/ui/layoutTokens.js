@@ -42,6 +42,7 @@ export const APP_UI = {
     'inline-flex h-9 items-center gap-2 rounded-lg border border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#4B5563] transition-colors hover:border-[#111111] hover:text-[#111111] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]',
 
   // Cards & Grids
+  kpiGrid5: 'grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5',
   kpiGrid4: 'grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4',
   kpiGrid3: 'grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3',
   metricCard:

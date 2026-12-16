@@ -457,7 +457,7 @@ test('1. Records partial & full payments accurately, updates dashboard/loan/cust
   assert.equal(ov1.summary.collectedToday, 2000);
   assert.equal(ov1.summary.pendingCollection, 2500);
   const row1 = ov1.items.find((r) => r.scheduleId === inst1.id);
-  assert.equal(row1.status, 'Partial');
+  assert.equal(row1.status, 'Partially Paid');
   assert.equal(row1.paidAmount, 2000);
   assert.equal(row1.balanceAmount, 2500);
 
@@ -643,7 +643,7 @@ test('3. Computes overdue installments accurately, enforces collector assignment
   assert.equal(ovOverdue.items.length, 1);
   assert.equal(ovOverdue.items[0].daysOverdue, 5);
   assert.equal(ovOverdue.items[0].outstandingAmount, 1200);
-  assert.equal(ovOverdue.items[0].status, 'Partial');
+  assert.equal(ovOverdue.items[0].status, 'Partially Paid Overdue');
   assert.equal(ovOverdue.items[0].assignedCollectorName, 'Collector Arun');
 
   // Collector Bala cannot collect or view receipt for Arun's loan (403)
@@ -870,4 +870,134 @@ test('4. Separates Daily, Weekly, and Monthly loans cleanly into their respectiv
   }).then((r) => r.json());
   assert.equal(dailyHist.items.length, 1);
   assert.equal(dailyHist.items[0].loanCode, dailyLoan.loanCode);
+});
+
+test('5. Keeps Paid, Paid in Advance, Partially Paid, and Upcoming installments visible chronologically with accurate Advance Payments metrics', async () => {
+  const { loan: advLoan, schedule: advSchedule } =
+    await createVerifiedCustomerAndActiveLoan({
+      name: 'Advance Schedule Borrower',
+      mobile: '9876599010',
+      username: 'cust_advance_sched',
+      collectorId: collectorAId,
+      principalAmount: '18000',
+      interestRate: '0',
+      numberOfInstallments: 18,
+      firstRepaymentDate: getOffsetYmd(0),
+      repaymentFrequencyId: monthlyFreqId,
+    });
+
+  // 1) Pay installment #1 on due date (today) -> Paid
+  const pay1Res = await fetch(`${baseUrl}/collections/payments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      scheduleId: advSchedule[0].id,
+      paymentAmount: '1000',
+      paymentDate: getOffsetYmd(0),
+      paymentMethodId: cashMethodId,
+    }),
+  });
+  assert.equal(pay1Res.status, 201);
+
+  // 2) Pay installment #2 today (before next month's due date) -> Paid in Advance
+  const pay2Res = await fetch(`${baseUrl}/collections/payments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      scheduleId: advSchedule[1].id,
+      paymentAmount: '1000',
+      paymentDate: getOffsetYmd(0),
+      paymentMethodId: upiMethodId,
+    }),
+  });
+  assert.equal(pay2Res.status, 201);
+
+  // Page 1 must display #1 (Paid), #2 (Paid in Advance), and #3..#15 (Upcoming) in schedule order
+  const page1 = await fetch(
+    `${baseUrl}/collections?frequency=MONTHLY&search=${advLoan.loanCode}&page=1&limit=15`,
+    { headers: { Authorization: `Bearer ${adminToken}` } }
+  ).then((r) => r.json());
+
+  assert.equal(page1.pagination.total, 18);
+  assert.equal(page1.items.length, 15);
+  assert.equal(page1.items[0].installmentNumber, 1);
+  assert.equal(page1.items[0].status, 'Paid');
+  assert.equal(page1.items[0].balanceAmount, 0);
+  assert.equal(page1.items[1].installmentNumber, 2);
+  assert.equal(page1.items[1].status, 'Paid in Advance');
+  assert.equal(page1.items[1].balanceAmount, 0);
+  assert.equal(page1.items[1].actualPaymentDate, getOffsetYmd(0));
+  assert.equal(page1.items[2].installmentNumber, 3);
+  assert.equal(page1.items[2].status, 'Upcoming');
+
+  // Verify status & date filters
+  const advOnly = await fetch(
+    `${baseUrl}/collections?frequency=MONTHLY&search=${advLoan.loanCode}&status=${encodeURIComponent('Paid in Advance')}`,
+    { headers: { Authorization: `Bearer ${managerToken}` } }
+  ).then((r) => r.json());
+  assert.equal(advOnly.items.length, 1);
+  assert.equal(advOnly.items[0].installmentNumber, 2);
+  assert.equal(advOnly.items[0].status, 'Paid in Advance');
+
+  const dueDateFiltered = await fetch(
+    `${baseUrl}/collections?frequency=MONTHLY&search=${advLoan.loanCode}&dueDate=${advSchedule[1].dueDate}`,
+    { headers: { Authorization: `Bearer ${adminToken}` } }
+  ).then((r) => r.json());
+  assert.equal(dueDateFiltered.items.length, 1);
+  assert.equal(dueDateFiltered.items[0].status, 'Paid in Advance');
+
+  // Check summary metrics for this customer via customer-scoped or overall MONTHLY advancePayments >= 1000
+  assert.ok(page1.summary.advancePayments >= 1000);
+
+  // 3) Multi-installment advance allocation starting at #3 covering #3 (1000) + half of #4 (500) = 1500
+  const overLimitRes = await fetch(`${baseUrl}/collections/payments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      scheduleId: advSchedule[2].id,
+      paymentAmount: '17000',
+      paymentDate: getOffsetYmd(0),
+      paymentMethodId: cashMethodId,
+      allowAdvanceAllocation: true,
+    }),
+  });
+  assert.equal(overLimitRes.status, 400);
+
+  const multiRes = await fetch(`${baseUrl}/collections/payments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      scheduleId: advSchedule[2].id,
+      paymentAmount: '1500',
+      paymentDate: getOffsetYmd(0),
+      paymentMethodId: upiMethodId,
+      allowAdvanceAllocation: true,
+    }),
+  });
+  assert.equal(multiRes.status, 201);
+  const multiData = await multiRes.json();
+  assert.equal(multiData.allocatedInstallmentsCount, 2);
+
+  const afterMulti = await fetch(
+    `${baseUrl}/collections?frequency=MONTHLY&search=${advLoan.loanCode}&page=1&limit=15`,
+    { headers: { Authorization: `Bearer ${adminToken}` } }
+  ).then((r) => r.json());
+  assert.equal(afterMulti.items[2].installmentNumber, 3);
+  assert.equal(afterMulti.items[2].status, 'Paid in Advance');
+  assert.equal(afterMulti.items[3].installmentNumber, 4);
+  assert.equal(afterMulti.items[3].paidAmount, 500);
+  assert.equal(afterMulti.items[3].balanceAmount, 500);
+  assert.equal(afterMulti.items[3].status, 'Partially Paid');
 });
