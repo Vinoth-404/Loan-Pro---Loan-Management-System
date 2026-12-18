@@ -23,6 +23,9 @@ export function SettingsProvider({ children }) {
     const data = await getRuntimePreferences(signal)
     const next = {
       companyName: data.companyName || DEFAULT_RUNTIME_PREFERENCES.companyName,
+      companyMobileNumber: data.companyMobileNumber || '',
+      companyEmail: data.companyEmail || '',
+      companyAddress: data.companyAddress || '',
       currency: data.currency || DEFAULT_RUNTIME_PREFERENCES.currency,
       dateFormat: data.dateFormat || DEFAULT_RUNTIME_PREFERENCES.dateFormat,
       financialYear:

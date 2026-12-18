@@ -1,6 +1,7 @@
 const express = require('express');
 const settingsController = require('../controllers/settingsController');
 const { authenticate } = require('../middleware/authMiddleware');
+const { requirePermission } = require('../middleware/permissionMiddleware');
 const { authorizeRoles } = require('../middleware/roleMiddleware');
 
 const router = express.Router();
@@ -8,14 +9,22 @@ const router = express.Router();
 // Non-sensitive runtime display preferences (companyName, currency, dateFormat, financialYear)
 router.get('/preferences', authenticate, settingsController.getPreferences);
 
-// Strict Admin-only Settings management & backup/restore endpoints
-router.use(authenticate, authorizeRoles('Admin'));
+router.use(authenticate);
 
-router.get('/', settingsController.getSettings);
-router.put('/company', settingsController.updateCompanyProfile);
-router.put('/business', settingsController.updateBusinessSettings);
-router.post('/security/change-password', settingsController.changePassword);
-router.get('/backup', settingsController.downloadBackup);
-router.post('/backup/restore', settingsController.restoreBackup);
+// Module Settings routes (Admin always allowed; Manager/staff controlled via Role Permissions)
+router.get('/', requirePermission('settings.view'), settingsController.getSettings);
+router.put('/company', requirePermission('settings.edit'), settingsController.updateCompanyProfile);
+router.put('/business', requirePermission('settings.edit'), settingsController.updateBusinessSettings);
+
+// Own password change requires settings.view (Admin always allowed)
+router.post(
+  '/security/change-password',
+  requirePermission('settings.view'),
+  settingsController.changePassword
+);
+
+// Backup & Restore remain strictly Admin-only
+router.get('/backup', authorizeRoles('Admin'), settingsController.downloadBackup);
+router.post('/backup/restore', authorizeRoles('Admin'), settingsController.restoreBackup);
 
 module.exports = router;
