@@ -482,6 +482,18 @@ async function updateRolePermissions({
       conn
     );
 
+    if (roleDef.roleName === 'Manager') {
+      const attemptedMasterData = [...nextGrantedSet].find((k) =>
+        k.startsWith('master_data.')
+      );
+      if (attemptedMasterData) {
+        throw new AppError(
+          'Master Data is an Admin-only module and cannot be enabled for the Manager role.',
+          403
+        );
+      }
+    }
+
     const currentRows = await rolePermissionModel.getRolePermissions(
       roleDef.roleName,
       conn
