@@ -762,7 +762,7 @@ test('3. Rejection, cancellation, duplicate transaction ref, and role-based scop
 
   // Register password login for Sita Borrower so we can test Customer role scope directly
   await dbConn.query(
-    `UPDATE users SET password_hash = ? WHERE id = ?`,
+    `UPDATE users SET password_hash = ?, force_password_change = 0 WHERE id = ?`,
     [await bcrypt.hash('Strong@123', 10), c2Data.customer.userId]
   );
   const customerToken = (await loginAs('9876507002')).token;
