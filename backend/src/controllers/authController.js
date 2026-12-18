@@ -96,10 +96,35 @@ async function me(req, res) {
   res.status(200).json({ user });
 }
 
+async function changePassword(req, res) {
+  const result = await authService.changeMandatoryPassword({
+    userId: req.auth.userId,
+    currentPassword: req.body?.currentPassword,
+    newPassword: req.body?.newPassword,
+    confirmNewPassword: req.body?.confirmNewPassword,
+    userAgent: req.headers['user-agent'],
+    ipAddress: req.ip,
+  });
+
+  res.cookie(
+    REFRESH_COOKIE_NAME,
+    result.refreshToken,
+    getRefreshCookieOptions(result.refreshCookieMaxAgeMs)
+  );
+
+  res.status(200).json({
+    message: 'Password changed successfully.',
+    accessToken: result.accessToken,
+    expiresIn: result.expiresIn,
+    user: result.user,
+  });
+}
+
 module.exports = {
   registerCustomer,
   login,
   refresh,
   logout,
   me,
+  changePassword,
 };

@@ -19,6 +19,7 @@ function signAccessToken(user) {
       sub: String(user.id),
       role: user.role,
       companyId: user.company_id || null,
+      tokenVersion: Number(user.token_version || 0),
       type: 'access',
     },
     env.jwt.accessSecret,
@@ -32,6 +33,7 @@ function signRefreshToken(user, expiresIn) {
     {
       sub: String(user.id),
       jti: crypto.randomUUID(),
+      tokenVersion: Number(user.token_version || 0),
       type: 'refresh',
     },
     env.jwt.refreshSecret,
