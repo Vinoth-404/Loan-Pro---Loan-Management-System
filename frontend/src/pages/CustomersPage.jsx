@@ -10,11 +10,13 @@ import {
   Users,
   X,
 } from 'lucide-react'
+import CustomerCredentialsModal from '../components/customers/CustomerCredentialsModal'
 import CustomerFormModal from '../components/customers/CustomerFormModal'
 import AdminLayout from '../components/dashboard/AdminLayout'
 import { AppEmptyState, AppLoadingState } from '../components/ui/DataStates'
 import { APP_UI } from '../components/ui/layoutTokens'
 import StatusBanner from '../components/ui/StatusBanner'
+import { useAuth } from '../hooks/useAuth'
 import { extractApiError } from '../services/api'
 import {
   createCustomer,
@@ -23,6 +25,7 @@ import {
 } from '../services/customerService'
 import { formatLoanDate as formatDate } from '../utils/loanFormat'
 import { formatKycStatusLabel } from '../utils/kycValidation'
+import { getPortalBasePath } from '../utils/portalPaths'
 
 const KYC_FILTER_OPTIONS = [
   { value: 'all', label: 'All KYC' },
@@ -65,6 +68,8 @@ function KycBadge({ status }) {
 }
 
 export default function CustomersPage() {
+  const { user } = useAuth()
+  const basePath = getPortalBasePath(user?.role)
   const navigate = useNavigate()
 
   const [searchInput, setSearchInput] = useState('')
@@ -87,6 +92,10 @@ export default function CustomersPage() {
     canEdit: false,
     canToggleStatus: false,
     canAssignCollector: false,
+    canManageCredentials: false,
+    canViewCredentials: false,
+    canGenerateCredentials: false,
+    canResetCredentials: false,
   })
   const [pagination, setPagination] = useState({
     page: 1,
@@ -104,6 +113,11 @@ export default function CustomersPage() {
     mode: 'create',
     customer: null,
     openSeq: 0,
+  })
+  const [credentialsModal, setCredentialsModal] = useState({
+    isOpen: false,
+    customer: null,
+    loginCredentials: null,
   })
 
   useEffect(() => {
@@ -254,9 +268,28 @@ export default function CustomersPage() {
         title: 'Customer created',
         message: response.message,
       })
+      if (response?.loginCredentials) {
+        setCredentialsModal({
+          isOpen: true,
+          customer: response.customer,
+          loginCredentials: response.loginCredentials,
+        })
+      }
     }
     await loadCustomers()
   }
+
+  const handleCredentialsSynced = useCallback((updatedCustomer) => {
+    if (!updatedCustomer?.id) return
+    setCustomers((prev) =>
+      prev.map((c) => (c.id === updatedCustomer.id ? updatedCustomer : c)),
+    )
+    setModalState((prev) =>
+      prev.customer?.id === updatedCustomer.id
+        ? { ...prev, customer: updatedCustomer }
+        : prev,
+    )
+  }, [])
 
   const clearFilters = () => {
     setIsLoading(true)
@@ -551,7 +584,7 @@ export default function CustomersPage() {
                           <button
                             type="button"
                             onClick={() =>
-                              navigate(`/dashboard/customers/${customer.id}`)
+                              navigate(`${basePath}/customers/${customer.id}`)
                             }
                             className="max-w-full truncate underline-offset-2 hover:underline"
                           >
@@ -563,7 +596,7 @@ export default function CustomersPage() {
                           <button
                             type="button"
                             onClick={() =>
-                              navigate(`/dashboard/customers/${customer.id}`)
+                              navigate(`${basePath}/customers/${customer.id}`)
                             }
                             className="max-w-full truncate text-left underline-offset-2 hover:underline"
                           >
@@ -606,7 +639,7 @@ export default function CustomersPage() {
                             <button
                               type="button"
                               onClick={() =>
-                                navigate(`/dashboard/customers/${customer.id}`)
+                                navigate(`${basePath}/customers/${customer.id}`)
                               }
                               className={APP_UI.rowBtn}
                             >
@@ -679,8 +712,24 @@ export default function CustomersPage() {
         documentTypes={documentTypes}
         collectors={collectors}
         canAssignCollector={actorPermissions.canAssignCollector}
+        actorPermissions={actorPermissions}
         onClose={closeModal}
         onSave={handleSaveCustomer}
+        onKycUpdated={() => loadCustomers()}
+        onCredentialsUpdated={handleCredentialsSynced}
+      />
+
+      <CustomerCredentialsModal
+        isOpen={credentialsModal.isOpen}
+        customer={credentialsModal.customer}
+        loginCredentials={credentialsModal.loginCredentials}
+        onClose={() =>
+          setCredentialsModal({
+            isOpen: false,
+            customer: null,
+            loginCredentials: null,
+          })
+        }
       />
     </AdminLayout>
   )
