@@ -76,8 +76,40 @@ async function uploadKycDocument(req, res) {
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
+  const message =
+    req.body?.submitForVerification === false
+      ? 'KYC document uploaded.'
+      : 'KYC document uploaded and queued for verification.';
   res.status(201).json({
-    message: 'KYC document uploaded and queued for verification.',
+    message,
+    ...data,
+  });
+}
+
+async function replaceKycDocument(req, res) {
+  const data = await customerService.replaceKycDocument({
+    customerId: req.params.id,
+    docId: req.params.docId,
+    payload: req.body,
+    auth: req.auth,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.status(200).json({
+    message: 'KYC document replaced successfully.',
+    ...data,
+  });
+}
+
+async function submitKycForVerification(req, res) {
+  const data = await customerService.submitKycForVerification({
+    customerId: req.params.id,
+    auth: req.auth,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.status(200).json({
+    message: `KYC documents submitted for verification (${data.customer.kycStatus}).`,
     ...data,
   });
 }
@@ -145,6 +177,42 @@ async function assignCollector(req, res) {
     message: data.customer.assignedCollectorName
       ? `Assigned collector ${data.customer.assignedCollectorName}.`
       : 'Removed assigned collector.',
+    ...data,
+  });
+}
+
+async function getLoginCredentials(req, res) {
+  const data = await customerService.getCustomerPendingCredentials({
+    customerId: req.params.id,
+    auth: req.auth,
+  });
+  res.status(200).json(data);
+}
+
+async function generateLoginCredentials(req, res) {
+  const data = await customerService.generateCustomerLoginCredentials({
+    customerId: req.params.id,
+    actorUserId: req.auth.userId,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.status(200).json({
+    message: data.generated
+      ? `Login credentials generated for "${data.customer.fullName}".`
+      : `Login credentials are already configured for "${data.customer.fullName}".`,
+    ...data,
+  });
+}
+
+async function resetCustomerPassword(req, res) {
+  const data = await customerService.resetCustomerPassword({
+    customerId: req.params.id,
+    actorUserId: req.auth.userId,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.status(200).json({
+    message: `New temporary password generated for "${data.customer.fullName}".`,
     ...data,
   });
 }
@@ -236,10 +304,15 @@ module.exports = {
   updateCustomer,
   updateCustomerStatus,
   uploadKycDocument,
+  replaceKycDocument,
+  submitKycForVerification,
   viewKycDocumentFile,
   verifyKycDocument,
   rejectKycDocument,
   assignCollector,
+  getLoginCredentials,
+  generateLoginCredentials,
+  resetCustomerPassword,
   submitAadhaarKyc,
   viewAadhaarKycFile,
   reviewAadhaarKyc,

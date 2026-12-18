@@ -42,11 +42,18 @@ function parsePositiveId(rawId, label = 'ID') {
   return num;
 }
 
-function assertCustomerKycScope(customer, auth) {
+async function assertCustomerKycScope(customer, auth, conn = pool) {
   if (!auth) throw new AppError('Authentication required.', 401);
   if (auth.role === 'Admin' || auth.role === 'Manager') return;
   if (auth.role === 'Collector') {
-    if (Number(customer.assignedCollectorId) !== Number(auth.userId)) {
+    if (Number(customer.assignedCollectorId) === Number(auth.userId)) {
+      return;
+    }
+    const hasLoanAccess = await customerModel.collectorHasCustomerAccess(
+      { customerId: customer.id, collectorUserId: auth.userId },
+      conn
+    );
+    if (!hasLoanAccess) {
       throw new AppError(
         'Access denied. You can only access KYC records of customers assigned to you.',
         403
@@ -687,7 +694,7 @@ async function submitAndVerifyAadhaarKyc({
   if (!customer) {
     throw new AppError('Customer not found.', 404);
   }
-  assertCustomerKycScope(customer, auth);
+  await assertCustomerKycScope(customer, auth);
 
   return executeVerificationPipeline({
     parsedCustomerId,
@@ -713,7 +720,7 @@ async function getAadhaarKycFileBinary({
 
   const customer = await customerModel.findCustomerById(parsedCustomerId);
   if (!customer) throw new AppError('Customer not found.', 404);
-  assertCustomerKycScope(customer, auth);
+  await assertCustomerKycScope(customer, auth);
 
   const row = await customerModel.findAadhaarKycVerificationById(
     parsedCustomerId,

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, Plus, Trash2 } from 'lucide-react'
+import { useAuth } from '../../hooks/useAuth'
 import { extractApiError } from '../../services/api'
 import {
   validateFullName,
@@ -16,6 +17,8 @@ import {
 import FormField from '../ui/FormField'
 import ModalShell from '../ui/ModalShell'
 import StatusBanner from '../ui/StatusBanner'
+import CustomerCredentialsSection from './CustomerCredentialsSection'
+import EditCustomerKycSection from './EditCustomerKycSection'
 
 const GENDER_OPTIONS = ['Male', 'Female', 'Other', 'Prefer not to say']
 
@@ -74,11 +77,28 @@ export default function CustomerFormModal({
   documentTypes = [],
   collectors = [],
   canAssignCollector = true,
+  actorPermissions = null,
   onClose,
   onSave,
+  onKycUpdated,
+  onCredentialsUpdated,
 }) {
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'Admin'
+  const isManager = user?.role === 'Manager'
+  const isAdminOrManager = isAdmin || isManager
+  const canViewCredentials = Boolean(
+    actorPermissions?.canViewCredentials ?? isAdminOrManager,
+  )
+  const canGenerateCredentials = Boolean(
+    actorPermissions?.canGenerateCredentials ?? isAdmin,
+  )
+  const canResetCredentials = Boolean(
+    actorPermissions?.canResetCredentials ?? isAdmin,
+  )
   const nameInputRef = useRef(null)
 
+  const [customerSnapshot, setCustomerSnapshot] = useState(initialCustomer)
   const [form, setForm] = useState(() => getInitialFormState(initialCustomer))
   const [kycDrafts, setKycDrafts] = useState(() => [
     createEmptyKycDraft(documentTypes[0]?.id || ''),
@@ -896,7 +916,34 @@ export default function CustomerFormModal({
               </div>
             )}
           </section>
-        ) : null}
+        ) : (
+          <div className="flex flex-col gap-5">
+            <EditCustomerKycSection
+              customerId={initialCustomer?.id}
+              initialKycStatus={initialCustomer?.kycStatus}
+              fallbackDocumentTypes={documentTypes}
+              disabled={isSaving}
+              onKycUpdated={onKycUpdated}
+            />
+            {isAdminOrManager &&
+            customerSnapshot &&
+            (canViewCredentials ||
+              canGenerateCredentials ||
+              canResetCredentials) ? (
+              <CustomerCredentialsSection
+                customer={customerSnapshot}
+                canViewCredentials={canViewCredentials}
+                canGenerateCredentials={canGenerateCredentials}
+                canResetCredentials={canResetCredentials}
+                disabled={isSaving}
+                onCredentialsUpdated={(updatedCustomer) => {
+                  setCustomerSnapshot(updatedCustomer)
+                  onCredentialsUpdated?.(updatedCustomer)
+                }}
+              />
+            ) : null}
+          </div>
+        )}
 
         <div className="flex items-center justify-end gap-2.5 border-t border-[#E5E7EB] pt-4">
           <button

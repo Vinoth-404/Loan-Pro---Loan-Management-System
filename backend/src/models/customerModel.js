@@ -4,8 +4,29 @@ const {
   decryptDocumentNumber,
   getDocumentTypeRule,
 } = require('../utils/kycCrypto');
+const { normalizeIndianMobile } = require('../utils/validation');
+
+const BCRYPT_HASH_REGEX = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
+
+function isBcryptHashConfigured(passwordHash) {
+  return BCRYPT_HASH_REGEX.test(String(passwordHash || '').trim());
+}
 
 function mapCustomerSummaryRow(row) {
+  const hasPasswordConfigured = isBcryptHashConfigured(row.password_hash);
+  const hasValidMobile = Boolean(normalizeIndianMobile(row.mobile_number));
+  const hasLoginCredentials = Boolean(
+    row.user_id && hasPasswordConfigured && hasValidMobile
+  );
+  const forcePasswordChange = Boolean(row.force_password_change);
+  const hasPendingTemporaryPassword = Boolean(
+    hasLoginCredentials && forcePasswordChange && row.has_pending_credential
+  );
+  let credentialStatus = 'NOT_CONFIGURED';
+  if (hasLoginCredentials) {
+    credentialStatus = forcePasswordChange ? 'CHANGE_REQUIRED' : 'CONFIGURED';
+  }
+
   return {
     id: row.id,
     userId: row.user_id,
@@ -16,6 +37,12 @@ function mapCustomerSummaryRow(row) {
     email: row.email || '',
     accountStatus: row.account_status,
     kycStatus: row.kyc_status,
+    hasLoginCredentials,
+    hasPasswordConfigured,
+    hasPendingTemporaryPassword,
+    forcePasswordChange,
+    credentialStatus,
+    lastPasswordResetAt: row.last_password_reset_at || null,
     assignedCollectorId: row.assigned_collector_id || null,
     assignedCollectorName: row.collector_name || '',
     assignedCollectorUsername: row.collector_username || '',
@@ -62,6 +89,31 @@ function mapCustomerDetailRow(row) {
   };
 }
 
+const COLLECTOR_CUSTOMER_SCOPE_SQL = `(
+  c.assigned_collector_id = ?
+  OR EXISTS (
+    SELECT 1
+    FROM loans l
+    WHERE l.customer_id = c.id
+      AND l.assigned_collector_id = ?
+  )
+)`;
+
+async function collectorHasCustomerAccess(
+  { customerId, collectorUserId },
+  conn = pool
+) {
+  const [rows] = await conn.query(
+    `SELECT c.id
+     FROM customers c
+     WHERE c.id = ?
+       AND ${COLLECTOR_CUSTOMER_SCOPE_SQL}
+     LIMIT 1`,
+    [customerId, collectorUserId, collectorUserId]
+  );
+  return rows.length > 0;
+}
+
 async function getCustomerSummary(
   { collectorScopeUserId = null } = {},
   conn = pool
@@ -69,8 +121,8 @@ async function getCustomerSummary(
   const params = [];
   let whereSql = "WHERE u.role = 'Customer'";
   if (collectorScopeUserId) {
-    whereSql += ' AND c.assigned_collector_id = ?';
-    params.push(collectorScopeUserId);
+    whereSql += ` AND ${COLLECTOR_CUSTOMER_SCOPE_SQL}`;
+    params.push(collectorScopeUserId, collectorScopeUserId);
   }
 
   const [[row]] = await conn.query(
@@ -116,8 +168,8 @@ async function listCustomers(
   const params = [];
 
   if (collectorScopeUserId) {
-    whereParts.push('c.assigned_collector_id = ?');
-    params.push(collectorScopeUserId);
+    whereParts.push(COLLECTOR_CUSTOMER_SCOPE_SQL);
+    params.push(collectorScopeUserId, collectorScopeUserId);
   }
 
   const trimmedSearch = String(search || '').trim();
@@ -183,11 +235,16 @@ async function listCustomers(
        u.full_name,
        u.username,
        u.mobile_number,
+       u.password_hash,
+       u.force_password_change,
+       u.last_password_reset_at,
        u.status AS account_status,
+       CASE WHEN cpc.id IS NOT NULL THEN 1 ELSE 0 END AS has_pending_credential,
        col.full_name AS collector_name,
        col.username AS collector_username
      FROM customers c
      INNER JOIN users u ON c.user_id = u.id
+     LEFT JOIN customer_pending_credentials cpc ON cpc.customer_id = c.id
      LEFT JOIN users col ON c.assigned_collector_id = col.id
      ${whereSql}
      ORDER BY c.created_at DESC, c.id DESC
@@ -232,8 +289,12 @@ const DETAIL_SELECT_SQL = `
     u.full_name,
     u.username,
     u.mobile_number,
+    u.password_hash,
+    u.force_password_change,
+    u.last_password_reset_at,
     u.status AS account_status,
     u.last_login_at,
+    CASE WHEN cpc.id IS NOT NULL THEN 1 ELSE 0 END AS has_pending_credential,
     col.full_name AS collector_name,
     col.username AS collector_username,
     col.mobile_number AS collector_mobile,
@@ -241,6 +302,7 @@ const DETAIL_SELECT_SQL = `
     uu.full_name AS updated_by_name
   FROM customers c
   INNER JOIN users u ON c.user_id = u.id
+  LEFT JOIN customer_pending_credentials cpc ON cpc.customer_id = c.id
   LEFT JOIN users col ON c.assigned_collector_id = col.id
   LEFT JOIN users cu ON c.created_by = cu.id
   LEFT JOIN users uu ON c.updated_by = uu.id
@@ -260,6 +322,94 @@ async function findCustomerByUserId(userId, conn = pool) {
     [userId]
   );
   return rows[0] ? mapCustomerDetailRow(rows[0]) : null;
+}
+
+async function findCustomerForCredentialLock(customerId, conn) {
+  const [rows] = await conn.query(
+    `SELECT
+       c.id,
+       c.user_id,
+       c.customer_code,
+       u.full_name,
+       u.username,
+       u.mobile_number,
+       u.password_hash,
+       u.role,
+       u.status,
+       u.force_password_change
+     FROM customers c
+     INNER JOIN users u ON c.user_id = u.id
+     WHERE c.id = ? AND u.role = 'Customer'
+     LIMIT 1 FOR UPDATE`,
+    [customerId]
+  );
+  return rows[0] || null;
+}
+
+async function updateCustomerLoginCredentials(
+  { userId, username, mobileNumber, passwordHash, actorUserId },
+  conn = pool
+) {
+  const [result] = await conn.query(
+    `UPDATE users
+     SET username = ?,
+         mobile_number = ?,
+         password_hash = ?,
+         force_password_change = 1,
+         last_password_reset_at = NOW(),
+         last_password_reset_by = ?,
+         token_version = COALESCE(token_version, 0) + 1
+     WHERE id = ? AND role = 'Customer'`,
+    [username, mobileNumber, passwordHash, actorUserId || null, userId]
+  );
+  return result.affectedRows > 0;
+}
+
+async function upsertPendingCredential(
+  { customerId, userId, encryptedPassword, actorUserId },
+  conn = pool
+) {
+  await conn.query(
+    `INSERT INTO customer_pending_credentials (
+       customer_id, user_id, encrypted_password, created_by
+     ) VALUES (?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       encrypted_password = VALUES(encrypted_password),
+       created_by = VALUES(created_by),
+       updated_at = NOW()`,
+    [customerId, userId, encryptedPassword, actorUserId || null]
+  );
+}
+
+async function findPendingCredentialByCustomerId(customerId, conn = pool) {
+  const [rows] = await conn.query(
+    `SELECT
+       c.id AS customer_id,
+       c.user_id,
+       c.customer_code,
+       u.full_name,
+       u.username,
+       u.mobile_number,
+       u.password_hash,
+       u.force_password_change,
+       u.last_password_reset_at,
+       cpc.encrypted_password
+     FROM customers c
+     INNER JOIN users u ON c.user_id = u.id
+     LEFT JOIN customer_pending_credentials cpc ON cpc.customer_id = c.id
+     WHERE c.id = ? AND u.role = 'Customer'
+     LIMIT 1`,
+    [customerId]
+  );
+  return rows[0] || null;
+}
+
+async function deletePendingCredentialByUserId(userId, conn = pool) {
+  const [result] = await conn.query(
+    'DELETE FROM customer_pending_credentials WHERE user_id = ?',
+    [userId]
+  );
+  return result.affectedRows > 0;
 }
 
 async function findDuplicateUserFields(
@@ -526,6 +676,7 @@ async function listKycDocuments(
        d.document_type_id,
        dt.name AS document_type_name,
        dt.code AS document_type_code,
+       dt.is_mandatory AS document_type_is_mandatory,
        d.document_number_encrypted,
        d.document_number_masked,
        d.file_name,
@@ -568,6 +719,7 @@ async function listKycDocuments(
       documentTypeId: row.document_type_id,
       documentTypeName: row.document_type_name,
       documentTypeCode: row.document_type_code,
+      documentTypeIsMandatory: Boolean(row.document_type_is_mandatory),
       documentNumberMasked: masked,
       documentNumber: includeDecrypted && !isAadhaarDoc ? decrypted || masked : masked,
       fileName: row.file_name,
@@ -600,6 +752,77 @@ async function findKycDocumentById(customerId, docId, conn = pool) {
     [customerId, docId]
   );
   return rows[0] || null;
+}
+
+async function findKycDocumentByCustomerAndType(customerId, documentTypeId, conn = pool) {
+  const [rows] = await conn.query(
+    `SELECT *
+     FROM customer_kyc_documents
+     WHERE customer_id = ? AND document_type_id = ?
+     ORDER BY id DESC
+     LIMIT 1`,
+    [customerId, documentTypeId]
+  );
+  return rows[0] || null;
+}
+
+async function replaceKycDocumentFiles(
+  {
+    docId,
+    documentNumberEncrypted = undefined,
+    documentNumberMasked = undefined,
+    fileName,
+    mimeType,
+    fileSize,
+    storageKey,
+    backFileName = null,
+    backMimeType = null,
+    backFileSize = null,
+    backStorageKey = null,
+    actorId,
+  },
+  conn
+) {
+  const setNumberSql =
+    documentNumberEncrypted !== undefined && documentNumberMasked !== undefined
+      ? 'document_number_encrypted = ?, document_number_masked = ?,'
+      : '';
+  const numberParams =
+    documentNumberEncrypted !== undefined && documentNumberMasked !== undefined
+      ? [documentNumberEncrypted, documentNumberMasked]
+      : [];
+
+  await conn.query(
+    `UPDATE customer_kyc_documents
+     SET ${setNumberSql}
+         file_name = ?,
+         mime_type = ?,
+         file_size = ?,
+         storage_key = ?,
+         back_file_name = ?,
+         back_mime_type = ?,
+         back_file_size = ?,
+         back_storage_key = ?,
+         verification_status = 'Pending Verification',
+         rejection_reason = NULL,
+         verified_by = NULL,
+         verified_at = NULL,
+         updated_by = ?
+     WHERE id = ?`,
+    [
+      ...numberParams,
+      fileName,
+      mimeType,
+      fileSize,
+      storageKey,
+      backFileName,
+      backMimeType,
+      backFileSize,
+      backStorageKey,
+      actorId || null,
+      docId,
+    ]
+  );
 }
 
 async function insertKycDocument(
@@ -1424,10 +1647,17 @@ async function listFutureModulePlaceholders(customerId, conn = pool) {
 }
 
 module.exports = {
+  isBcryptHashConfigured,
+  collectorHasCustomerAccess,
   getCustomerSummary,
   listCustomers,
   findCustomerById,
   findCustomerByUserId,
+  findCustomerForCredentialLock,
+  updateCustomerLoginCredentials,
+  upsertPendingCredential,
+  findPendingCredentialByCustomerId,
+  deletePendingCredentialByUserId,
   findDuplicateUserFields,
   usernameExists,
   createCustomerProfile,
@@ -1439,7 +1669,9 @@ module.exports = {
   findDocumentTypeById,
   listKycDocuments,
   findKycDocumentById,
+  findKycDocumentByCustomerAndType,
   insertKycDocument,
+  replaceKycDocumentFiles,
   recordKycHistory,
   listKycHistory,
   updateKycDocumentReview,

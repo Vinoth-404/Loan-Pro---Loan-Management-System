@@ -20,6 +20,7 @@ import {
 import AadhaarKycModal from '../components/customers/AadhaarKycModal'
 import AadhaarKycSection from '../components/customers/AadhaarKycSection'
 import CollectorAssignModal from '../components/customers/CollectorAssignModal'
+import CustomerCredentialsSection from '../components/customers/CustomerCredentialsSection'
 import CustomerFormModal from '../components/customers/CustomerFormModal'
 import KycRejectModal from '../components/customers/KycRejectModal'
 import KycUploadModal from '../components/customers/KycUploadModal'
@@ -34,6 +35,7 @@ import {
   fetchAadhaarKycFileBlob,
   fetchKycDocumentBlob,
   getCustomerProfile,
+  getOwnCustomerProfile,
   purgeAadhaarKycDocuments,
   rejectKycDocument,
   reviewAadhaarKyc,
@@ -47,6 +49,7 @@ import {
   formatLoanDateTime as formatDateTime,
   INR_FORMATTER,
 } from '../utils/loanFormat'
+import { getPortalBasePath } from '../utils/portalPaths'
 
 const PROFILE_TABS = [
   { key: 'personal', label: 'Personal Details' },
@@ -61,7 +64,7 @@ const PROFILE_TABS = [
 function formatFinancialCurrency(value) {
   return value !== null && value !== undefined && Number.isFinite(Number(value))
     ? INR_FORMATTER.format(Number(value))
-    : 'Not Available Yet'
+    : '—'
 }
 
 function DetailItem({ label, value }) {
@@ -147,10 +150,18 @@ function DocumentPreviewDialog({ preview, onClose }) {
   )
 }
 
-export default function CustomerProfilePage() {
+export default function CustomerProfilePage({ selfMode = false }) {
   const { customerId } = useParams()
   const { user } = useAuth()
   const isCollectorUser = user?.role === 'Collector'
+  const isCustomerSelf = Boolean(
+    selfMode || (!customerId && user?.role === 'Customer'),
+  )
+  const visibleTabs = isCustomerSelf
+    ? PROFILE_TABS.filter(
+        (tab) => tab.key !== 'collector' && tab.key !== 'activity',
+      )
+    : PROFILE_TABS
 
   const [activeTab, setActiveTab] = useState('personal')
   const [profileData, setProfileData] = useState(null)
@@ -177,7 +188,11 @@ export default function CustomerProfilePage() {
     let active = true
     const controller = new AbortController()
 
-    getCustomerProfile(customerId, controller.signal)
+    const fetchProfile = isCustomerSelf
+      ? getOwnCustomerProfile(controller.signal)
+      : getCustomerProfile(customerId, controller.signal)
+
+    fetchProfile
       .then((data) => {
         if (!active) return
         setProfileData(data)
@@ -202,7 +217,7 @@ export default function CustomerProfilePage() {
       active = false
       controller.abort()
     }
-  }, [customerId])
+  }, [customerId, isCustomerSelf])
 
   useEffect(() => {
     return () => {
@@ -229,10 +244,16 @@ export default function CustomerProfilePage() {
     canEdit: false,
     canToggleStatus: false,
     canAssignCollector: false,
+    canManageCredentials: false,
+    canViewCredentials: false,
+    canGenerateCredentials: false,
+    canResetCredentials: false,
   }
 
   async function refreshProfile() {
-    const fresh = await getCustomerProfile(customerId)
+    const fresh = isCustomerSelf
+      ? await getOwnCustomerProfile()
+      : await getCustomerProfile(customerId)
     setProfileData(fresh)
   }
 
@@ -410,19 +431,31 @@ export default function CustomerProfilePage() {
 
   return (
     <AdminLayout
-      title={customer ? `${customer.fullName}` : 'Customer Profile'}
+      title={
+        isCustomerSelf
+          ? 'My Profile'
+          : customer
+            ? `${customer.fullName}`
+            : 'Customer Profile'
+      }
     >
       <div className={APP_UI.pageContainer}>
         {/* Back Breadcrumb */}
-        <div>
-          <Link
-            to={isCollectorUser ? '/dashboard/my-customers' : '/dashboard/customers'}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4B5563] hover:text-[#111111]"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            {isCollectorUser ? 'Back to My Customers' : 'Back to Customers'}
-          </Link>
-        </div>
+        {!isCustomerSelf ? (
+          <div>
+            <Link
+              to={
+                isCollectorUser
+                  ? '/dashboard/my-customers'
+                  : `${getPortalBasePath(user?.role)}/customers`
+              }
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4B5563] hover:text-[#111111]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              {isCollectorUser ? 'Back to My Customers' : 'Back to Customers'}
+            </Link>
+          </div>
+        ) : null}
 
         {errorMessage ? (
           <StatusBanner
@@ -486,9 +519,11 @@ export default function CustomerProfilePage() {
                   </h2>
                   <p className="mt-1 text-xs text-[#6B7280]">
                     @{customer.username} &middot; {customer.mobileNumber}
-                    {customer.assignedCollectorName
-                      ? ` · Collector: ${customer.assignedCollectorName}`
-                      : ' · Collector: Unassigned'}
+                    {!isCustomerSelf
+                      ? customer.assignedCollectorName
+                        ? ` · Collector: ${customer.assignedCollectorName}`
+                        : ' · Collector: Unassigned'
+                      : ''}
                   </p>
                 </div>
 
@@ -569,7 +604,7 @@ export default function CustomerProfilePage() {
                       financialSummary?.totalLoans !== null &&
                       financialSummary?.totalLoans !== undefined
                         ? String(financialSummary.totalLoans)
-                        : 'Not Available Yet',
+                        : '—',
                     isUnavailable:
                       financialSummary?.totalLoans === null ||
                       financialSummary?.totalLoans === undefined,
@@ -644,7 +679,7 @@ export default function CustomerProfilePage() {
             {/* Section Tabs */}
             <nav aria-label="Customer profile sections" className="overflow-x-auto">
               <div role="tablist" className="flex min-w-max gap-2">
-                {PROFILE_TABS.map((tab) => {
+                {visibleTabs.map((tab) => {
                   const isSelected = activeTab === tab.key
                   return (
                     <button
@@ -666,53 +701,78 @@ export default function CustomerProfilePage() {
 
             {/* Tab Panels */}
             {activeTab === 'personal' ? (
-              <section className={APP_UI.detailSectionCard}>
-                <h3 className="border-b border-[#E5E7EB] pb-3 text-sm font-semibold text-[#111111]">
-                  Personal Details
-                </h3>
-                <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  <DetailItem label="Customer ID" value={customer.customerCode} />
-                  <DetailItem label="Full Name" value={customer.fullName} />
-                  <DetailItem
-                    label="Mobile Number"
-                    value={customer.mobileNumber}
-                  />
-                  <DetailItem
-                    label="Username"
-                    value={`@${customer.username}`}
-                  />
-                  <DetailItem label="Email" value={customer.email} />
-                  <DetailItem
-                    label="Date of Birth"
-                    value={customer.dateOfBirth}
-                  />
-                  <DetailItem label="Gender" value={customer.gender} />
-                  <DetailItem
-                    label="Registered On"
-                    value={formatDateTime(customer.createdAt)}
-                  />
-                  <DetailItem
-                    label="Last Login"
-                    value={formatDateTime(customer.lastLoginAt)}
-                  />
-                </dl>
+              <div className="flex flex-col gap-5">
+                <section className={APP_UI.detailSectionCard}>
+                  <h3 className="border-b border-[#E5E7EB] pb-3 text-sm font-semibold text-[#111111]">
+                    Personal Details
+                  </h3>
+                  <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <DetailItem label="Customer ID" value={customer.customerCode} />
+                    <DetailItem label="Full Name" value={customer.fullName} />
+                    <DetailItem
+                      label="Mobile Number"
+                      value={customer.mobileNumber}
+                    />
+                    <DetailItem
+                      label="Username"
+                      value={`@${customer.username}`}
+                    />
+                    <DetailItem label="Email" value={customer.email} />
+                    <DetailItem
+                      label="Date of Birth"
+                      value={customer.dateOfBirth}
+                    />
+                    <DetailItem label="Gender" value={customer.gender} />
+                    <DetailItem
+                      label="Registered On"
+                      value={formatDateTime(customer.createdAt)}
+                    />
+                    <DetailItem
+                      label="Last Login"
+                      value={formatDateTime(customer.lastLoginAt)}
+                    />
+                  </dl>
 
-                <h3 className="mt-6 border-b border-[#E5E7EB] pb-3 text-sm font-semibold text-[#111111]">
-                  Address Details
-                </h3>
-                <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  <DetailItem label="Door Number" value={customer.doorNumber} />
-                  <DetailItem label="Street" value={customer.street} />
-                  <DetailItem
-                    label="Area / Village"
-                    value={customer.areaVillage}
+                  <h3 className="mt-6 border-b border-[#E5E7EB] pb-3 text-sm font-semibold text-[#111111]">
+                    Address Details
+                  </h3>
+                  <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <DetailItem label="Door Number" value={customer.doorNumber} />
+                    <DetailItem label="Street" value={customer.street} />
+                    <DetailItem
+                      label="Area / Village"
+                      value={customer.areaVillage}
+                    />
+                    <DetailItem label="City" value={customer.city} />
+                    <DetailItem label="District" value={customer.district} />
+                    <DetailItem label="State" value={customer.state} />
+                    <DetailItem label="PIN Code" value={customer.pinCode} />
+                  </dl>
+                </section>
+
+                {(user?.role === 'Admin' || user?.role === 'Manager') &&
+                (actorPermissions.canViewCredentials ||
+                  actorPermissions.canGenerateCredentials ||
+                  actorPermissions.canResetCredentials) ? (
+                  <CustomerCredentialsSection
+                    customer={customer}
+                    canViewCredentials={Boolean(
+                      actorPermissions.canViewCredentials,
+                    )}
+                    canGenerateCredentials={Boolean(
+                      actorPermissions.canGenerateCredentials,
+                    )}
+                    canResetCredentials={Boolean(
+                      actorPermissions.canResetCredentials,
+                    )}
+                    onCredentialsUpdated={(updatedCustomer) =>
+                      setProfileData((prev) =>
+                        prev ? { ...prev, customer: updatedCustomer } : prev,
+                      )
+                    }
                   />
-                  <DetailItem label="City" value={customer.city} />
-                  <DetailItem label="District" value={customer.district} />
-                  <DetailItem label="State" value={customer.state} />
-                  <DetailItem label="PIN Code" value={customer.pinCode} />
-                </dl>
-              </section>
+                ) : null}
+              </div>
             ) : null}
 
             {activeTab === 'kyc' ? (
@@ -741,7 +801,8 @@ export default function CustomerProfilePage() {
                       KYC Documents
                     </h3>
 
-                    {actorPermissions.canCreate ? (
+                    {actorPermissions.canUploadKyc &&
+                    customer?.kycStatus !== 'Verified' ? (
                       <button
                         type="button"
                         onClick={() =>
@@ -881,7 +942,7 @@ export default function CustomerProfilePage() {
                                       </button>
                                     ) : null}
 
-                                    {actorPermissions.canEdit &&
+                                    {actorPermissions.canVerifyKyc &&
                                     doc.verificationStatus !== 'Verified' &&
                                     !(
                                       isAadhaarDoc &&
@@ -901,7 +962,7 @@ export default function CustomerProfilePage() {
                                       </button>
                                     ) : null}
 
-                                    {actorPermissions.canEdit &&
+                                    {actorPermissions.canVerifyKyc &&
                                     doc.verificationStatus !== 'Rejected' ? (
                                       <button
                                         type="button"
@@ -1055,11 +1116,7 @@ export default function CustomerProfilePage() {
                           <td colSpan={11} className="p-0">
                             <AppEmptyState
                               icon={Wallet}
-                              message={
-                                !financialSummary?.loansAvailable
-                                  ? 'Not Available Yet'
-                                  : 'No loans found'
-                              }
+                              message="No loans found"
                             />
                           </td>
                         </tr>
@@ -1119,7 +1176,7 @@ export default function CustomerProfilePage() {
                             <td className={APP_UI.tableCellActions}>
                               {loan.id ? (
                                 <Link
-                                  to={`/dashboard/loans/${loan.id}`}
+                                  to={`${getPortalBasePath(user?.role)}/loans/${loan.id}`}
                                   className={APP_UI.rowBtn}
                                 >
                                   View Loan
@@ -1190,11 +1247,7 @@ export default function CustomerProfilePage() {
                           <td colSpan={8} className="p-0">
                             <AppEmptyState
                               icon={CalendarCheck}
-                              message={
-                                !financialSummary?.collectionsAvailable
-                                  ? 'Not Available Yet'
-                                  : 'No repayments found'
-                              }
+                              message="No repayments found"
                             />
                           </td>
                         </tr>
@@ -1286,11 +1339,7 @@ export default function CustomerProfilePage() {
                           <td colSpan={4} className="p-0">
                             <AppEmptyState
                               icon={ShieldCheck}
-                              message={
-                                !financialSummary?.collateralsAvailable
-                                  ? 'Not Available Yet'
-                                  : 'No collateral records found'
-                              }
+                              message="No collateral records found"
                             />
                           </td>
                         </tr>
@@ -1326,7 +1375,7 @@ export default function CustomerProfilePage() {
               </section>
             ) : null}
 
-            {activeTab === 'collector' ? (
+            {!isCustomerSelf && activeTab === 'collector' ? (
               <section className={APP_UI.sectionCard}>
                 <div className={APP_UI.sectionCardHeader}>
                   <h3 className="text-sm font-semibold text-[#111111]">
@@ -1425,7 +1474,7 @@ export default function CustomerProfilePage() {
               </section>
             ) : null}
 
-            {activeTab === 'activity' ? (
+            {!isCustomerSelf && activeTab === 'activity' ? (
               <section className={APP_UI.sectionCard}>
                 <div className={APP_UI.sectionCardHeader}>
                   <div className="flex items-center gap-2">
@@ -1444,7 +1493,6 @@ export default function CustomerProfilePage() {
                     <thead>
                       <tr className={APP_UI.tableHeadRow}>
                         <th className={APP_UI.tableHeadCell}>Timestamp</th>
-                        <th className={APP_UI.tableHeadCell}>Event</th>
                         <th className={APP_UI.tableHeadCell}>Actor</th>
                         <th className={APP_UI.tableHeadCell}>Summary</th>
                       </tr>
@@ -1452,7 +1500,7 @@ export default function CustomerProfilePage() {
                     <tbody className={APP_UI.tableBody}>
                       {auditLogs.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="p-0">
+                          <td colSpan={3} className="p-0">
                             <AppEmptyState
                               icon={History}
                               message="No account activity recorded yet."
@@ -1464,9 +1512,6 @@ export default function CustomerProfilePage() {
                           <tr key={entry.id} className={APP_UI.tableBodyRow}>
                             <td className={APP_UI.tableCell}>
                               {formatDateTime(entry.createdAt)}
-                            </td>
-                            <td className="truncate px-4 py-3 font-mono text-[11px] text-[#4B5563]">
-                              {entry.eventType}
                             </td>
                             <td className={APP_UI.tableCell}>
                               {entry.actorName}
@@ -1486,24 +1531,59 @@ export default function CustomerProfilePage() {
         )}
       </div>
 
-      <CustomerFormModal
-        key={`profile-edit-${customer?.id || 'none'}-${editModalSeq.seq}`}
-        isOpen={editModalSeq.open}
-        mode="edit"
-        initialCustomer={customer}
-        collectors={collectors}
-        canAssignCollector={Boolean(actorPermissions.canAssignCollector)}
-        onClose={() => setEditModalSeq((prev) => ({ ...prev, open: false }))}
-        onSave={handleSaveEdit}
-      />
+      {!isCustomerSelf ? (
+        <>
+          <CustomerFormModal
+            key={`profile-edit-${customer?.id || 'none'}-${editModalSeq.seq}`}
+            isOpen={editModalSeq.open}
+            mode="edit"
+            initialCustomer={customer}
+            documentTypes={documentTypes}
+            collectors={collectors}
+            canAssignCollector={Boolean(actorPermissions.canAssignCollector)}
+            actorPermissions={actorPermissions}
+            onClose={() =>
+              setEditModalSeq((prev) => ({ ...prev, open: false }))
+            }
+            onSave={handleSaveEdit}
+            onKycUpdated={(fresh) => setProfileData(fresh)}
+            onCredentialsUpdated={(updatedCustomer) =>
+              setProfileData((prev) =>
+                prev ? { ...prev, customer: updatedCustomer } : prev,
+              )
+            }
+          />
 
-      <KycUploadModal
-        key={`kyc-upload-${uploadModalSeq.seq}`}
-        isOpen={uploadModalSeq.open}
-        documentTypes={documentTypes}
-        onClose={() => setUploadModalSeq((prev) => ({ ...prev, open: false }))}
-        onUpload={handleUploadKyc}
-      />
+          <KycUploadModal
+            key={`kyc-upload-${uploadModalSeq.seq}`}
+            isOpen={uploadModalSeq.open}
+            documentTypes={documentTypes}
+            onClose={() =>
+              setUploadModalSeq((prev) => ({ ...prev, open: false }))
+            }
+            onUpload={handleUploadKyc}
+          />
+
+          <KycRejectModal
+            key={`kyc-reject-${rejectModal.doc?.id || 'none'}-${rejectModal.seq}`}
+            isOpen={rejectModal.open}
+            documentItem={rejectModal.doc}
+            onClose={() => setRejectModal((prev) => ({ ...prev, open: false }))}
+            onReject={handleRejectKyc}
+          />
+
+          <CollectorAssignModal
+            key={`collector-assign-${customer?.id || 'none'}-${assignModalSeq.seq}`}
+            isOpen={assignModalSeq.open}
+            customer={customer}
+            collectors={collectors}
+            onClose={() =>
+              setAssignModalSeq((prev) => ({ ...prev, open: false }))
+            }
+            onAssign={handleAssignCollector}
+          />
+        </>
+      ) : null}
 
       <AadhaarKycModal
         key={`aadhaar-kyc-${aadhaarModalSeq.seq}`}
@@ -1513,23 +1593,6 @@ export default function CustomerProfilePage() {
           setAadhaarModalSeq((prev) => ({ ...prev, open: false }))
         }
         onSubmit={handleSubmitAadhaarKyc}
-      />
-
-      <KycRejectModal
-        key={`kyc-reject-${rejectModal.doc?.id || 'none'}-${rejectModal.seq}`}
-        isOpen={rejectModal.open}
-        documentItem={rejectModal.doc}
-        onClose={() => setRejectModal((prev) => ({ ...prev, open: false }))}
-        onReject={handleRejectKyc}
-      />
-
-      <CollectorAssignModal
-        key={`collector-assign-${customer?.id || 'none'}-${assignModalSeq.seq}`}
-        isOpen={assignModalSeq.open}
-        customer={customer}
-        collectors={collectors}
-        onClose={() => setAssignModalSeq((prev) => ({ ...prev, open: false }))}
-        onAssign={handleAssignCollector}
       />
 
       <DocumentPreviewDialog preview={previewDoc} onClose={closePreview} />
