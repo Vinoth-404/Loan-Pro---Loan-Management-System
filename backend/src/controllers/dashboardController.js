@@ -1,7 +1,7 @@
 const dashboardService = require('../services/dashboardService');
 
-async function getOverview(_req, res) {
-  const data = await dashboardService.getAdminDashboardSummary();
+async function getOverview(req, res) {
+  const data = await dashboardService.getAdminDashboardSummary({ auth: req.auth });
   res.status(200).json(data);
 }
 
