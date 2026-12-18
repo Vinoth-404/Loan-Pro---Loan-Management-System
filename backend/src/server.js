@@ -1,5 +1,10 @@
 const env = require('./config/env');
 const {
+  resolveDevWorkspaceProfile,
+  checkPortInUse,
+  logBackendStartupBanner,
+} = require('./config/devWorkspace');
+const {
   verifyDatabaseConnection,
   closeDatabasePool,
 } = require('./config/db');
@@ -7,6 +12,28 @@ const { initializeDatabaseSchema } = require('./config/schema');
 const app = require('./app');
 
 async function startServer() {
+  let listenPort = env.port;
+  let workspaceProfile = null;
+
+  if (env.nodeEnv !== 'production') {
+    workspaceProfile = resolveDevWorkspaceProfile({
+      configuredPort: env.port,
+      configuredCorsOrigin: env.corsOrigin,
+    });
+    listenPort = workspaceProfile.backendPort;
+    logBackendStartupBanner(workspaceProfile, env.nodeEnv);
+
+    const portInUse = await checkPortInUse(listenPort);
+    if (portInUse) {
+      console.error(
+        `[PORT CONFLICT] Backend port ${listenPort} for ${workspaceProfile.label} is already in use. Stop the conflicting process before starting this server.`
+      );
+      process.exit(1);
+    }
+
+    app.set('devWorkspace', workspaceProfile);
+  }
+
   const schemaResult = await initializeDatabaseSchema();
   if (!schemaResult.initialized) {
     console.error(
@@ -14,10 +41,20 @@ async function startServer() {
     );
   }
 
-  const server = app.listen(env.port, () => {
+  const server = app.listen(listenPort, () => {
     console.log(
-      `Loan Pro backend server running on http://localhost:${env.port} (${env.nodeEnv})`
+      `Loan Pro backend server running on http://localhost:${listenPort} (${env.nodeEnv})`
     );
+  });
+
+  server.on('error', (error) => {
+    if (error && error.code === 'EADDRINUSE') {
+      console.error(
+        `[PORT CONFLICT] Backend port ${listenPort} is already in use.`
+      );
+      process.exit(1);
+    }
+    throw error;
   });
 
   const dbStatus = await verifyDatabaseConnection();

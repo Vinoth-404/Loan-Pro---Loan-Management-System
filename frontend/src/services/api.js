@@ -1,6 +1,8 @@
 import axios from 'axios'
+import { getDevWorkspaceConfig } from '../utils/devWorkspace.js'
 
 const SESSION_HINT_KEY = 'lpm_has_session'
+const devWorkspace = getDevWorkspaceConfig()
 
 let accessToken = null
 let refreshPromise = null
@@ -65,6 +67,9 @@ export function extractApiError(
     return error.response.data.message
   }
   if (error?.code === 'ERR_NETWORK') {
+    if (import.meta.env?.DEV && devWorkspace) {
+      return `Unable to reach the ${devWorkspace.role} backend (${devWorkspace.apiBaseUrl}). Please ensure the ${devWorkspace.role} backend server is running on port ${devWorkspace.backendPort}.`
+    }
     return 'Unable to reach the server. Please check if the backend is running.'
   }
   return fallbackMessage
@@ -87,8 +92,15 @@ function hasAuthHeader(headers) {
   return Boolean(headers.Authorization || headers.authorization)
 }
 
+const resolvedApiBaseUrl =
+  import.meta.env?.DEV && devWorkspace
+    ? devWorkspace.apiBaseUrl
+    : import.meta.env?.VITE_API_BASE_URL ||
+      import.meta.env?.VITE_API_URL ||
+      'http://localhost:5000/api'
+
 const api = axios.create({
-  baseURL: import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000/api',
+  baseURL: resolvedApiBaseUrl,
   timeout: 10000,
   withCredentials: true,
   headers: {
@@ -126,6 +138,21 @@ export async function performTokenRefresh() {
 }
 
 api.interceptors.request.use((config) => {
+  if (import.meta.env?.DEV && devWorkspace) {
+    const targetUrl = String(config.baseURL || '')
+    if (!targetUrl.includes(`:${devWorkspace.backendPort}`)) {
+      return Promise.reject(
+        new Error(
+          `Workspace isolation blocked request to mismatched backend (${targetUrl}); expected port ${devWorkspace.backendPort}.`
+        )
+      )
+    }
+    if (typeof config.headers?.set === 'function') {
+      config.headers.set('X-LoanPro-Workspace', devWorkspace.role)
+    } else if (config.headers) {
+      config.headers['X-LoanPro-Workspace'] = devWorkspace.role
+    }
+  }
   if (accessToken && !hasAuthHeader(config.headers)) {
     setAuthHeader(config.headers, accessToken)
   }
