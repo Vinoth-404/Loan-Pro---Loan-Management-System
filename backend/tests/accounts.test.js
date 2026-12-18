@@ -260,7 +260,7 @@ test('1. Integrates deposits, loan disbursement + processing fees, collections p
 
   const custHash = await bcrypt.hash('Strong@123', 10);
   await dbConn.query(
-    `UPDATE users SET password_hash = ? WHERE username = 'acc_cust_arvind'`,
+    `UPDATE users SET password_hash = ?, force_password_change = 0 WHERE username = 'acc_cust_arvind'`,
     [custHash]
   );
   customerToken = (await loginAs('acc_cust_arvind')).token;

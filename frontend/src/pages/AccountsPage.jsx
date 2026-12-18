@@ -28,6 +28,7 @@ import {
   AccountsPagination,
   AccountsTransactionTable,
 } from '../components/accounts/AccountsShared'
+import { useAuth } from '../hooks/useAuth'
 import { extractApiError } from '../services/api'
 import {
   createFinancialAccount,
@@ -42,6 +43,7 @@ import {
   withdrawFromAccount,
 } from '../services/accountService'
 import { INR_FORMATTER } from '../utils/loanFormat'
+import { getPortalBasePath } from '../utils/portalPaths'
 
 const SECTION_TITLES = {
   transactions: 'Transactions',
@@ -102,6 +104,8 @@ function ProfitLossBreakdownCard({ title, items, emptyMessage }) {
 }
 
 export default function AccountsPage({ sectionOverride = null }) {
+  const { user } = useAuth()
+  const basePath = getPortalBasePath(user?.role)
   const { section } = useParams()
   const resolved = sectionOverride || section
   const activeSection = SECTION_TITLES[resolved] ? resolved : 'transactions'
@@ -423,7 +427,7 @@ export default function AccountsPage({ sectionOverride = null }) {
 
       {activeSection === 'profit-loss' ? (
         <Link
-          to="/dashboard/accounts/transactions"
+          to={`${basePath}/accounts/transactions`}
           className={ACCOUNTS_UI.pageBtnSecondary}
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
