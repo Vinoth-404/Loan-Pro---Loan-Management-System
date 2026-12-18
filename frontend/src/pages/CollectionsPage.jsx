@@ -36,6 +36,7 @@ import {
   getScheduleStatusBadgeClass,
   INR_FORMATTER,
 } from '../utils/loanFormat'
+import { getPortalBasePath } from '../utils/portalPaths'
 
 const FREQUENCY_TABS = [
   {
@@ -98,7 +99,9 @@ function SummaryCard({ label, value }) {
 export default function CollectionsPage() {
   const { user } = useAuth()
   const isStaff = user?.role !== 'Customer'
+  const isCollectorUser = user?.role === 'Collector'
   const isAdmin = user?.role === 'Admin'
+  const basePath = getPortalBasePath(user?.role)
 
   const [activeFrequency, setActiveFrequency] = useState('DAILY')
   const [filtersByTab, setFiltersByTab] = useState({
@@ -511,23 +514,25 @@ export default function CollectionsPage() {
               ))}
             </select>
 
-            <select
-              id="collection-collector-filter"
-              aria-label="Filter by assigned collector"
-              value={currentFilters.collector}
-              onChange={(e) =>
-                updateCurrentTabFilter({ collector: e.target.value, page: 1 })
-              }
-              className={APP_UI.filterSelectAuto}
-            >
-              <option value="all">All Collectors</option>
-              <option value="unassigned">Unassigned</option>
-              {(metadata.collectors || []).map((col) => (
-                <option key={col.id} value={col.id}>
-                  {col.fullName}
-                </option>
-              ))}
-            </select>
+            {!isCollectorUser ? (
+              <select
+                id="collection-collector-filter"
+                aria-label="Filter by assigned collector"
+                value={currentFilters.collector}
+                onChange={(e) =>
+                  updateCurrentTabFilter({ collector: e.target.value, page: 1 })
+                }
+                className={APP_UI.filterSelectAuto}
+              >
+                <option value="all">All Collectors</option>
+                <option value="unassigned">Unassigned</option>
+                {(metadata.collectors || []).map((col) => (
+                  <option key={col.id} value={col.id}>
+                    {col.fullName}
+                  </option>
+                ))}
+              </select>
+            ) : null}
 
             {hasFilters ? (
               <button
@@ -597,7 +602,7 @@ export default function CollectionsPage() {
                       </td>
                       <td className="truncate px-4 py-3 font-mono font-medium text-[#111111]">
                         <Link
-                          to={`/dashboard/loans/${row.loanId}`}
+                          to={`${basePath}/loans/${row.loanId}`}
                           className="underline decoration-[#D1D5DB] underline-offset-2 hover:decoration-[#111111]"
                         >
                           {row.loanCode}
@@ -828,7 +833,7 @@ export default function CollectionsPage() {
                       </td>
                       <td className="truncate px-4 py-3 font-mono font-medium text-[#111111]">
                         <Link
-                          to={`/dashboard/loans/${item.loanId}`}
+                          to={`${basePath}/loans/${item.loanId}`}
                           className="underline decoration-[#D1D5DB] underline-offset-2 hover:decoration-[#111111]"
                         >
                           {item.loanCode}

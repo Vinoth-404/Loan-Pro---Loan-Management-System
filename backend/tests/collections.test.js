@@ -355,7 +355,10 @@ test('1. Records partial & full payments accurately, updates dashboard/loan/cust
 
   // Reset customer password cleanly so customer RBAC test can log in later
   const custHash = await bcrypt.hash('Strong@123', 10);
-  await dbConn.query(`UPDATE users SET password_hash = ? WHERE username = 'cust_karthik'`, [custHash]);
+  await dbConn.query(
+    `UPDATE users SET password_hash = ?, force_password_change = 0 WHERE username = 'cust_karthik'`,
+    [custHash]
+  );
   customerToken = (await loginAs('cust_karthik')).token;
 
   const inst1 = schedule[0];
