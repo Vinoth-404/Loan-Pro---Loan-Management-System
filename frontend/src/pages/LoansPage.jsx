@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import AdminLayout from '../components/dashboard/AdminLayout'
+import CustomerLoansView from '../components/loans/CustomerLoansView'
 import LoanFormModal from '../components/loans/LoanFormModal'
 import { AppEmptyState, AppLoadingState } from '../components/ui/DataStates'
 import { APP_UI } from '../components/ui/layoutTokens'
@@ -22,8 +23,9 @@ import {
   INR_FORMATTER,
   LOAN_STATUS_OPTIONS,
 } from '../utils/loanFormat'
+import { getPortalBasePath, hasUserPermission } from '../utils/portalPaths'
 
-export default function LoansPage() {
+function StaffLoansPage() {
   const navigate = useNavigate()
   const { user } = useAuth()
 
@@ -151,7 +153,10 @@ export default function LoansPage() {
     statusFilter !== 'all' ||
     collectorFilter !== 'all'
 
-  const canCreateLoan = user?.role !== 'Customer'
+  const canCreateLoan =
+    user?.role === 'Admin' || hasUserPermission(user, 'loans.create')
+  const isCollectorUser = user?.role === 'Collector'
+  const basePath = getPortalBasePath(user?.role)
 
   return (
     <AdminLayout title="Loans">
@@ -253,23 +258,25 @@ export default function LoansPage() {
               ))}
             </select>
 
-            <select
-              aria-label="Filter by Assigned Collector"
-              value={collectorFilter}
-              onChange={(e) => {
-                setCollectorFilter(e.target.value)
-                setPage(1)
-              }}
-              className={APP_UI.filterSelectAuto}
-            >
-              <option value="all">All Collectors</option>
-              <option value="unassigned">Unassigned</option>
-              {(metadata.collectors || []).map((col) => (
-                <option key={col.id} value={col.id}>
-                  {col.fullName}
-                </option>
-              ))}
-            </select>
+            {!isCollectorUser ? (
+              <select
+                aria-label="Filter by Assigned Collector"
+                value={collectorFilter}
+                onChange={(e) => {
+                  setCollectorFilter(e.target.value)
+                  setPage(1)
+                }}
+                className={APP_UI.filterSelectAuto}
+              >
+                <option value="all">All Collectors</option>
+                <option value="unassigned">Unassigned</option>
+                {(metadata.collectors || []).map((col) => (
+                  <option key={col.id} value={col.id}>
+                    {col.fullName}
+                  </option>
+                ))}
+              </select>
+            ) : null}
 
             {hasActiveFilters ? (
               <button
@@ -351,7 +358,7 @@ export default function LoansPage() {
                       <td className={APP_UI.tableCellActions}>
                         <button
                           type="button"
-                          onClick={() => navigate(`/dashboard/loans/${loan.id}`)}
+                          onClick={() => navigate(`${basePath}/loans/${loan.id}`)}
                           className={APP_UI.rowBtn}
                         >
                           <Eye className="h-3.5 w-3.5" aria-hidden="true" />
@@ -425,4 +432,12 @@ export default function LoansPage() {
       ) : null}
     </AdminLayout>
   )
+}
+
+export default function LoansPage() {
+  const { user } = useAuth()
+  if (user?.role === 'Customer') {
+    return <CustomerLoansView />
+  }
+  return <StaffLoansPage />
 }

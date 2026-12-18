@@ -60,6 +60,7 @@ import {
   getScheduleStatusBadgeClass,
   INR_FORMATTER,
 } from '../utils/loanFormat'
+import { getPortalBasePath, hasUserPermission } from '../utils/portalPaths'
 
 function DetailItem({ label, value }) {
   return (
@@ -81,6 +82,7 @@ function DetailItem({ label, value }) {
 export default function LoanDetailsPage() {
   const { loanId } = useParams()
   const { user } = useAuth()
+  const basePath = getPortalBasePath(user?.role)
 
   const [detail, setDetail] = useState(null)
   const [metadata, setMetadata] = useState(null)
@@ -153,6 +155,11 @@ export default function LoanDetailsPage() {
   const auditLogs = detail?.auditLogs || []
 
   const isStaff = user?.role !== 'Customer'
+  const canCreateLoans = hasUserPermission(user, 'loans.create')
+  const canEditLoans = hasUserPermission(user, 'loans.edit')
+  const canCancelLoans = hasUserPermission(user, 'loans.toggle_status')
+  const canRecordCollection =
+    isStaff && hasUserPermission(user, 'collections.create')
   const isCreator = Boolean(loan && user && Number(loan.createdById) === Number(user.id))
 
   const runDirectAction = async (fn, successTitle) => {
@@ -218,7 +225,7 @@ export default function LoanDetailsPage() {
       <div className={APP_UI.pageContainer}>
         <div>
           <Link
-            to="/dashboard/loans"
+            to={`${basePath}/loans`}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4B5563] hover:text-[#111111]"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -313,34 +320,38 @@ export default function LoanDetailsPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     {loan.status === 'Draft' ? (
                       <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditSeq((p) => ({ open: true, seq: p.seq + 1 }))
-                          }
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#111111] hover:border-[#111111]"
-                        >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                          Edit Draft
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() =>
-                            runDirectAction(
-                              () => submitLoan(loan.id),
-                              'Submitted for approval',
-                            )
-                          }
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#111111] px-3.5 text-xs font-medium text-white hover:bg-[#262626] disabled:opacity-50"
-                        >
-                          <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                          Submit for Approval
-                        </button>
+                        {canEditLoans ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditSeq((p) => ({ open: true, seq: p.seq + 1 }))
+                            }
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#111111] hover:border-[#111111]"
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            Edit Draft
+                          </button>
+                        ) : null}
+                        {canCreateLoans ? (
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() =>
+                              runDirectAction(
+                                () => submitLoan(loan.id),
+                                'Submitted for approval',
+                              )
+                            }
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#111111] px-3.5 text-xs font-medium text-white hover:bg-[#262626] disabled:opacity-50"
+                          >
+                            <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                            Submit for Approval
+                          </button>
+                        ) : null}
                       </>
                     ) : null}
 
-                    {loan.status === 'Pending Approval' ? (
+                    {loan.status === 'Pending Approval' && canEditLoans ? (
                       <>
                         <button
                           type="button"
@@ -380,7 +391,7 @@ export default function LoanDetailsPage() {
                       </>
                     ) : null}
 
-                    {loan.status === 'Approved' ? (
+                    {loan.status === 'Approved' && canEditLoans ? (
                       <button
                         type="button"
                         disabled={busyAction}
@@ -400,7 +411,7 @@ export default function LoanDetailsPage() {
                       </button>
                     ) : null}
 
-                    {loan.status === 'Disbursement Pending' ? (
+                    {loan.status === 'Disbursement Pending' && canEditLoans ? (
                       <button
                         type="button"
                         disabled={busyAction}
@@ -417,7 +428,7 @@ export default function LoanDetailsPage() {
                       </button>
                     ) : null}
 
-                    {loan.status === 'Disbursed' ? (
+                    {loan.status === 'Disbursed' && canEditLoans ? (
                       <button
                         type="button"
                         disabled={busyAction}
@@ -437,7 +448,8 @@ export default function LoanDetailsPage() {
                       </button>
                     ) : null}
 
-                    {[
+                    {canCancelLoans &&
+                    [
                       'Draft',
                       'Pending Approval',
                       'Approved',
@@ -495,7 +507,7 @@ export default function LoanDetailsPage() {
                 </div>
                 {isStaff ? (
                   <Link
-                    to={`/dashboard/customers/${loan.customerId}`}
+                    to={`${basePath}/customers/${loan.customerId}`}
                     className="text-xs font-medium text-[#111111] underline"
                   >
                     View Customer Profile
@@ -650,7 +662,7 @@ export default function LoanDetailsPage() {
                         Remaining Amount
                       </th>
                       <th className={APP_UI.tableHeadCell}>Status</th>
-                      {isStaff && loan.status === 'Active' ? (
+                      {canRecordCollection && loan.status === 'Active' ? (
                         <th className={APP_UI.tableHeadCellRight}>Actions</th>
                       ) : null}
                     </tr>
@@ -688,7 +700,7 @@ export default function LoanDetailsPage() {
                             {row.status}
                           </span>
                         </td>
-                        {isStaff && loan.status === 'Active' ? (
+                        {canRecordCollection && loan.status === 'Active' ? (
                           <td className={APP_UI.tableCellActions}>
                             {row.remainingAmount > 0 ? (
                               <button
@@ -724,9 +736,6 @@ export default function LoanDetailsPage() {
                 <h3 className="text-sm font-semibold text-[#111111]">
                   Guarantor Details
                 </h3>
-                <span className="text-xs uppercase text-[#6B7280]">
-                  Policy: {loan.guarantorModeSnapshot}
-                </span>
               </div>
 
               {guarantors.length === 0 ? (
@@ -787,7 +796,7 @@ export default function LoanDetailsPage() {
                 <h3 className="text-sm font-semibold text-[#111111]">
                   Collateral / Security ({collaterals.length})
                 </h3>
-                {isStaff ? (
+                {canCreateLoans ? (
                   <button
                     type="button"
                     onClick={() =>
@@ -813,7 +822,7 @@ export default function LoanDetailsPage() {
                       <th className={APP_UI.tableHeadCell}>
                         Verification Status
                       </th>
-                      {isStaff ? (
+                      {canEditLoans ? (
                         <th className={APP_UI.tableHeadCellRight}>Actions</th>
                       ) : null}
                     </tr>
@@ -821,7 +830,7 @@ export default function LoanDetailsPage() {
                   <tbody className={APP_UI.tableBody}>
                     {collaterals.length === 0 ? (
                       <tr>
-                        <td colSpan={isStaff ? 5 : 4} className="p-0">
+                        <td colSpan={canEditLoans ? 5 : 4} className="p-0">
                           <AppEmptyState
                             icon={ShieldCheck}
                             message="No collateral records attached to this loan."
@@ -859,7 +868,7 @@ export default function LoanDetailsPage() {
                               {col.verificationStatus}
                             </span>
                           </td>
-                          {isStaff ? (
+                          {canEditLoans ? (
                             <td className={APP_UI.tableCellActions}>
                               {col.verificationStatus !== 'Verified' ? (
                                 <button

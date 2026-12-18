@@ -5,7 +5,6 @@ import {
   Calendar,
   Loader2,
   Plus,
-  Search,
   Trash2,
   X,
 } from 'lucide-react'
@@ -148,7 +147,6 @@ export default function LoanFormModal({
   const [form, setForm] = useState(() =>
     createInitialFormState(metadata, existingLoan),
   )
-  const [customerSearch, setCustomerSearch] = useState('')
   const [customerOptions, setCustomerOptions] = useState([])
   const [selectedCustomer, setSelectedCustomer] = useState(
     existingLoan?.loan
@@ -162,7 +160,7 @@ export default function LoanFormModal({
         }
       : null,
   )
-  const [isSearchingCustomers, setIsSearchingCustomers] = useState(false)
+  const [isLoadingCustomers, setIsLoadingCustomers] = useState(false)
 
   const [preview, setPreview] = useState(null)
   const [previewError, setPreviewError] = useState('')
@@ -285,24 +283,25 @@ export default function LoanFormModal({
     if (!isOpen || isEdit) return undefined
     let active = true
     const controller = new AbortController()
-    const timer = setTimeout(() => {
-      setIsSearchingCustomers(true)
-      searchLoanCustomers(customerSearch.trim(), controller.signal)
-        .then((items) => {
-          if (active) setCustomerOptions(items)
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (active) setIsSearchingCustomers(false)
-        })
-    }, 200)
+
+    Promise.resolve()
+      .then(() => {
+        if (active) setIsLoadingCustomers(true)
+        return searchLoanCustomers('', controller.signal)
+      })
+      .then((items) => {
+        if (active) setCustomerOptions(items)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsLoadingCustomers(false)
+      })
 
     return () => {
       active = false
-      clearTimeout(timer)
       controller.abort()
     }
-  }, [isOpen, isEdit, customerSearch])
+  }, [isOpen, isEdit])
 
   useEffect(() => {
     if (!isOpen) return undefined
@@ -652,58 +651,40 @@ export default function LoanFormModal({
           </h3>
 
           {!isEdit ? (
-            <div className="mt-4 flex flex-col gap-4">
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
-                  aria-hidden="true"
-                />
-                <input
-                  id="loan-customer-search"
-                  type="search"
-                  aria-label="Search customer"
-                  placeholder="Search..."
-                  value={customerSearch}
-                  onChange={(e) => setCustomerSearch(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-[#E5E7EB] bg-white pl-9 pr-3 text-sm text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="loan-customer-select"
-                  className="mb-1.5 block text-xs font-medium text-[#4B5563]"
-                >
-                  Select Customer *
-                </label>
-                <select
-                  ref={registerField('customerId')}
-                  id="loan-customer-select"
-                  value={form.customerId}
-                  aria-invalid={Boolean(fieldErrors.customerId)}
-                  onChange={(e) => {
-                    const id = e.target.value
-                    updateField('customerId', id)
-                    const found = customerOptions.find(
-                      (c) => String(c.id) === String(id),
-                    )
-                    setSelectedCustomer(found || null)
-                  }}
-                  className={`h-10 w-full rounded-lg border bg-white px-3 text-sm text-[#111111] focus:outline-none ${getBorderClass(Boolean(fieldErrors.customerId))}`}
-                >
-                  <option value="">
-                    {isSearchingCustomers
-                      ? 'Searching customers...'
-                      : 'Select an active customer'}
+            <div className="mt-4">
+              <label
+                htmlFor="loan-customer-select"
+                className="mb-1.5 block text-xs font-medium text-[#4B5563]"
+              >
+                Select Customer *
+              </label>
+              <select
+                ref={registerField('customerId')}
+                id="loan-customer-select"
+                value={form.customerId}
+                aria-invalid={Boolean(fieldErrors.customerId)}
+                onChange={(e) => {
+                  const id = e.target.value
+                  updateField('customerId', id)
+                  const found = customerOptions.find(
+                    (c) => String(c.id) === String(id),
+                  )
+                  setSelectedCustomer(found || null)
+                }}
+                className={`h-10 w-full rounded-lg border bg-white px-3 text-sm text-[#111111] focus:outline-none ${getBorderClass(Boolean(fieldErrors.customerId))}`}
+              >
+                <option value="">
+                  {isLoadingCustomers
+                    ? 'Loading customers...'
+                    : 'Select an active customer'}
+                </option>
+                {customerOptions.map((cust) => (
+                  <option key={cust.id} value={cust.id}>
+                    {cust.customerCode} — {cust.fullName} ({cust.mobileNumber}) — KYC: {cust.kycStatus}
                   </option>
-                  {customerOptions.map((cust) => (
-                    <option key={cust.id} value={cust.id}>
-                      {cust.customerCode} — {cust.fullName} ({cust.mobileNumber}) — KYC: {cust.kycStatus}
-                    </option>
-                  ))}
-                </select>
-                <FieldError message={fieldErrors.customerId} />
-              </div>
+                ))}
+              </select>
+              <FieldError message={fieldErrors.customerId} />
             </div>
           ) : null}
 
