@@ -67,10 +67,42 @@ async function updateStaffStatus(req, res) {
   });
 }
 
+async function ensureTemporaryPassword(req, res) {
+  const data = await staffService.ensureStaffTemporaryPassword({
+    staffId: req.params.id,
+    actorUserId: req.auth.userId,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+
+  res.status(200).json({
+    message: data.generated
+      ? `Temporary password generated for "${data.staff.fullName}".`
+      : `Password is already configured for "${data.staff.fullName}".`,
+    ...data,
+  });
+}
+
+async function resetTemporaryPassword(req, res) {
+  const data = await staffService.resetStaffTemporaryPassword({
+    staffId: req.params.id,
+    actorUserId: req.auth.userId,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+
+  res.status(200).json({
+    message: `New temporary password generated for "${data.staff.fullName}".`,
+    ...data,
+  });
+}
+
 module.exports = {
   listStaff,
   getStaffDetails,
   createStaff,
   updateStaff,
   updateStaffStatus,
+  ensureTemporaryPassword,
+  resetTemporaryPassword,
 };

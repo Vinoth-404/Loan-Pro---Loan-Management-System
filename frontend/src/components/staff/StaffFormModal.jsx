@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
+import { useAuth } from '../../hooks/useAuth'
 import { extractApiError } from '../../services/api'
 import {
   normalizeIndianMobile,
@@ -12,6 +13,7 @@ import { APP_UI } from '../ui/layoutTokens'
 import ModalShell from '../ui/ModalShell'
 import PasswordField from '../ui/PasswordField'
 import StatusBanner from '../ui/StatusBanner'
+import StaffPasswordSection from './StaffPasswordSection'
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
@@ -83,16 +85,29 @@ export default function StaffFormModal({
   assignableRoles = [],
   onClose,
   onSave,
+  onStaffUpdated,
 }) {
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'Admin'
   const nameInputRef = useRef(null)
   const isEdit = mode === 'edit'
 
+  const [staffSnapshot, setStaffSnapshot] = useState(initialStaff)
   const [form, setForm] = useState(() =>
     buildInitialForm(initialStaff, assignableRoles),
   )
   const [errors, setErrors] = useState({})
   const [apiError, setApiError] = useState('')
   const [isSaving, setIsSaving] = useState(false)
+
+  const handlePasswordStaffUpdated = useCallback(
+    (updatedStaff) => {
+      if (!updatedStaff) return
+      setStaffSnapshot(updatedStaff)
+      onStaffUpdated?.(updatedStaff)
+    },
+    [onStaffUpdated],
+  )
 
   useEffect(() => {
     if (!isOpen) return
@@ -324,6 +339,13 @@ export default function StaffFormModal({
               disabled={isSaving}
             />
           </div>
+        ) : isAdmin && staffSnapshot ? (
+          <StaffPasswordSection
+            staff={staffSnapshot}
+            canManagePassword={!staffSnapshot.isPermanentAdmin}
+            disabled={isSaving}
+            onStaffUpdated={handlePasswordStaffUpdated}
+          />
         ) : null}
 
         <div className={APP_UI.modalFooter}>

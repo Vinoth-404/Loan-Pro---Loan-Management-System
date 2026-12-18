@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Loader2, Lock, Pencil, Power, ShieldCheck } from 'lucide-react'
+import { useAuth } from '../../hooks/useAuth'
 import { extractApiError } from '../../services/api'
 import { getStaffDetails } from '../../services/staffService'
 import { AppErrorState, AppLoadingState } from '../ui/DataStates'
@@ -7,6 +8,7 @@ import { APP_UI } from '../ui/layoutTokens'
 import ModalShell from '../ui/ModalShell'
 import StatusBanner from '../ui/StatusBanner'
 import { formatLoanDateTime as formatDateTime } from '../../utils/loanFormat'
+import StaffPasswordSection from './StaffPasswordSection'
 
 export default function StaffDetailModal({
   isOpen,
@@ -15,7 +17,10 @@ export default function StaffDetailModal({
   onClose,
   onEdit,
   onToggleStatus,
+  onStaffUpdated,
 }) {
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'Admin'
   const [detail, setDetail] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -61,6 +66,17 @@ export default function StaffDetailModal({
     }
   }, [isOpen, staffId])
 
+  const handleStaffUpdated = useCallback(
+    (updatedStaff) => {
+      if (!updatedStaff) return
+      setDetail((prev) =>
+        prev ? { ...prev, staff: updatedStaff } : prev,
+      )
+      onStaffUpdated?.(updatedStaff)
+    },
+    [onStaffUpdated],
+  )
+
   if (!isOpen) return null
 
   const staff = detail?.staff
@@ -78,6 +94,8 @@ export default function StaffDetailModal({
     Boolean(actorPermissions.canToggleStatus) &&
     !isPermanentAdmin &&
     !(isSelf && isActive)
+  const canManagePassword =
+    isAdmin && Boolean(actorPermissions.canManagePassword) && !isPermanentAdmin
 
   const permissionsByModule = modules.map((mod) => {
     const modPerms = permissions.filter((p) => p.moduleKey === mod.moduleKey)
@@ -263,6 +281,16 @@ export default function StaffDetailModal({
               </dl>
             </section>
 
+            {/* Password Management (Admin-only controls; read-only status otherwise) */}
+            {isAdmin ? (
+              <StaffPasswordSection
+                staff={staff}
+                canManagePassword={canManagePassword}
+                disabled={isUpdatingStatus}
+                onStaffUpdated={handleStaffUpdated}
+              />
+            ) : null}
+
             {/* Assigned Role Permissions (Read-Only) */}
             <section className={APP_UI.modalSection}>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -275,9 +303,6 @@ export default function StaffDetailModal({
                     Assigned Permissions ({staff.role})
                   </h3>
                 </div>
-                <span className="rounded-full border border-[#E5E7EB] bg-[#FAFAFA] px-2.5 py-0.5 text-[11px] font-medium text-[#4B5563]">
-                  Read-only
-                </span>
               </div>
 
               <div className="divide-y divide-[#E5E7EB] rounded-lg border border-[#E5E7EB]">
