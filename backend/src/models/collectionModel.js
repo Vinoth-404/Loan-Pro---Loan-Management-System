@@ -17,11 +17,22 @@ function computeEffectiveInstallmentStatus({
   amountPaid,
   remainingAmount,
   persistedStatus,
+  lastPaymentDateYmd = null,
   todayYmd,
 }) {
   if (persistedStatus === 'Waived') return 'Waived';
-  if (Number(remainingAmount) <= 0) return 'Paid';
-  if (Number(amountPaid) > 0) return 'Partial';
+  if (Number(remainingAmount) <= 0) {
+    if (lastPaymentDateYmd && dueDateYmd && lastPaymentDateYmd < dueDateYmd) {
+      return 'Paid in Advance';
+    }
+    return 'Paid';
+  }
+  if (Number(amountPaid) > 0) {
+    if (dueDateYmd && dueDateYmd < todayYmd) {
+      return 'Partially Paid Overdue';
+    }
+    return 'Partially Paid';
+  }
   if (dueDateYmd && dueDateYmd < todayYmd) return 'Overdue';
   if (dueDateYmd && dueDateYmd === todayYmd) return 'Due Today';
   return 'Upcoming';
@@ -64,8 +75,6 @@ async function getCollectionsSummary(
     periodStart,
     periodEnd,
     today,
-    periodStart,
-    periodEnd,
   ];
   appendScopeConditions({
     conditions: schedConditions,
@@ -79,7 +88,7 @@ async function getCollectionsSummary(
     `SELECT
        COALESCE(SUM(
          CASE
-           WHEN s.due_date BETWEEN ? AND ? THEN s.remaining_amount + COALESCE(tp.paid_in_period_on_sched, 0)
+           WHEN s.due_date BETWEEN ? AND ? THEN s.total_due
            ELSE 0
          END
        ), 0) AS periodDue,
@@ -111,12 +120,6 @@ async function getCollectionsSummary(
      INNER JOIN loans l ON s.loan_id = l.id
      INNER JOIN customers c ON l.customer_id = c.id
      LEFT JOIN master_repayment_frequencies mrf ON l.repayment_frequency_id = mrf.id
-     LEFT JOIN (
-       SELECT schedule_id, SUM(amount_paid) AS paid_in_period_on_sched
-       FROM collections
-       WHERE payment_date BETWEEN ? AND ?
-       GROUP BY schedule_id
-     ) tp ON tp.schedule_id = s.id
      WHERE ${schedConditions.join(' AND ')}`,
     schedParams
   );
@@ -132,17 +135,26 @@ async function getCollectionsSummary(
   appendFrequencyCondition({ conditions: colConditions, params: colParams, frequency });
 
   const [[paidAgg]] = await conn.query(
-    `SELECT COALESCE(SUM(col.amount_paid), 0) AS collectedInPeriod
+    `SELECT
+       COALESCE(SUM(col.amount_paid), 0) AS collectedInPeriod,
+       COALESCE(SUM(
+         CASE
+           WHEN s.due_date > ? THEN col.amount_paid
+           ELSE 0
+         END
+       ), 0) AS advancePayments
      FROM collections col
+     INNER JOIN loan_repayment_schedules s ON col.schedule_id = s.id
      INNER JOIN loans l ON col.loan_id = l.id
      INNER JOIN customers c ON l.customer_id = c.id
      LEFT JOIN master_repayment_frequencies mrf ON l.repayment_frequency_id = mrf.id
      WHERE ${colConditions.join(' AND ')}`,
-    colParams
+    [periodEnd, ...colParams]
   );
 
   const periodDue = Number(schedAgg?.periodDue || 0);
   const collectedInPeriod = Number(paidAgg?.collectedInPeriod || 0);
+  const advancePayments = Number(paidAgg?.advancePayments || 0);
 
   return {
     frequency: frequency || 'ALL',
@@ -150,6 +162,7 @@ async function getCollectionsSummary(
     periodEnd,
     periodDue,
     collectedInPeriod,
+    advancePayments,
     todaysDue: periodDue,
     collectedToday: collectedInPeriod,
     pendingCollection: Number(schedAgg?.pendingCollection || 0),
@@ -228,11 +241,18 @@ async function listDailyCollections(
   }
 
   if (dueDate) {
+    conditions.push("l.status IN ('Active', 'Closed')");
     conditions.push('s.due_date = ?');
     params.push(dueDate);
-  } else if (status !== 'Paid') {
-    conditions.push("(l.status = 'Active' OR (s.due_date BETWEEN ? AND ?))");
-    params.push(periodStart, periodEnd);
+  } else if (
+    !status ||
+    status === 'all' ||
+    status === 'Paid' ||
+    status === 'Paid in Advance'
+  ) {
+    conditions.push("l.status IN ('Active', 'Closed')");
+  } else {
+    conditions.push("l.status = 'Active'");
   }
 
   if (assignedCollectorId && assignedCollectorId !== 'all') {
@@ -246,9 +266,25 @@ async function listDailyCollections(
 
   if (status && status !== 'all') {
     if (status === 'Paid') {
-      conditions.push('s.remaining_amount <= 0');
+      conditions.push(
+        's.remaining_amount <= 0 AND (lp.last_payment_date IS NULL OR lp.last_payment_date >= s.due_date)'
+      );
+    } else if (status === 'Paid in Advance') {
+      conditions.push(
+        's.remaining_amount <= 0 AND lp.last_payment_date IS NOT NULL AND lp.last_payment_date < s.due_date'
+      );
+    } else if (status === 'Partially Paid') {
+      conditions.push(
+        "s.remaining_amount > 0 AND s.amount_paid > 0 AND s.due_date >= ? AND l.status = 'Active'"
+      );
+      params.push(today);
+    } else if (status === 'Partially Paid Overdue') {
+      conditions.push(
+        "s.remaining_amount > 0 AND s.amount_paid > 0 AND s.due_date < ? AND l.status = 'Active'"
+      );
+      params.push(today);
     } else if (status === 'Partial') {
-      conditions.push('s.remaining_amount > 0 AND s.amount_paid > 0');
+      conditions.push("s.remaining_amount > 0 AND s.amount_paid > 0 AND l.status = 'Active'");
     } else if (status === 'Overdue') {
       conditions.push(
         "s.remaining_amount > 0 AND s.amount_paid = 0 AND s.due_date < ? AND l.status = 'Active'"
@@ -277,6 +313,11 @@ async function listDailyCollections(
     INNER JOIN users cu ON c.user_id = cu.id
     LEFT JOIN master_repayment_frequencies mrf ON l.repayment_frequency_id = mrf.id
     LEFT JOIN users col ON ${EFFECTIVE_COLLECTOR_EXPR} = col.id
+    LEFT JOIN (
+      SELECT schedule_id, MAX(payment_date) AS last_payment_date
+      FROM collections
+      GROUP BY schedule_id
+    ) lp ON lp.schedule_id = s.id
   `;
 
   const [[countRow]] = await conn.query(
@@ -290,6 +331,7 @@ async function listDailyCollections(
        s.loan_id,
        s.installment_number,
        s.due_date,
+       lp.last_payment_date,
        s.principal_due,
        s.interest_due,
        s.total_due,
@@ -313,27 +355,29 @@ async function listDailyCollections(
      ${whereSql}
      ORDER BY
        CASE
-         WHEN s.remaining_amount > 0 AND s.due_date < ? THEN 0
-         WHEN s.remaining_amount > 0 AND s.due_date BETWEEN ? AND ? THEN 1
-         WHEN s.remaining_amount > 0 THEN 2
-         ELSE 3
+         WHEN l.status = 'Active' AND s.remaining_amount > 0 AND s.due_date < ? THEN 0
+         ELSE 1
        END ASC,
        s.due_date ASC,
        l.id ASC,
        s.installment_number ASC
      LIMIT ? OFFSET ?`,
-    [...params, today, periodStart, periodEnd, limit, offset]
+    [...params, today, limit, offset]
   );
 
   const total = Number(countRow?.total || 0);
   return {
     items: rows.map((row) => {
       const dueDateYmd = formatDateOnly(row.due_date);
+      const lastPaymentDateYmd = row.last_payment_date
+        ? formatDateOnly(row.last_payment_date)
+        : null;
       const effectiveStatus = computeEffectiveInstallmentStatus({
         dueDateYmd,
         amountPaid: row.amount_paid,
         remainingAmount: row.remaining_amount,
         persistedStatus: row.persisted_status,
+        lastPaymentDateYmd,
         todayYmd: today,
       });
       return {
@@ -341,6 +385,7 @@ async function listDailyCollections(
         loanId: row.loan_id,
         loanCode: row.loan_code,
         loanStatus: row.loan_status,
+        loanOutstandingAmount: Number(row.loan_outstanding_amount || 0),
         repaymentFrequencyCode: row.repayment_frequency_code,
         repaymentFrequencyName: row.repayment_frequency_name || row.repayment_frequency_code,
         customerId: row.customer_id,
@@ -349,6 +394,7 @@ async function listDailyCollections(
         customerMobile: row.customer_mobile,
         installmentNumber: Number(row.installment_number),
         dueDate: dueDateYmd,
+        actualPaymentDate: lastPaymentDateYmd,
         installmentAmount: Number(row.total_due),
         principalDue: Number(row.principal_due),
         interestDue: Number(row.interest_due),
@@ -468,7 +514,8 @@ async function listOverdueInstallments(
       installmentAmount: Number(row.total_due),
       paidAmount: Number(row.amount_paid),
       outstandingAmount: Number(row.remaining_amount),
-      status: Number(row.amount_paid) > 0 ? 'Partial' : 'Overdue',
+      status:
+        Number(row.amount_paid) > 0 ? 'Partially Paid Overdue' : 'Overdue',
       assignedCollectorId: row.effective_collector_id || null,
       assignedCollectorName: row.assigned_collector_name || 'Unassigned',
     })),

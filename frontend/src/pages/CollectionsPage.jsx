@@ -36,6 +36,7 @@ import {
   getScheduleStatusBadgeClass,
   INR_FORMATTER,
 } from '../utils/loanFormat'
+import { getPortalBasePath } from '../utils/portalPaths'
 
 const FREQUENCY_TABS = [
   {
@@ -58,7 +59,15 @@ const FREQUENCY_TABS = [
   },
 ]
 
-const STATUS_OPTIONS = ['Due Today', 'Partial', 'Overdue', 'Upcoming', 'Paid']
+const STATUS_OPTIONS = [
+  'Paid',
+  'Paid in Advance',
+  'Upcoming',
+  'Due Today',
+  'Partially Paid',
+  'Overdue',
+  'Partially Paid Overdue',
+]
 const FRIENDLY_LOAD_ERROR = 'Unable to load collections. Please try again.'
 
 const createInitialTabFilters = () => ({
@@ -90,7 +99,9 @@ function SummaryCard({ label, value }) {
 export default function CollectionsPage() {
   const { user } = useAuth()
   const isStaff = user?.role !== 'Customer'
+  const isCollectorUser = user?.role === 'Collector'
   const isAdmin = user?.role === 'Admin'
+  const basePath = getPortalBasePath(user?.role)
 
   const [activeFrequency, setActiveFrequency] = useState('DAILY')
   const [filtersByTab, setFiltersByTab] = useState({
@@ -377,7 +388,7 @@ export default function CollectionsPage() {
         {/* Frequency Summary Metrics */}
         <section
           aria-label={`${activeTabMeta.label} collections metrics`}
-          className={APP_UI.kpiGrid4}
+          className={APP_UI.kpiGrid5}
         >
           <SummaryCard label={activeTabMeta.dueLabel} value={summary?.periodDue} />
           <SummaryCard
@@ -389,6 +400,10 @@ export default function CollectionsPage() {
             value={summary?.pendingCollection}
           />
           <SummaryCard label="Overdue Amount" value={summary?.overdueAmount} />
+          <SummaryCard
+            label="Advance Payments"
+            value={summary?.advancePayments}
+          />
         </section>
 
         {loadError ? (
@@ -499,23 +514,25 @@ export default function CollectionsPage() {
               ))}
             </select>
 
-            <select
-              id="collection-collector-filter"
-              aria-label="Filter by assigned collector"
-              value={currentFilters.collector}
-              onChange={(e) =>
-                updateCurrentTabFilter({ collector: e.target.value, page: 1 })
-              }
-              className={APP_UI.filterSelectAuto}
-            >
-              <option value="all">All Collectors</option>
-              <option value="unassigned">Unassigned</option>
-              {(metadata.collectors || []).map((col) => (
-                <option key={col.id} value={col.id}>
-                  {col.fullName}
-                </option>
-              ))}
-            </select>
+            {!isCollectorUser ? (
+              <select
+                id="collection-collector-filter"
+                aria-label="Filter by assigned collector"
+                value={currentFilters.collector}
+                onChange={(e) =>
+                  updateCurrentTabFilter({ collector: e.target.value, page: 1 })
+                }
+                className={APP_UI.filterSelectAuto}
+              >
+                <option value="all">All Collectors</option>
+                <option value="unassigned">Unassigned</option>
+                {(metadata.collectors || []).map((col) => (
+                  <option key={col.id} value={col.id}>
+                    {col.fullName}
+                  </option>
+                ))}
+              </select>
+            ) : null}
 
             {hasFilters ? (
               <button
@@ -585,7 +602,7 @@ export default function CollectionsPage() {
                       </td>
                       <td className="truncate px-4 py-3 font-mono font-medium text-[#111111]">
                         <Link
-                          to={`/dashboard/loans/${row.loanId}`}
+                          to={`${basePath}/loans/${row.loanId}`}
                           className="underline decoration-[#D1D5DB] underline-offset-2 hover:decoration-[#111111]"
                         >
                           {row.loanCode}
@@ -608,12 +625,22 @@ export default function CollectionsPage() {
                       </td>
                       <td className="px-4 py-3">
                         <span
+                          title={
+                            row.actualPaymentDate
+                              ? `Paid on ${formatLoanDate(row.actualPaymentDate)}`
+                              : undefined
+                          }
                           className={`inline-flex max-w-full truncate items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${getScheduleStatusBadgeClass(
                             row.status,
                           )}`}
                         >
                           {row.status}
                         </span>
+                        {row.status === 'Paid in Advance' && row.actualPaymentDate ? (
+                          <span className="mt-0.5 block text-[11px] text-[#6B7280]">
+                            Paid {formatLoanDate(row.actualPaymentDate)}
+                          </span>
+                        ) : null}
                       </td>
                       <td className={APP_UI.tableCellActions}>
                         <div className={APP_UI.tableActionsWrap}>
@@ -806,7 +833,7 @@ export default function CollectionsPage() {
                       </td>
                       <td className="truncate px-4 py-3 font-mono font-medium text-[#111111]">
                         <Link
-                          to={`/dashboard/loans/${item.loanId}`}
+                          to={`${basePath}/loans/${item.loanId}`}
                           className="underline decoration-[#D1D5DB] underline-offset-2 hover:decoration-[#111111]"
                         >
                           {item.loanCode}
