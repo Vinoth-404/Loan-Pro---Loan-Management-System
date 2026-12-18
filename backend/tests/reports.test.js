@@ -287,10 +287,13 @@ test.before(async () => {
   customer1Id = c1.id;
   customer2Id = c2.id;
 
-  await dbConn.query('UPDATE users SET password_hash = ? WHERE id = ?', [
-    hash,
-    c1.userId,
-  ]);
+  await dbConn.query(
+    'UPDATE users SET password_hash = ?, force_password_change = 0 WHERE id = ?',
+    [
+      hash,
+      c1.userId,
+    ]
+  );
   customerToken = (await loginAs('9876541001')).accessToken;
 
   // Loan 1 (Active, Customer 1 / Collector A): 10000 principal, 2% Monthly Flat for 2 months = 400 interest
