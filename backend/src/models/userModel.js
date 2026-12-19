@@ -15,8 +15,9 @@ async function findUserByIdentifier(identifier, normalizedMobile, conn = pool) {
               password_hash, role, status, force_password_change, last_password_reset_at, token_version
        FROM users
        WHERE username = ? OR mobile_number = ?
+       ORDER BY CASE WHEN username = ? THEN 0 ELSE 1 END, id ASC
        LIMIT 1`,
-      [identifier, normalizedMobile]
+      [identifier, normalizedMobile, identifier]
     );
     return rows[0] || null;
   }
