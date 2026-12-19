@@ -64,6 +64,7 @@ const SCHEMA_STATEMENTS = [
     status ENUM('Active', 'Inactive', 'Suspended') NOT NULL DEFAULT 'Active',
     force_password_change TINYINT(1) NOT NULL DEFAULT 0,
     last_password_reset_at TIMESTAMP NULL DEFAULT NULL,
+    last_password_reset_by BIGINT UNSIGNED NULL DEFAULT NULL,
     token_version INT UNSIGNED NOT NULL DEFAULT 0,
     last_login_at TIMESTAMP NULL DEFAULT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -299,6 +300,22 @@ const SCHEMA_STATEMENTS = [
     CONSTRAINT fk_customers_collector FOREIGN KEY (assigned_collector_id) REFERENCES users (id) ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT fk_customers_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT fk_customers_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS customer_pending_credentials (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    customer_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    encrypted_password TEXT NOT NULL,
+    created_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_cpc_customer_id (customer_id),
+    UNIQUE KEY uq_cpc_user_id (user_id),
+    CONSTRAINT fk_cpc_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE CASCADE,
+    CONSTRAINT fk_cpc_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_cpc_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
   `CREATE TABLE IF NOT EXISTS customer_kyc_documents (
@@ -1246,6 +1263,11 @@ async function migrateStaffUsersSchema(targetPool, dbName) {
   const tokenVerCol = await getColumnType(targetPool, dbName, 'users', 'token_version');
   if (!tokenVerCol) {
     await targetPool.query('ALTER TABLE users ADD COLUMN token_version INT UNSIGNED NOT NULL DEFAULT 0 AFTER last_password_reset_at');
+  }
+
+  const resetByCol = await getColumnType(targetPool, dbName, 'users', 'last_password_reset_by');
+  if (!resetByCol) {
+    await targetPool.query('ALTER TABLE users ADD COLUMN last_password_reset_by BIGINT UNSIGNED NULL DEFAULT NULL AFTER last_password_reset_at');
   }
   await targetPool.query(
     `UPDATE users
