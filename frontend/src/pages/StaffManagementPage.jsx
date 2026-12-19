@@ -180,6 +180,18 @@ export default function StaffManagementPage() {
     }
   }, [debouncedSearch, roleFilter, statusFilter, page, isCustomer])
 
+  const handleStaffSynced = useCallback((updatedStaff) => {
+    if (!updatedStaff?.id) return
+    setStaffRows((prev) =>
+      prev.map((row) => (row.id === updatedStaff.id ? updatedStaff : row)),
+    )
+    setFormModal((prev) =>
+      prev.staff?.id === updatedStaff.id
+        ? { ...prev, staff: updatedStaff }
+        : prev,
+    )
+  }, [])
+
   if (isCustomer) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-white px-4 text-[#111111]">
@@ -572,6 +584,7 @@ export default function StaffManagementPage() {
           assignableRoles={assignableRoles}
           onClose={() => setFormModal((prev) => ({ ...prev, isOpen: false }))}
           onSave={handleSaveStaff}
+          onStaffUpdated={handleStaffSynced}
         />
       ) : null}
 
@@ -584,6 +597,7 @@ export default function StaffManagementPage() {
           onClose={() => setDetailModal((prev) => ({ ...prev, isOpen: false }))}
           onEdit={openEditModal}
           onToggleStatus={handleToggleStatus}
+          onStaffUpdated={handleStaffSynced}
         />
       ) : null}
     </AdminLayout>

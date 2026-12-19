@@ -545,3 +545,209 @@ test('3. Edit Staff, Custom Role assignment, Activate/Deactivate, and Permanent 
   const setupStatus = await (await fetch(`${baseUrl}/setup/status`)).json();
   assert.equal(setupStatus.setupLocked, true);
 });
+
+test('4. Temporary password auto-provisioning, View/Edit idempotency, reset, session invalidation, force-change, and Admin-only RBAC', async () => {
+  // Restore Manager defaults (manager still has staff.view; grant staff.edit to verify Manager still cannot reset/generate passwords)
+  const [[adminCompanyRow]] = await dbConn.query(
+    'SELECT company_id FROM users WHERE id = ?',
+    [adminUserId]
+  );
+
+  // 1. Insert a legacy staff account with NO configured password (password_hash = '')
+  const [insertRes] = await dbConn.query(
+    `INSERT INTO users (company_id, staff_code, full_name, username, mobile_number, email, password_hash, role, status, force_password_change, token_version)
+     VALUES (?, 'STF-99901', 'Legacy Unconfigured Staff', 'legacy_nopass', '9876511188', 'legacy.nopass@loanpro.in', '', 'Collector', 'Active', 0, 0)`,
+    [adminCompanyRow.company_id]
+  );
+  const legacyStaffId = insertRes.insertId;
+
+  // Normal list & detail APIs report NOT_CONFIGURED and never expose plaintext or hashes
+  const listBefore = await fetch(`${baseUrl}/staff?search=legacy_nopass`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(listBefore.status, 200);
+  const listBeforeBody = await listBefore.json();
+  assert.equal(listBeforeBody.items[0].hasPasswordConfigured, false);
+  assert.equal(listBeforeBody.items[0].passwordStatus, 'NOT_CONFIGURED');
+  assert.equal(listBeforeBody.items[0].passwordHash, undefined);
+  assert.equal(listBeforeBody.items[0].temporaryPassword, undefined);
+
+  const detailBefore = await fetch(`${baseUrl}/staff/${legacyStaffId}`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(detailBefore.status, 200);
+  const detailBeforeBody = await detailBefore.json();
+  assert.equal(detailBeforeBody.staff.hasPasswordConfigured, false);
+  assert.equal(detailBeforeBody.actorPermissions.canManagePassword, true);
+  assert.equal(detailBeforeBody.staff.temporaryPassword, undefined);
+
+  // Non-Admin users (Manager even with staff.view + staff.edit, Collector, Customer) are strictly rejected (403)
+  for (const nonAdminToken of [managerToken, collectorToken, customerToken]) {
+    const ensureDenied = await fetch(
+      `${baseUrl}/staff/${legacyStaffId}/temporary-password`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${nonAdminToken}` },
+      }
+    );
+    assert.equal(ensureDenied.status, 403);
+
+    const resetDenied = await fetch(
+      `${baseUrl}/staff/${legacyStaffId}/reset-password`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${nonAdminToken}` },
+      }
+    );
+    assert.equal(resetDenied.status, 403);
+  }
+
+  // Permanent Admin account cannot have temporary password generated or reset via Staff Management
+  const permAdminResetDenied = await fetch(
+    `${baseUrl}/staff/${adminUserId}/reset-password`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }
+  );
+  assert.equal(permAdminResetDenied.status, 403);
+
+  // Concurrent automatic temporary-password requests: atomic lock ensures ONLY ONE generates & returns plaintext
+  const [r1, r2] = await Promise.all([
+    fetch(`${baseUrl}/staff/${legacyStaffId}/temporary-password`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }),
+    fetch(`${baseUrl}/staff/${legacyStaffId}/temporary-password`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }),
+  ]);
+  assert.equal(r1.status, 200);
+  assert.equal(r2.status, 200);
+  const [b1, b2] = await Promise.all([r1.json(), r2.json()]);
+  const generatedPayloads = [b1, b2].filter((b) => b.generated);
+  const skippedPayloads = [b1, b2].filter((b) => !b.generated);
+  assert.equal(generatedPayloads.length, 1);
+  assert.equal(skippedPayloads.length, 1);
+  assert.equal(skippedPayloads[0].temporaryPassword, undefined);
+
+  const initialTempPwd = generatedPayloads[0].temporaryPassword;
+  assert.ok(initialTempPwd && initialTempPwd.length >= 12);
+  assert.equal(generatedPayloads[0].staff.hasPasswordConfigured, true);
+  assert.equal(generatedPayloads[0].staff.forcePasswordChange, true);
+  assert.equal(generatedPayloads[0].staff.passwordStatus, 'CHANGE_REQUIRED');
+
+  // Verify DB stores only bcrypt hash (never plaintext)
+  const [[legacyDbRow]] = await dbConn.query(
+    'SELECT password_hash, force_password_change FROM users WHERE id = ?',
+    [legacyStaffId]
+  );
+  assert.notEqual(legacyDbRow.password_hash, initialTempPwd);
+  assert.equal(await bcrypt.compare(initialTempPwd, legacyDbRow.password_hash), true);
+  assert.equal(Number(legacyDbRow.force_password_change), 1);
+
+  // Re-opening View/Edit (GET detail + ensure call) does NOT generate a second password or expose plaintext
+  const reopenEnsure = await fetch(
+    `${baseUrl}/staff/${legacyStaffId}/temporary-password`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }
+  );
+  assert.equal(reopenEnsure.status, 200);
+  const reopenEnsureBody = await reopenEnsure.json();
+  assert.equal(reopenEnsureBody.generated, false);
+  assert.equal(reopenEnsureBody.temporaryPassword, undefined);
+
+  const detailAfter = await fetch(`${baseUrl}/staff/${legacyStaffId}`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  const detailAfterBody = await detailAfter.json();
+  assert.equal(detailAfterBody.staff.hasPasswordConfigured, true);
+  assert.equal(detailAfterBody.staff.passwordHash, undefined);
+  assert.equal(detailAfterBody.staff.temporaryPassword, undefined);
+
+  // First login requires mandatory password change and blocks business APIs
+  const firstLogin = await loginAs('legacy_nopass', initialTempPwd);
+  assert.equal(firstLogin.status, 200);
+  assert.equal(firstLogin.body.user.forcePasswordChange, true);
+
+  const blockedBiz = await fetch(`${baseUrl}/customers`, {
+    headers: { Authorization: `Bearer ${firstLogin.body.accessToken}` },
+  });
+  assert.equal(blockedBiz.status, 403);
+
+  // Changing password clears forcePasswordChange and unlocks business access
+  const changePwdRes = await fetch(`${baseUrl}/auth/change-password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${firstLogin.body.accessToken}`,
+    },
+    body: JSON.stringify({
+      currentPassword: initialTempPwd,
+      newPassword: 'StaffPersonal@2026',
+      confirmNewPassword: 'StaffPersonal@2026',
+    }),
+  });
+  assert.equal(changePwdRes.status, 200);
+  const changePwdBody = await changePwdRes.json();
+  assert.equal(changePwdBody.user.forcePasswordChange, false);
+  const activeAccessToken = changePwdBody.accessToken;
+  const activeSetCookie = (changePwdRes.headers.get('set-cookie') || '').split(';')[0];
+
+  const unlockedCust = await fetch(`${baseUrl}/customers`, {
+    headers: { Authorization: `Bearer ${activeAccessToken}` },
+  });
+  assert.equal(unlockedCust.status, 200);
+
+  // Admin explicitly generates a replacement temporary password -> old sessions invalidated (401), next login requires change
+  const resetRes = await fetch(`${baseUrl}/staff/${legacyStaffId}/reset-password`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(resetRes.status, 200);
+  const resetBody = await resetRes.json();
+  assert.equal(resetBody.generated, true);
+  assert.ok(resetBody.temporaryPassword);
+  assert.notEqual(resetBody.temporaryPassword, initialTempPwd);
+  assert.equal(resetBody.staff.hasPasswordConfigured, true);
+  assert.equal(resetBody.staff.forcePasswordChange, true);
+  assert.equal(resetBody.staff.passwordStatus, 'CHANGE_REQUIRED');
+
+  // Old access token and old refresh cookie are rejected immediately (401)
+  const staleAccessRes = await fetch(`${baseUrl}/auth/me`, {
+    headers: { Authorization: `Bearer ${activeAccessToken}` },
+  });
+  assert.equal(staleAccessRes.status, 401);
+
+  const staleRefreshRes = await fetch(`${baseUrl}/auth/refresh`, {
+    method: 'POST',
+    headers: { Cookie: activeSetCookie },
+  });
+  assert.equal(staleRefreshRes.status, 401);
+
+  // Old personal password rejected; new replacement temporary password logs in with forcePasswordChange = true
+  const oldPersonalLogin = await loginAs('legacy_nopass', 'StaffPersonal@2026');
+  assert.equal(oldPersonalLogin.status, 401);
+
+  const nextLogin = await loginAs('legacy_nopass', resetBody.temporaryPassword);
+  assert.equal(nextLogin.status, 200);
+  assert.equal(nextLogin.body.user.forcePasswordChange, true);
+
+  // Security audit log recorded generation & reset events without storing secrets
+  const [pwdAuditRows] = await dbConn.query(
+    `SELECT event_type, summary, details_json FROM security_audit_logs
+     WHERE event_type IN ('STAFF_TEMP_PASSWORD_GENERATED', 'STAFF_PASSWORD_RESET')
+     ORDER BY id ASC`
+  );
+  const pwdEventTypes = new Set(pwdAuditRows.map((r) => r.event_type));
+  assert.ok(pwdEventTypes.has('STAFF_TEMP_PASSWORD_GENERATED'));
+  assert.ok(pwdEventTypes.has('STAFF_PASSWORD_RESET'));
+  for (const row of pwdAuditRows) {
+    const combined = `${row.summary} ${row.details_json}`;
+    assert.equal(combined.includes(initialTempPwd), false);
+    assert.equal(combined.includes(resetBody.temporaryPassword), false);
+  }
+});

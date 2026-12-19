@@ -37,6 +37,16 @@ export async function uploadKycDocument(customerId, payload) {
   return data
 }
 
+export async function replaceKycDocument(customerId, docId, payload) {
+  const { data } = await api.put(`/customers/${customerId}/kyc/${docId}`, payload)
+  return data
+}
+
+export async function submitKycForVerification(customerId) {
+  const { data } = await api.post(`/customers/${customerId}/kyc/submit`)
+  return data
+}
+
 export async function fetchKycDocumentBlob(
   customerId,
   docId,
@@ -103,5 +113,22 @@ export async function purgeAadhaarKycDocuments(customerId, verificationId) {
   const { data } = await api.delete(
     `/customers/${customerId}/aadhaar-kyc/${verificationId}/documents`,
   )
+  return data
+}
+
+export async function getCustomerLoginCredentials(customerId, signal) {
+  const { data } = await api.get(`/customers/${customerId}/login-credentials`, {
+    signal,
+  })
+  return data
+}
+
+export async function generateCustomerLoginCredentials(customerId) {
+  const { data } = await api.post(`/customers/${customerId}/login-credentials`)
+  return data
+}
+
+export async function resetCustomerPassword(customerId) {
+  const { data } = await api.post(`/customers/${customerId}/reset-password`)
   return data
 }

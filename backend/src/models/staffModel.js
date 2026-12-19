@@ -1,10 +1,25 @@
 const { pool } = require('../config/db');
 
+const BCRYPT_HASH_REGEX = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
+
+function isBcryptHashConfigured(passwordHash) {
+  return BCRYPT_HASH_REGEX.test(String(passwordHash || '').trim());
+}
+
 function formatStaffCode(row) {
   return row.staff_code || `STF-${String(row.id).padStart(5, '0')}`;
 }
 
 function mapStaffRow(row) {
+  const hasPasswordConfigured = isBcryptHashConfigured(row.password_hash);
+  const forcePasswordChange = Boolean(row.force_password_change);
+  let passwordStatus = 'CONFIGURED';
+  if (!hasPasswordConfigured) {
+    passwordStatus = 'NOT_CONFIGURED';
+  } else if (forcePasswordChange) {
+    passwordStatus = 'CHANGE_REQUIRED';
+  }
+
   return {
     id: row.id,
     staffCode: formatStaffCode(row),
@@ -16,6 +31,10 @@ function mapStaffRow(row) {
     role: row.role,
     status: row.status,
     isPermanentAdmin: row.role === 'Admin',
+    hasPasswordConfigured,
+    forcePasswordChange,
+    passwordStatus,
+    lastPasswordResetAt: row.last_password_reset_at || null,
     lastLoginAt: row.last_login_at || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -93,6 +112,9 @@ async function listStaff(
        u.email,
        u.role,
        u.status,
+       u.password_hash,
+       u.force_password_change,
+       u.last_password_reset_at,
        u.last_login_at,
        u.created_at,
        u.updated_at
@@ -127,6 +149,9 @@ async function findStaffById(id, conn = pool, { forUpdate = false } = {}) {
        email,
        role,
        status,
+       password_hash,
+       force_password_change,
+       last_password_reset_at,
        last_login_at,
        created_at,
        updated_at
@@ -216,6 +241,23 @@ async function updateStaffStatus(id, status, conn = pool) {
   return result.affectedRows > 0;
 }
 
+async function updateStaffTemporaryPassword(
+  { userId, passwordHash, actorUserId },
+  conn = pool
+) {
+  const [result] = await conn.query(
+    `UPDATE users
+     SET password_hash = ?,
+         force_password_change = 1,
+         last_password_reset_at = NOW(),
+         last_password_reset_by = ?,
+         token_version = COALESCE(token_version, 0) + 1
+     WHERE id = ? AND role <> 'Customer' AND role <> 'Admin'`,
+    [passwordHash, actorUserId || null, userId]
+  );
+  return result.affectedRows > 0;
+}
+
 module.exports = {
   listStaffRoles,
   listStaff,
@@ -224,4 +266,5 @@ module.exports = {
   createStaffUser,
   updateStaffUser,
   updateStaffStatus,
+  updateStaffTemporaryPassword,
 };

@@ -144,7 +144,6 @@ const DEFAULT_ROLE_GRANTS = {
     'staff.view',
     'reports.view',
     'reports.export',
-    'master_data.view',
     'settings.view',
   ]),
   Collector: new Set([

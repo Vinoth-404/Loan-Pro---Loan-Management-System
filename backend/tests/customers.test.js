@@ -179,7 +179,16 @@ test.after(async () => {
     if (server) server.close(resolve);
     else resolve();
   });
-  if (dbConn) await dbConn.end();
+  if (dbConn) {
+    if (panDocTypeId) {
+      await dbConn
+        .query('UPDATE master_document_types SET is_mandatory = 0 WHERE id = ?', [
+          panDocTypeId,
+        ])
+        .catch(() => {});
+    }
+    await dbConn.end();
+  }
   await closeDatabasePool();
 });
 
@@ -371,7 +380,7 @@ test('2. Admin customer creation requires mandatory KYC, validates document numb
   assert.ok(created.customerCode.startsWith('CUST-'));
   assert.notEqual(created.id, publicCustomerId);
   assert.equal(created.mobileNumber, '9876502222');
-  assert.equal(created.username, 'cust_9876502222');
+  assert.equal(created.username, '9876502222');
   assert.equal(created.kycStatus, 'Pending Verification');
   assert.equal(created.city, 'Chennai');
   assert.equal(created.pinCode, '600020');
@@ -429,7 +438,7 @@ test('3. Customer profile load, edit without username preserves existing usernam
   assert.equal(editRes.status, 200);
   const editedAdminCustomer = (await editRes.json()).customer;
   assert.equal(editedAdminCustomer.city, 'Madurai');
-  assert.equal(editedAdminCustomer.username, 'cust_9876502222');
+  assert.equal(editedAdminCustomer.username, '9876502222');
   assert.equal(editedAdminCustomer.notes, 'Regular borrower');
 
   // Editing a publicly registered customer without sending username preserves pub_borrower
@@ -987,4 +996,1176 @@ test('7. Direct customer registration enforces validation, duplicate checks, pas
   const loginTestUser = await loginAs('direct_reg_user', 'Customer@123');
   assert.equal(loginTestUser.user.role, 'Customer');
   assert.equal(loginTestUser.user.username, 'direct_reg_user');
+});
+
+let stagedKycCustomerId;
+let stagedAadhaarDocId;
+let stagedPanDocId;
+
+test('8. Existing Not Submitted customer supports staged KYC upload, preview, mandatory validation, and explicit submit for verification', async () => {
+  // Ensure both Aadhaar Card and PAN Card are mandatory for incomplete-submit testing
+  await dbConn.query(
+    'UPDATE master_document_types SET is_mandatory = 1 WHERE id IN (?, ?)',
+    [docTypeId, panDocTypeId]
+  );
+
+  const regRes = await fetch(`${baseUrl}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Edit KYC Customer',
+      username: 'edit_kyc_cust',
+      mobile: '9876509901',
+      password: 'Customer@123',
+    }),
+  });
+  assert.equal(regRes.status, 201);
+  const regBody = await regRes.json();
+  stagedKycCustomerId = regBody.customer.id;
+  uploadedCustomerIds.push(stagedKycCustomerId);
+  assert.equal(regBody.customer.kycStatus, 'Not Submitted');
+
+  // Upload 1st mandatory doc (Aadhaar) with submitForVerification: false -> remains Not Submitted
+  const aadhaarUpRes = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        documentTypeId: docTypeId,
+        documentNumber: '1234 5678 9012',
+        fileName: 'aadhaar-front.png',
+        mimeType: 'image/png',
+        fileDataBase64: SAMPLE_PNG_BASE64,
+        aadhaarConsentAccepted: true,
+        submitForVerification: false,
+      }),
+    }
+  );
+  assert.equal(aadhaarUpRes.status, 201);
+  const aadhaarUpBody = await aadhaarUpRes.json();
+  assert.equal(aadhaarUpBody.customer.kycStatus, 'Not Submitted');
+  assert.equal(aadhaarUpBody.kycDocuments.length, 1);
+  stagedAadhaarDocId = aadhaarUpBody.kycDocuments[0].id;
+  assert.equal(
+    aadhaarUpBody.kycDocuments[0].verificationStatus,
+    'Pending Verification'
+  );
+
+  // Duplicate upload of same document type must fail with 409
+  const dupTypeRes = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        documentTypeId: docTypeId,
+        documentNumber: '1234 5678 9012',
+        fileName: 'aadhaar-dup.png',
+        mimeType: 'image/png',
+        fileDataBase64: SAMPLE_PNG_BASE64,
+        aadhaarConsentAccepted: true,
+        submitForVerification: false,
+      }),
+    }
+  );
+  assert.equal(dupTypeRes.status, 409);
+
+  // Submitting before uploading PAN Card (mandatory) must fail with 400
+  const incompleteSubmit = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc/submit`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }
+  );
+  assert.equal(incompleteSubmit.status, 400);
+  const incompleteBody = await incompleteSubmit.json();
+  assert.match(incompleteBody.message, /PAN Card/i);
+
+  // Authenticated private file preview works
+  const previewRes = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc/${stagedAadhaarDocId}/file?side=front`,
+    { headers: { Authorization: `Bearer ${adminToken}` } }
+  );
+  assert.equal(previewRes.status, 200);
+  assert.match(previewRes.headers.get('content-type') || '', /image\/png/i);
+
+  // Upload 2nd mandatory doc (PAN Card)
+  const panUpRes = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        documentTypeId: panDocTypeId,
+        documentNumber: 'ABCDE1234F',
+        fileName: 'pan-front.png',
+        mimeType: 'image/png',
+        fileDataBase64: SAMPLE_PNG_BASE64,
+        submitForVerification: false,
+      }),
+    }
+  );
+  assert.equal(panUpRes.status, 201);
+  const panUpBody = await panUpRes.json();
+  const panDoc = panUpBody.kycDocuments.find(
+    (d) => d.documentTypeId === panDocTypeId
+  );
+  assert.ok(panDoc);
+  stagedPanDocId = panDoc.id;
+  assert.equal(panUpBody.customer.kycStatus, 'Not Submitted');
+
+  // Explicit Submit for KYC Verification transitions customer cleanly to Pending Verification
+  const submitRes = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc/submit`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }
+  );
+  assert.equal(submitRes.status, 200);
+  const submitBody = await submitRes.json();
+  assert.equal(submitBody.customer.kycStatus, 'Pending Verification');
+  assert.ok(
+    submitBody.auditLogs.some(
+      (l) => l.eventType === 'KYC_SUBMITTED_FOR_VERIFICATION'
+    )
+  );
+});
+
+test('9. Rejected KYC document blocks re-submission until replaced, and Replace Document preserves createdAt and resets status', async () => {
+  // Admin rejects PAN Card
+  const rejectRes = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc/${stagedPanDocId}/reject`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ rejectionReason: 'Blurry PAN scan' }),
+    }
+  );
+  assert.equal(rejectRes.status, 200);
+  const rejectBody = await rejectRes.json();
+  const beforeReplaceDoc = rejectBody.kycDocuments.find(
+    (d) => d.id === stagedPanDocId
+  );
+  assert.equal(beforeReplaceDoc.verificationStatus, 'Rejected');
+  assert.equal(beforeReplaceDoc.rejectionReason, 'Blurry PAN scan');
+
+  // Cannot submit while Rejected document has not been replaced
+  const blockedSubmit = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc/submit`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }
+  );
+  assert.equal(blockedSubmit.status, 400);
+
+  // Replace PAN document
+  const replaceRes = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc/${stagedPanDocId}`,
+    {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        documentNumber: 'ABCDE1234F',
+        fileName: 'pan-clear.png',
+        mimeType: 'image/png',
+        fileDataBase64: SAMPLE_PNG_BASE64,
+        submitForVerification: true,
+      }),
+    }
+  );
+  assert.equal(replaceRes.status, 200);
+  const replaceBody = await replaceRes.json();
+  const afterReplaceDoc = replaceBody.kycDocuments.find(
+    (d) => d.id === stagedPanDocId
+  );
+  assert.equal(afterReplaceDoc.verificationStatus, 'Pending Verification');
+  assert.equal(afterReplaceDoc.fileName, 'pan-clear.png');
+  assert.equal(afterReplaceDoc.rejectionReason, '');
+  assert.equal(
+    new Date(afterReplaceDoc.createdAt).getTime(),
+    new Date(beforeReplaceDoc.createdAt).getTime()
+  );
+  assert.equal(replaceBody.customer.kycStatus, 'Pending Verification');
+  assert.ok(
+    replaceBody.auditLogs.some((l) => l.eventType === 'KYC_DOCUMENT_REPLACED')
+  );
+});
+
+test('10. Authorized Manager can upload, replace, preview, and submit KYC documents, while KYC verification remains Admin-only', async () => {
+  // Ensure Manager has customers.view / create / edit permission in role_permissions
+  await dbConn.query(
+    `INSERT INTO role_permissions (role_name, permission_id, is_granted, is_default)
+     SELECT 'Manager', p.id, 1, 1
+     FROM permissions p
+     WHERE p.permission_key IN ('customers.view', 'customers.create', 'customers.edit')
+     ON DUPLICATE KEY UPDATE is_granted = 1`
+  );
+
+  // Manager registers/gets profile and verifies actorPermissions flags
+  const profileRes = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}`,
+    { headers: { Authorization: `Bearer ${managerToken}` } }
+  );
+  assert.equal(profileRes.status, 200);
+  const profileBody = await profileRes.json();
+  assert.equal(profileBody.actorPermissions.canUploadKyc, true);
+  assert.equal(profileBody.actorPermissions.canVerifyKyc, false);
+
+  // Manager CAN preview KYC document
+  const mgrPreview = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc/${stagedAadhaarDocId}/file?side=front`,
+    { headers: { Authorization: `Bearer ${managerToken}` } }
+  );
+  assert.equal(mgrPreview.status, 200);
+
+  // Manager CAN replace non-verified KYC document
+  const mgrReplace = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc/${stagedPanDocId}`,
+    {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${managerToken}`,
+      },
+      body: JSON.stringify({
+        fileName: 'pan-mgr-updated.png',
+        mimeType: 'image/png',
+        fileDataBase64: SAMPLE_PNG_BASE64,
+        submitForVerification: true,
+      }),
+    }
+  );
+  assert.equal(mgrReplace.status, 200);
+  assert.equal(
+    (await mgrReplace.json()).kycDocuments.find((d) => d.id === stagedPanDocId)
+      .fileName,
+    'pan-mgr-updated.png'
+  );
+
+  // Manager CAN upload missing KYC document for another Not Submitted customer
+  const reg2Res = await fetch(`${baseUrl}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Manager KYC Customer',
+      username: 'mgr_kyc_cust',
+      mobile: '9876509902',
+      password: 'Customer@123',
+    }),
+  });
+  assert.equal(reg2Res.status, 201);
+  const mgrCustId = (await reg2Res.json()).customer.id;
+  uploadedCustomerIds.push(mgrCustId);
+
+  const mgrUploadAadhaar = await fetch(`${baseUrl}/customers/${mgrCustId}/kyc`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${managerToken}`,
+    },
+    body: JSON.stringify({
+      documentTypeId: docTypeId,
+      documentNumber: '1234 5678 9012',
+      fileName: 'mgr-aadhaar.png',
+      mimeType: 'image/png',
+      fileDataBase64: SAMPLE_PNG_BASE64,
+      aadhaarConsentAccepted: true,
+      submitForVerification: false,
+    }),
+  });
+  assert.equal(mgrUploadAadhaar.status, 201);
+  assert.equal((await mgrUploadAadhaar.json()).customer.kycStatus, 'Not Submitted');
+
+  const mgrUploadPan = await fetch(`${baseUrl}/customers/${mgrCustId}/kyc`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${managerToken}`,
+    },
+    body: JSON.stringify({
+      documentTypeId: panDocTypeId,
+      documentNumber: 'ABCDE1234F',
+      fileName: 'mgr-pan.png',
+      mimeType: 'image/png',
+      fileDataBase64: SAMPLE_PNG_BASE64,
+      submitForVerification: false,
+    }),
+  });
+  assert.equal(mgrUploadPan.status, 201);
+
+  const mgrSubmit = await fetch(`${baseUrl}/customers/${mgrCustId}/kyc/submit`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${managerToken}` },
+  });
+  assert.equal(mgrSubmit.status, 200);
+  assert.equal((await mgrSubmit.json()).customer.kycStatus, 'Pending Verification');
+
+  // Manager MUST NOT be able to approve, verify, or reject KYC documents (403 Forbidden)
+  for (const endpoint of [
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc/${stagedPanDocId}/approve`,
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc/${stagedPanDocId}/reject`,
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc/${stagedPanDocId}/verify`,
+  ]) {
+    const denied = await fetch(endpoint, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${managerToken}`,
+      },
+      body: JSON.stringify({ status: 'Verified', remarks: 'Bypass attempt' }),
+    });
+    assert.equal(denied.status, 403, `Expected 403 on ${endpoint}`);
+  }
+
+  // Manager WITHOUT customers.create / customers.edit must be rejected (403)
+  await dbConn.query(
+    `UPDATE role_permissions rp
+     JOIN permissions p ON p.id = rp.permission_id
+     SET rp.is_granted = 0
+     WHERE rp.role_name = 'Manager' AND p.permission_key IN ('customers.create', 'customers.edit')`
+  );
+  const noPermSubmit = await fetch(
+    `${baseUrl}/customers/${mgrCustId}/kyc/submit`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${managerToken}` },
+    }
+  );
+  assert.equal(noPermSubmit.status, 403);
+
+  // Restore Manager create/edit permissions
+  await dbConn.query(
+    `UPDATE role_permissions rp
+     JOIN permissions p ON p.id = rp.permission_id
+     SET rp.is_granted = 1
+     WHERE rp.role_name = 'Manager' AND p.permission_key IN ('customers.create', 'customers.edit')`
+  );
+});
+
+test('11. Verified KYC locks upload/replace/submit mutations and Customer/Collector unauthorized KYC mutations are rejected', async () => {
+  // Admin approves both Aadhaar and PAN for stagedKycCustomerId -> Customer KYC Verified
+  for (const docId of [stagedAadhaarDocId, stagedPanDocId]) {
+    const appRes = await fetch(
+      `${baseUrl}/customers/${stagedKycCustomerId}/kyc/${docId}/approve`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ remarks: 'Verified' }),
+      }
+    );
+    assert.equal(appRes.status, 200);
+  }
+
+  const verifiedProfile = await (
+    await fetch(`${baseUrl}/customers/${stagedKycCustomerId}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  assert.equal(verifiedProfile.customer.kycStatus, 'Verified');
+
+  // Cannot replace a Verified document or submit a Verified customer
+  const replaceLocked = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc/${stagedPanDocId}`,
+    {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        fileName: 'overwrite.png',
+        mimeType: 'image/png',
+        fileDataBase64: SAMPLE_PNG_BASE64,
+      }),
+    }
+  );
+  assert.equal(replaceLocked.status, 400);
+
+  const submitLocked = await fetch(
+    `${baseUrl}/customers/${stagedKycCustomerId}/kyc/submit`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }
+  );
+  assert.equal(submitLocked.status, 400);
+
+  // Customer token and Collector token cannot upload/replace/submit KYC via staff endpoints
+  const custAuth = await loginAs('pub_borrower');
+  for (const actorToken of [custAuth.token, collectorAToken]) {
+    const deniedUpload = await fetch(
+      `${baseUrl}/customers/${publicCustomerId}/kyc`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${actorToken}`,
+        },
+        body: JSON.stringify({
+          documentTypeId: panDocTypeId,
+          documentNumber: 'ABCDE1234F',
+          fileName: 'unauth.png',
+          mimeType: 'image/png',
+          fileDataBase64: SAMPLE_PNG_BASE64,
+        }),
+      }
+    );
+    assert.equal(deniedUpload.status, 403);
+  }
+});
+
+test('12. Shared Admin & Manager customer credential provisioning, pending retrieval, password-change cleanup, and role enforcement', async () => {
+  // Admin creates a customer -> linked Customer account uses mobile as username + returns temporary password
+  const createRes = await fetch(`${baseUrl}/customers`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      fullName: 'Priya Credential Borrower',
+      mobileNumber: '9876507701',
+      kycDocuments: [
+        {
+          documentTypeId: docTypeId,
+          documentNumber: '234567890123',
+          fileName: 'priya-aadhaar.png',
+          mimeType: 'image/png',
+          fileDataBase64: SAMPLE_PNG_BASE64,
+        },
+        {
+          documentTypeId: panDocTypeId,
+          documentNumber: 'ABCDE7701F',
+          fileName: 'priya-pan.png',
+          mimeType: 'image/png',
+          fileDataBase64: SAMPLE_PNG_BASE64,
+        },
+      ],
+    }),
+  });
+  assert.equal(createRes.status, 201);
+  const createBody = await createRes.json();
+  const createdCust = createBody.customer;
+  uploadedCustomerIds.push(createdCust.id);
+
+  assert.equal(createdCust.username, '9876507701');
+  assert.equal(createdCust.mobileNumber, '9876507701');
+  assert.equal(createdCust.hasLoginCredentials, true);
+  assert.equal(createdCust.forcePasswordChange, true);
+  assert.equal(createdCust.hasPendingTemporaryPassword, true);
+  assert.equal(createdCust.credentialStatus, 'CHANGE_REQUIRED');
+  assert.equal(createdCust.passwordHash, undefined);
+
+  assert.ok(createBody.loginCredentials);
+  assert.equal(createBody.loginCredentials.username, '9876507701');
+  assert.equal(createBody.loginCredentials.forcePasswordChange, true);
+  const initialTempPwd = createBody.loginCredentials.temporaryPassword;
+  assert.ok(initialTempPwd && initialTempPwd.length >= 12);
+
+  // Subsequent list & detail GET endpoints never expose plaintext password or hash
+  const getDetailRes = await fetch(`${baseUrl}/customers/${createdCust.id}`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(getDetailRes.status, 200);
+  const getDetailBody = await getDetailRes.json();
+  assert.equal(getDetailBody.customer.passwordHash, undefined);
+  assert.equal(getDetailBody.customer.temporaryPassword, undefined);
+  assert.equal(getDetailBody.customer.hasPendingTemporaryPassword, true);
+  assert.equal(getDetailBody.loginCredentials, undefined);
+  assert.equal(getDetailBody.actorPermissions.canManageCredentials, true);
+  assert.equal(getDetailBody.actorPermissions.canViewCredentials, true);
+
+  const listRes = await fetch(`${baseUrl}/customers?search=9876507701`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(listRes.status, 200);
+  const listBody = await listRes.json();
+  assert.equal(listBody.items[0].passwordHash, undefined);
+  assert.equal(listBody.items[0].temporaryPassword, undefined);
+  assert.equal(listBody.items[0].hasPendingTemporaryPassword, true);
+
+  // Manager retrieves the EXACT SAME pending temporary password without creating duplicates
+  const mgrPendingRes = await fetch(
+    `${baseUrl}/customers/${createdCust.id}/login-credentials`,
+    {
+      headers: { Authorization: `Bearer ${managerToken}` },
+    }
+  );
+  assert.equal(mgrPendingRes.status, 200);
+  const mgrPendingBody = await mgrPendingRes.json();
+  assert.equal(mgrPendingBody.hasPendingPassword, true);
+  assert.equal(mgrPendingBody.loginCredentials.username, '9876507701');
+  assert.equal(
+    mgrPendingBody.loginCredentials.temporaryPassword,
+    initialTempPwd
+  );
+
+  // Repeated GET does not rotate or regenerate the password
+  const adminPendingAgain = await (
+    await fetch(`${baseUrl}/customers/${createdCust.id}/login-credentials`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  assert.equal(
+    adminPendingAgain.loginCredentials.temporaryPassword,
+    initialTempPwd
+  );
+
+  // Manager with customers.create creates a customer -> receives shared temporary password, Admin sees exact same one
+  const mgrCreateRes = await fetch(`${baseUrl}/customers`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${managerToken}`,
+    },
+    body: JSON.stringify({
+      fullName: 'Manager Created Customer',
+      mobileNumber: '9876507702',
+      kycDocuments: [
+        {
+          documentTypeId: docTypeId,
+          documentNumber: '345678901234',
+          fileName: 'mgr-cust.png',
+          mimeType: 'image/png',
+          fileDataBase64: SAMPLE_PNG_BASE64,
+        },
+        {
+          documentTypeId: panDocTypeId,
+          documentNumber: 'ABCDE7702F',
+          fileName: 'mgr-pan.png',
+          mimeType: 'image/png',
+          fileDataBase64: SAMPLE_PNG_BASE64,
+        },
+      ],
+    }),
+  });
+  assert.equal(mgrCreateRes.status, 201);
+  const mgrCreateBody = await mgrCreateRes.json();
+  uploadedCustomerIds.push(mgrCreateBody.customer.id);
+  assert.ok(mgrCreateBody.loginCredentials);
+  assert.equal(mgrCreateBody.loginCredentials.username, '9876507702');
+  assert.equal(mgrCreateBody.customer.username, '9876507702');
+  assert.equal(mgrCreateBody.customer.hasPendingTemporaryPassword, true);
+
+  const adminSeesMgrPwd = await (
+    await fetch(
+      `${baseUrl}/customers/${mgrCreateBody.customer.id}/login-credentials`,
+      {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }
+    )
+  ).json();
+  assert.equal(adminSeesMgrPwd.hasPendingPassword, true);
+  assert.equal(
+    adminSeesMgrPwd.loginCredentials.temporaryPassword,
+    mgrCreateBody.loginCredentials.temporaryPassword
+  );
+
+  // Customer logs in using mobile number + temporary password -> forcePasswordChange = true
+  const firstLoginRes = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: '9876507701',
+      password: initialTempPwd,
+    }),
+  });
+  assert.equal(firstLoginRes.status, 200);
+  const firstLoginBody = await firstLoginRes.json();
+  assert.equal(firstLoginBody.user.role, 'Customer');
+  assert.equal(firstLoginBody.user.username, '9876507701');
+  assert.equal(firstLoginBody.user.forcePasswordChange, true);
+
+  // Normal Customer Portal / business APIs blocked with 403 until password change succeeds
+  const blockedMeRes = await fetch(`${baseUrl}/customers/me`, {
+    headers: { Authorization: `Bearer ${firstLoginBody.accessToken}` },
+  });
+  assert.equal(blockedMeRes.status, 403);
+
+  // Customer completes mandatory password change -> deletes pending temporary password for BOTH Admin & Manager
+  const changeRes = await fetch(`${baseUrl}/auth/change-password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${firstLoginBody.accessToken}`,
+    },
+    body: JSON.stringify({
+      currentPassword: initialTempPwd,
+      newPassword: 'PriyaSecure@2026',
+      confirmNewPassword: 'PriyaSecure@2026',
+    }),
+  });
+  assert.equal(changeRes.status, 200);
+  const changeBody = await changeRes.json();
+  assert.equal(changeBody.user.forcePasswordChange, false);
+
+  const [pendingRowsAfterChange] = await dbConn.query(
+    'SELECT id FROM customer_pending_credentials WHERE customer_id = ?',
+    [createdCust.id]
+  );
+  assert.equal(pendingRowsAfterChange.length, 0);
+
+  for (const reviewerToken of [adminToken, managerToken]) {
+    const afterPendingRes = await fetch(
+      `${baseUrl}/customers/${createdCust.id}/login-credentials`,
+      {
+        headers: { Authorization: `Bearer ${reviewerToken}` },
+      }
+    );
+    assert.equal(afterPendingRes.status, 200);
+    const afterPendingBody = await afterPendingRes.json();
+    assert.equal(afterPendingBody.hasPendingPassword, false);
+    assert.equal(afterPendingBody.loginCredentials, undefined);
+    assert.equal(afterPendingBody.customer.hasPendingTemporaryPassword, false);
+  }
+
+  // Customer can now access own profile API normally
+  const meOkRes = await fetch(`${baseUrl}/customers/me`, {
+    headers: { Authorization: `Bearer ${changeBody.accessToken}` },
+  });
+  assert.equal(meOkRes.status, 200);
+  const meOkBody = await meOkRes.json();
+  assert.equal(meOkBody.customer.id, createdCust.id);
+  assert.equal(meOkBody.customer.forcePasswordChange, false);
+  assert.equal(meOkBody.customer.passwordHash, undefined);
+
+  // Collector & Customer cannot view, generate, or reset customer credentials (403)
+  for (const deniedToken of [collectorAToken, changeBody.accessToken]) {
+    const viewDenied = await fetch(
+      `${baseUrl}/customers/${createdCust.id}/login-credentials`,
+      {
+        headers: { Authorization: `Bearer ${deniedToken}` },
+      }
+    );
+    assert.equal(viewDenied.status, 403);
+
+    const genDenied = await fetch(
+      `${baseUrl}/customers/${createdCust.id}/login-credentials`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${deniedToken}` },
+      }
+    );
+    assert.equal(genDenied.status, 403);
+
+    const resetDenied = await fetch(
+      `${baseUrl}/customers/${createdCust.id}/reset-password`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${deniedToken}` },
+      }
+    );
+    assert.equal(resetDenied.status, 403);
+  }
+});
+
+test('13. Existing customers without passwords, atomic concurrent generation sharing across Admin & Manager, reset invalidation, and mobile-username sync', async () => {
+  // Create a legacy customer row whose linked user has empty password_hash ('') & legacy cust_ username
+  const [[compRow]] = await dbConn.query('SELECT id FROM companies LIMIT 1');
+  const [userInsert] = await dbConn.query(
+    `INSERT INTO users (company_id, full_name, username, mobile_number, password_hash, role, status, force_password_change, token_version)
+     VALUES (?, 'Legacy Customer User', 'cust_9876508801', '9876508801', '', 'Customer', 'Active', 0, 0)`,
+    [compRow.id]
+  );
+  const [custInsert] = await dbConn.query(
+    `INSERT INTO customers (user_id, customer_code, kyc_status)
+     VALUES (?, 'CUST-88801', 'Not Submitted')`,
+    [userInsert.insertId]
+  );
+  const legacyCustId = custInsert.insertId;
+
+  // Profile reports NOT_CONFIGURED
+  const beforeProfile = await (
+    await fetch(`${baseUrl}/customers/${legacyCustId}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  assert.equal(beforeProfile.customer.hasLoginCredentials, false);
+  assert.equal(beforeProfile.customer.credentialStatus, 'NOT_CONFIGURED');
+
+  // Concurrent credential generation by Admin + Manager -> atomic lock generates ONLY ONE shared temporary password
+  const [r1, r2] = await Promise.all([
+    fetch(`${baseUrl}/customers/${legacyCustId}/login-credentials`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }),
+    fetch(`${baseUrl}/customers/${legacyCustId}/login-credentials`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${managerToken}` },
+    }),
+  ]);
+  assert.equal(r1.status, 200);
+  assert.equal(r2.status, 200);
+  const [b1, b2] = await Promise.all([r1.json(), r2.json()]);
+  const createdArr = [b1, b2].filter((b) => b.generated);
+  const skippedArr = [b1, b2].filter((b) => !b.generated);
+  assert.equal(createdArr.length, 1);
+  assert.equal(skippedArr.length, 1);
+
+  const generatedPwd = createdArr[0].loginCredentials.temporaryPassword;
+  assert.equal(createdArr[0].loginCredentials.username, '9876508801');
+  assert.equal(
+    skippedArr[0].loginCredentials?.temporaryPassword,
+    generatedPwd
+  );
+  assert.equal(createdArr[0].customer.username, '9876508801');
+  assert.equal(createdArr[0].customer.hasLoginCredentials, true);
+  assert.equal(createdArr[0].customer.forcePasswordChange, true);
+  assert.equal(createdArr[0].customer.hasPendingTemporaryPassword, true);
+
+  const [pendingCountRows] = await dbConn.query(
+    'SELECT COUNT(*) AS cnt FROM customer_pending_credentials WHERE customer_id = ?',
+    [legacyCustId]
+  );
+  assert.equal(pendingCountRows[0].cnt, 1);
+
+  // Subsequent generate call does NOT create another password and shares the pending one
+  const secondGenRes = await fetch(
+    `${baseUrl}/customers/${legacyCustId}/login-credentials`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${managerToken}` },
+    }
+  );
+  assert.equal(secondGenRes.status, 200);
+  const secondGenBody = await secondGenRes.json();
+  assert.equal(secondGenBody.generated, false);
+  assert.equal(secondGenBody.loginCredentials?.temporaryPassword, generatedPwd);
+
+  // Legacy customer logs in, changes password, and establishes active session
+  const legLoginRes = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: '9876508801',
+      password: generatedPwd,
+    }),
+  });
+  assert.equal(legLoginRes.status, 200);
+  const legLoginBody = await legLoginRes.json();
+  const legChangeRes = await fetch(`${baseUrl}/auth/change-password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${legLoginBody.accessToken}`,
+    },
+    body: JSON.stringify({
+      currentPassword: generatedPwd,
+      newPassword: 'LegacyCust@2026',
+      confirmNewPassword: 'LegacyCust@2026',
+    }),
+  });
+  assert.equal(legChangeRes.status, 200);
+  const legChangeBody = await legChangeRes.json();
+  const legAccessToken = legChangeBody.accessToken;
+  const legRefreshCookie = (legChangeRes.headers.get('set-cookie') || '').split(';')[0];
+
+  // Once password is permanent, generate does NOT rotate or expose the permanent password
+  const afterPermanentGen = await (
+    await fetch(`${baseUrl}/customers/${legacyCustId}/login-credentials`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  assert.equal(afterPermanentGen.generated, false);
+  assert.equal(afterPermanentGen.loginCredentials, undefined);
+
+  // Manager resets customer password -> old sessions invalidated (401), Admin sees exact same reset temp password
+  const resetRes = await fetch(
+    `${baseUrl}/customers/${legacyCustId}/reset-password`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${managerToken}` },
+    }
+  );
+  assert.equal(resetRes.status, 200);
+  const resetBody = await resetRes.json();
+  assert.equal(resetBody.generated, true);
+  assert.ok(resetBody.loginCredentials.temporaryPassword);
+  assert.notEqual(resetBody.loginCredentials.temporaryPassword, generatedPwd);
+  assert.equal(resetBody.customer.forcePasswordChange, true);
+  assert.equal(resetBody.customer.hasPendingTemporaryPassword, true);
+
+  const adminAfterMgrReset = await (
+    await fetch(`${baseUrl}/customers/${legacyCustId}/login-credentials`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  assert.equal(adminAfterMgrReset.hasPendingPassword, true);
+  assert.equal(
+    adminAfterMgrReset.loginCredentials.temporaryPassword,
+    resetBody.loginCredentials.temporaryPassword
+  );
+
+  const staleAccessRes = await fetch(`${baseUrl}/customers/me`, {
+    headers: { Authorization: `Bearer ${legAccessToken}` },
+  });
+  assert.equal(staleAccessRes.status, 401);
+
+  const staleRefreshRes = await fetch(`${baseUrl}/auth/refresh`, {
+    method: 'POST',
+    headers: { Cookie: legRefreshCookie },
+  });
+  assert.equal(staleRefreshRes.status, 401);
+
+  // Mobile number change synchronizes login username atomically & rejects duplicate mobile
+  const dupMobileUpdate = await fetch(`${baseUrl}/customers/${legacyCustId}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      fullName: 'Legacy Customer User',
+      mobileNumber: '9876507701',
+    }),
+  });
+  assert.equal(dupMobileUpdate.status, 409);
+
+  const syncMobileUpdate = await fetch(`${baseUrl}/customers/${legacyCustId}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      fullName: 'Legacy Customer Updated',
+      mobileNumber: '9876508899',
+    }),
+  });
+  assert.equal(syncMobileUpdate.status, 200);
+  const syncedBody = await syncMobileUpdate.json();
+  assert.equal(syncedBody.customer.mobileNumber, '9876508899');
+  assert.equal(syncedBody.customer.username, '9876508899');
+
+  // Verify customer can log in using new synced mobile number & reset temp password
+  const newMobileLogin = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: '9876508899',
+      password: resetBody.loginCredentials.temporaryPassword,
+    }),
+  });
+  assert.equal(newMobileLogin.status, 200);
+  const newMobileLoginBody = await newMobileLogin.json();
+  assert.equal(newMobileLoginBody.user.forcePasswordChange, true);
+
+  // Verify audit logs never contain temporary passwords
+  const [auditRows] = await dbConn.query(
+    `SELECT event_type, summary, details_json FROM customer_audit_logs
+     WHERE customer_id = ? AND event_type IN ('CUSTOMER_CREDENTIALS_GENERATED', 'CUSTOMER_PASSWORD_RESET')`,
+    [legacyCustId]
+  );
+  assert.equal(auditRows.length, 2);
+  for (const row of auditRows) {
+    const combined = `${row.summary} ${row.details_json}`;
+    assert.equal(combined.includes(generatedPwd), false);
+    assert.equal(
+      combined.includes(resetBody.loginCredentials.temporaryPassword),
+      false
+    );
+  }
+});
+
+test('14. Own password change clears pending credentials, Manager staff endpoints stay 403, and Manager permission boundaries hold', async () => {
+  const custCreateRes = await fetch(`${baseUrl}/customers`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${managerToken}`,
+    },
+    body: JSON.stringify({
+      fullName: 'Settings Password Customer',
+      mobileNumber: '9876507799',
+      kycDocuments: [
+        {
+          documentTypeId: docTypeId,
+          documentNumber: '456789012345',
+          fileName: 'settings-cust.png',
+          mimeType: 'image/png',
+          fileDataBase64: SAMPLE_PNG_BASE64,
+        },
+        {
+          documentTypeId: panDocTypeId,
+          documentNumber: 'ABCDE7799F',
+          fileName: 'settings-pan.png',
+          mimeType: 'image/png',
+          fileDataBase64: SAMPLE_PNG_BASE64,
+        },
+      ],
+    }),
+  });
+  assert.equal(custCreateRes.status, 201);
+  const custCreateBody = await custCreateRes.json();
+  uploadedCustomerIds.push(custCreateBody.customer.id);
+  const custId = custCreateBody.customer.id;
+  const tempPwd = custCreateBody.loginCredentials.temporaryPassword;
+
+  // Complete first-login change so customer has normal access, then reset by Admin and change via settings security API
+  const loginFirst = await (
+    await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: '9876507799', password: tempPwd }),
+    })
+  ).json();
+  const forceChangeRes = await fetch(`${baseUrl}/auth/change-password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${loginFirst.accessToken}`,
+    },
+    body: JSON.stringify({
+      currentPassword: tempPwd,
+      newPassword: 'TempChange@2026',
+      confirmNewPassword: 'TempChange@2026',
+    }),
+  });
+  assert.equal(forceChangeRes.status, 200);
+
+  // Admin resets again -> sets pending temporary password
+  const adminReset = await (
+    await fetch(`${baseUrl}/customers/${custId}/reset-password`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+  ).json();
+  const resetPwd = adminReset.loginCredentials.temporaryPassword;
+
+  const loginAfterReset = await (
+    await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: '9876507799', password: resetPwd }),
+    })
+  ).json();
+
+  // Simulated direct password change via settings endpoint deletes customer_pending_credentials row
+  // First clear force_password_change on DB? No, test settings/security/change-password with valid active customer!
+  // Let's complete auth/change-password first, then verify zero rows remain; AND also invoke settings/security/change-password directly when force_password_change=0 while a stale pending row is present? Even better: test settingsService behavior directly by resetting, logging in, completing /auth/change-password, then confirming re-resetting + calling /settings/security/change-password after flipping force_password_change = 0 if middleware requires it, OR check middleware! Let's complete /auth/change-password first:
+  const finishForce = await fetch(`${baseUrl}/auth/change-password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${loginAfterReset.accessToken}`,
+    },
+    body: JSON.stringify({
+      currentPassword: resetPwd,
+      newPassword: 'CustomerOwn@2026',
+      confirmNewPassword: 'CustomerOwn@2026',
+    }),
+  });
+  assert.equal(finishForce.status, 200);
+  const finishForceBody = await finishForce.json();
+
+  // settingsService.changeOwnPassword also deletes any stale customer_pending_credentials row atomically
+  const settingsService = require('../src/services/settingsService');
+  const [custUserRow] = await dbConn.query(
+    'SELECT user_id FROM customers WHERE id = ?',
+    [custId]
+  );
+  await dbConn.query(
+    `INSERT INTO customer_pending_credentials (customer_id, user_id, encrypted_password)
+     VALUES (?, ?, 'stale-pending-entry')`,
+    [custId, custUserRow[0].user_id]
+  );
+
+  await settingsService.changeOwnPassword({
+    userId: custUserRow[0].user_id,
+    currentPassword: 'CustomerOwn@2026',
+    newPassword: 'CustomerFinal@2026',
+    confirmNewPassword: 'CustomerFinal@2026',
+  });
+
+  const [pendingAfterSettingsChange] = await dbConn.query(
+    'SELECT id FROM customer_pending_credentials WHERE customer_id = ?',
+    [custId]
+  );
+  assert.equal(pendingAfterSettingsChange.length, 0);
+
+  // Staff credential management remains strictly Admin-only (Manager receives 403)
+  const [[staffTarget]] = await dbConn.query(
+    "SELECT id FROM users WHERE role = 'Manager' LIMIT 1"
+  );
+  const mgrStaffGen = await fetch(
+    `${baseUrl}/staff/${staffTarget.id}/temporary-password`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${managerToken}` },
+    }
+  );
+  assert.equal(mgrStaffGen.status, 403);
+
+  const mgrStaffReset = await fetch(
+    `${baseUrl}/staff/${staffTarget.id}/reset-password`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${managerToken}` },
+    }
+  );
+  assert.equal(mgrStaffReset.status, 403);
+
+  // Manager lacking customers.edit cannot reset credentials (403)
+  const [[editPermRow]] = await dbConn.query(
+    "SELECT id FROM permissions WHERE permission_key = 'customers.edit' LIMIT 1"
+  );
+  await dbConn.query(
+    "UPDATE role_permissions SET is_granted = 0 WHERE role_name = 'Manager' AND permission_id = ?",
+    [editPermRow.id]
+  );
+  try {
+    const noEditReset = await fetch(
+      `${baseUrl}/customers/${custId}/reset-password`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${managerToken}` },
+      }
+    );
+    assert.equal(noEditReset.status, 403);
+
+    const noEditDetail = await (
+      await fetch(`${baseUrl}/customers/${custId}`, {
+        headers: { Authorization: `Bearer ${managerToken}` },
+      })
+    ).json();
+    assert.equal(noEditDetail.actorPermissions.canResetCredentials, false);
+    assert.equal(noEditDetail.actorPermissions.canViewCredentials, true);
+  } finally {
+    await dbConn.query(
+      "UPDATE role_permissions SET is_granted = 1 WHERE role_name = 'Manager' AND permission_id = ?",
+      [editPermRow.id]
+    );
+  }
+});
+
+test('15. Loan-level collector assignment grants Collector My Customers & profile access without duplicate rows or cross-collector leakage', async () => {
+  const { seedEssentialMasterData } = require('../src/config/schema');
+  await seedEssentialMasterData(pool);
+
+  // Create a customer WITHOUT customer-level collector assignment
+  const custRes = await fetch(`${baseUrl}/customers`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({
+      fullName: 'Loan Scoped Customer',
+      mobileNumber: '9876509911',
+      kycDocuments: [
+        {
+          documentTypeId: docTypeId,
+          documentNumber: '567890123456',
+          fileName: 'loan-scoped-aadhaar.png',
+          mimeType: 'image/png',
+          fileDataBase64: SAMPLE_PNG_BASE64,
+        },
+        {
+          documentTypeId: panDocTypeId,
+          documentNumber: 'ABCDE9911F',
+          fileName: 'loan-scoped-pan.png',
+          mimeType: 'image/png',
+          fileDataBase64: SAMPLE_PNG_BASE64,
+        },
+      ],
+    }),
+  });
+  assert.equal(custRes.status, 201);
+  const loanScopedCust = (await custRes.json()).customer;
+  uploadedCustomerIds.push(loanScopedCust.id);
+  assert.equal(loanScopedCust.assignedCollectorId, null);
+
+  // Before loan assignment, neither Collector A nor Collector B can access this customer
+  const preAccessA = await fetch(`${baseUrl}/customers/${loanScopedCust.id}`, {
+    headers: { Authorization: `Bearer ${collectorAToken}` },
+  });
+  assert.equal(preAccessA.status, 403);
+
+  // Create 2 loans for that customer assigned ONLY via loans.assigned_collector_id = collectorAId
+  const [[loanTypeRow]] = await dbConn.query(
+    'SELECT id FROM master_loan_types ORDER BY id ASC LIMIT 1'
+  );
+  const [[freqRow]] = await dbConn.query(
+    'SELECT id, code FROM master_repayment_frequencies ORDER BY id ASC LIMIT 1'
+  );
+  const [[adminRow]] = await dbConn.query(
+    "SELECT id FROM users WHERE role = 'Admin' LIMIT 1"
+  );
+
+  for (const codeSuffix of ['90001', '90002']) {
+    await dbConn.query(
+      `INSERT INTO loans (
+         loan_code, customer_id, loan_type_id, repayment_frequency_id,
+         repayment_frequency_code, assigned_collector_id, principal_amount,
+         interest_calculation_type, interest_rate, interest_rate_period,
+         loan_tenure, number_of_installments, loan_start_date, first_repayment_date,
+         maturity_date, processing_fee_type, processing_fee_rate, processing_fee_amount,
+         late_fee_type, late_fee_value, guarantor_mode_snapshot, installment_amount,
+         total_interest, total_payable, total_paid, outstanding_amount, overdue_amount,
+         penalty_amount, status, created_by
+       ) VALUES (?, ?, ?, ?, ?, ?, 25000, 'Flat', 12, 'Yearly', 6, 6, '2026-12-01', '2026-12-01', '2027-05-01', 'percentage', 0, 0, 'none', 0, 'optional', 4500, 2000, 27000, 0, 27000, 0, 0, 'Active', ?)`,
+      [
+        `LN-${codeSuffix}`,
+        loanScopedCust.id,
+        loanTypeRow.id,
+        freqRow.id,
+        freqRow.code,
+        collectorAId,
+        adminRow.id,
+      ]
+    );
+  }
+
+  // Collector A sees the customer ONCE (no duplicates from 2 loans) in My Customers and can open Customer Profile
+  const listA = await (
+    await fetch(`${baseUrl}/customers?search=9876509911`, {
+      headers: { Authorization: `Bearer ${collectorAToken}` },
+    })
+  ).json();
+  const matchedA = listA.items.filter((c) => c.id === loanScopedCust.id);
+  assert.equal(matchedA.length, 1);
+
+  const profileARes = await fetch(`${baseUrl}/customers/${loanScopedCust.id}`, {
+    headers: { Authorization: `Bearer ${collectorAToken}` },
+  });
+  assert.equal(profileARes.status, 200);
+
+  // Collector B remains strictly blocked (403 on detail, 0 matches in list)
+  const listB = await (
+    await fetch(`${baseUrl}/customers?search=9876509911`, {
+      headers: { Authorization: `Bearer ${collectorBToken}` },
+    })
+  ).json();
+  assert.equal(
+    listB.items.some((c) => c.id === loanScopedCust.id),
+    false
+  );
+
+  const profileBRes = await fetch(`${baseUrl}/customers/${loanScopedCust.id}`, {
+    headers: { Authorization: `Bearer ${collectorBToken}` },
+  });
+  assert.equal(profileBRes.status, 403);
 });

@@ -15,6 +15,7 @@ import { APP_UI } from '../components/ui/layoutTokens'
 import ModalShell from '../components/ui/ModalShell'
 import PasswordField from '../components/ui/PasswordField'
 import StatusBanner from '../components/ui/StatusBanner'
+import { useAuth } from '../hooks/useAuth'
 import { useSettings } from '../hooks/useSettings'
 import { extractApiError, setAccessToken } from '../services/api'
 import {
@@ -82,6 +83,13 @@ function validateStrongPasswordClient(password) {
 }
 
 export default function SettingsPage() {
+  const { user, setAuthenticatedUser } = useAuth()
+  const isAdmin = user?.role === 'Admin'
+  const visibleTabs = isAdmin
+    ? SETTINGS_TABS
+    : SETTINGS_TABS.filter((tab) => tab.key !== 'backup')
+  const [canEditSettings, setCanEditSettings] = useState(isAdmin)
+  const canEdit = isAdmin || canEditSettings
   const { applyPreferences, refreshPreferences } = useSettings()
   const [activeTab, setActiveTab] = useState('company')
   const [isLoading, setIsLoading] = useState(true)
@@ -146,6 +154,9 @@ export default function SettingsPage() {
       financialYear:
         data.businessSettings?.financialYear || 'April - March',
     })
+    if (data.actorPermissions?.canEdit !== undefined) {
+      setCanEditSettings(Boolean(data.actorPermissions.canEdit))
+    }
     if (data.options) {
       setOptions({
         currencies: data.options.currencies || FALLBACK_CURRENCY_OPTIONS,
@@ -195,7 +206,7 @@ export default function SettingsPage() {
   // --- 1. Company Profile Handlers ---
   const handleCompanySubmit = async (e) => {
     e.preventDefault()
-    if (isSavingCompany) return
+    if (!canEdit || isSavingCompany) return
 
     const nextErrors = {}
     const trimmedName = companyForm.companyName.trim()
@@ -252,7 +263,7 @@ export default function SettingsPage() {
   // --- 2. Business Settings Handlers ---
   const handleBusinessSubmit = async (e) => {
     e.preventDefault()
-    if (isSavingBusiness) return
+    if (!canEdit || isSavingBusiness) return
 
     setIsSavingBusiness(true)
     setBanner({ type: '', message: '' })
@@ -310,6 +321,9 @@ export default function SettingsPage() {
       const res = await changeOwnPassword(passwordForm)
       if (res.accessToken) {
         setAccessToken(res.accessToken)
+      }
+      if (res.user) {
+        setAuthenticatedUser(res.user)
       }
       setPasswordForm({
         currentPassword: '',
@@ -453,7 +467,7 @@ export default function SettingsPage() {
           aria-label="Settings sections"
           className={APP_UI.tabList}
         >
-          {SETTINGS_TABS.map(({ key, label, icon: Icon }) => {
+          {visibleTabs.map(({ key, label, icon: Icon }) => {
             const isActive = activeTab === key
             return (
               <button
@@ -506,6 +520,12 @@ export default function SettingsPage() {
                   noValidate
                   className="flex flex-col gap-5 p-6"
                 >
+                  {!canEdit ? (
+                    <StatusBanner
+                      tone="info"
+                      message="View-only mode: you do not have permission to edit Company Profile."
+                    />
+                  ) : null}
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="sm:col-span-2">
                       <label htmlFor="settings-company-name" className={APP_UI.modalLabel}>
@@ -524,7 +544,8 @@ export default function SettingsPage() {
                             setCompanyErrors((p) => ({ ...p, companyName: '' }))
                           }
                         }}
-                        disabled={isSavingCompany}
+                        disabled={!canEdit || isSavingCompany}
+                        readOnly={!canEdit}
                         placeholder="Enter company name"
                         className={APP_UI.modalInput}
                       />
@@ -555,7 +576,8 @@ export default function SettingsPage() {
                             }))
                           }
                         }}
-                        disabled={isSavingCompany}
+                        disabled={!canEdit || isSavingCompany}
+                        readOnly={!canEdit}
                         placeholder="10-digit mobile number"
                         className={APP_UI.modalInput}
                       />
@@ -583,7 +605,8 @@ export default function SettingsPage() {
                             setCompanyErrors((p) => ({ ...p, email: '' }))
                           }
                         }}
-                        disabled={isSavingCompany}
+                        disabled={!canEdit || isSavingCompany}
+                        readOnly={!canEdit}
                         placeholder="company@example.com"
                         className={APP_UI.modalInput}
                       />
@@ -611,7 +634,8 @@ export default function SettingsPage() {
                             setCompanyErrors((p) => ({ ...p, address: '' }))
                           }
                         }}
-                        disabled={isSavingCompany}
+                        disabled={!canEdit || isSavingCompany}
+                        readOnly={!canEdit}
                         placeholder="Enter company address"
                         className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#111111] placeholder:text-[#9CA3AF] focus:border-[#111111] focus:outline-none disabled:bg-[#F9FAFB] disabled:text-[#6B7280]"
                       />
@@ -623,22 +647,24 @@ export default function SettingsPage() {
                     </div>
                   </div>
 
-                  <div className="flex justify-end border-t border-[#E5E7EB] pt-4">
-                    <button
-                      type="submit"
-                      disabled={isSavingCompany}
-                      className={APP_UI.btnPrimary}
-                    >
-                      {isSavingCompany ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                      <span>
-                        {isSavingCompany ? 'Saving...' : 'Save Company Profile'}
-                      </span>
-                    </button>
-                  </div>
+                  {canEdit ? (
+                    <div className="flex justify-end border-t border-[#E5E7EB] pt-4">
+                      <button
+                        type="submit"
+                        disabled={isSavingCompany}
+                        className={APP_UI.btnPrimary}
+                      >
+                        {isSavingCompany ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>
+                          {isSavingCompany ? 'Saving...' : 'Save Company Profile'}
+                        </span>
+                      </button>
+                    </div>
+                  ) : null}
                 </form>
               </section>
             ) : null}
@@ -656,6 +682,12 @@ export default function SettingsPage() {
                   onSubmit={handleBusinessSubmit}
                   className="flex flex-col gap-5 p-6"
                 >
+                  {!canEdit ? (
+                    <StatusBanner
+                      tone="info"
+                      message="View-only mode: you do not have permission to edit Business Settings."
+                    />
+                  ) : null}
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <div>
                       <label htmlFor="settings-currency" className={APP_UI.modalLabel}>
@@ -670,7 +702,7 @@ export default function SettingsPage() {
                             currency: e.target.value,
                           }))
                         }
-                        disabled={isSavingBusiness}
+                        disabled={!canEdit || isSavingBusiness}
                         className={APP_UI.modalInput}
                       >
                         {options.currencies.map((opt) => (
@@ -694,7 +726,7 @@ export default function SettingsPage() {
                             dateFormat: e.target.value,
                           }))
                         }
-                        disabled={isSavingBusiness}
+                        disabled={!canEdit || isSavingBusiness}
                         className={APP_UI.modalInput}
                       >
                         {options.dateFormats.map((opt) => (
@@ -718,7 +750,7 @@ export default function SettingsPage() {
                             financialYear: e.target.value,
                           }))
                         }
-                        disabled={isSavingBusiness}
+                        disabled={!canEdit || isSavingBusiness}
                         className={APP_UI.modalInput}
                       >
                         {options.financialYears.map((opt) => (
@@ -730,22 +762,24 @@ export default function SettingsPage() {
                     </div>
                   </div>
 
-                  <div className="flex justify-end border-t border-[#E5E7EB] pt-4">
-                    <button
-                      type="submit"
-                      disabled={isSavingBusiness}
-                      className={APP_UI.btnPrimary}
-                    >
-                      {isSavingBusiness ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                      <span>
-                        {isSavingBusiness ? 'Saving...' : 'Save Business Settings'}
-                      </span>
-                    </button>
-                  </div>
+                  {canEdit ? (
+                    <div className="flex justify-end border-t border-[#E5E7EB] pt-4">
+                      <button
+                        type="submit"
+                        disabled={isSavingBusiness}
+                        className={APP_UI.btnPrimary}
+                      >
+                        {isSavingBusiness ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>
+                          {isSavingBusiness ? 'Saving...' : 'Save Business Settings'}
+                        </span>
+                      </button>
+                    </div>
+                  ) : null}
                 </form>
               </section>
             ) : null}
@@ -854,7 +888,7 @@ export default function SettingsPage() {
             ) : null}
 
             {/* 4. Backup & Restore */}
-            {activeTab === 'backup' ? (
+            {isAdmin && activeTab === 'backup' ? (
               <section className={APP_UI.sectionCard}>
                 <div className={APP_UI.sectionCardHeader}>
                   <h3 className="text-sm font-semibold text-[#111111]">

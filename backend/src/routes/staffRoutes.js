@@ -2,6 +2,7 @@ const express = require('express');
 const staffController = require('../controllers/staffController');
 const { authenticate } = require('../middleware/authMiddleware');
 const { requirePermission } = require('../middleware/permissionMiddleware');
+const { authorizeRoles } = require('../middleware/roleMiddleware');
 
 const router = express.Router();
 
@@ -19,6 +20,16 @@ router.patch(
   '/:id/status',
   requirePermission('staff.toggle_status'),
   staffController.updateStaffStatus
+);
+router.post(
+  '/:id/temporary-password',
+  authorizeRoles('Admin'),
+  staffController.ensureTemporaryPassword
+);
+router.post(
+  '/:id/reset-password',
+  authorizeRoles('Admin'),
+  staffController.resetTemporaryPassword
 );
 
 module.exports = router;

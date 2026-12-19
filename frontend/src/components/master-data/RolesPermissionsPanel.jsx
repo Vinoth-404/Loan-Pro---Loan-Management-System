@@ -3,7 +3,6 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronUp,
-  History,
   Loader2,
   Lock,
   Pencil,
@@ -18,7 +17,6 @@ import {
   X,
 } from 'lucide-react'
 import { extractApiError } from '../../services/api'
-import { formatLoanDateTime as formatTimestamp } from '../../utils/loanFormat'
 import {
   createCustomRole,
   deleteCustomRole,
@@ -29,7 +27,6 @@ import {
   updateCustomRoleStatus,
   updateRolePermissions,
 } from '../../services/masterDataService'
-import { AppEmptyState } from '../ui/DataStates'
 import { APP_UI } from '../ui/layoutTokens'
 import StatusBanner from '../ui/StatusBanner'
 import RoleFormModal from './RoleFormModal'
@@ -184,7 +181,7 @@ function ConfirmActionModal({
         {mode === 'restore' ? (
           <p className="text-sm text-[#4B5563]">
             This will reset <strong className="text-[#111111]">{roleName}</strong>{' '}
-            to its default permissions and record the change in the audit log.
+            to its default permissions.
           </p>
         ) : mode === 'status' ? (
           <p className="text-sm text-[#4B5563]">
@@ -198,8 +195,7 @@ function ConfirmActionModal({
         ) : mode === 'delete' ? (
           <p className="text-sm text-[#4B5563]">
             Are you sure you want to permanently delete{' '}
-            <strong className="text-[#111111]">{roleName}</strong>? This action
-            will be recorded in the audit log.
+            <strong className="text-[#111111]">{roleName}</strong>?
           </p>
         ) : (
           <div className="space-y-3 text-sm text-[#4B5563]">
@@ -259,7 +255,6 @@ function ConfirmActionModal({
 
 export default function RolesPermissionsPanel() {
   const [roles, setRoles] = useState([])
-  const [auditLogs, setAuditLogs] = useState([])
   const [selectedRole, setSelectedRole] = useState('Manager')
   const [roleMatrix, setRoleMatrix] = useState(null)
   const [draftKeys, setDraftKeys] = useState([])
@@ -292,7 +287,6 @@ export default function RolesPermissionsPanel() {
     getRolesOverview(controller.signal)
       .then((data) => {
         setRoles(data.roles || [])
-        setAuditLogs(data.auditLogs || [])
         setOverviewError(null)
       })
       .catch((error) => {
@@ -441,7 +435,6 @@ export default function RolesPermissionsPanel() {
         payload,
       )
       setRoles(response.roles || [])
-      setAuditLogs(response.auditLogs || [])
       setRoleMatrix(response)
       setSelectedRole(response.role.roleName)
       setActionBanner({
@@ -454,7 +447,6 @@ export default function RolesPermissionsPanel() {
 
     const response = await createCustomRole(payload)
     setRoles(response.roles || [])
-    setAuditLogs(response.auditLogs || [])
     setRoleMatrix(response)
     setDraftKeys([])
     setIsLoadingMatrix(false)
@@ -467,8 +459,12 @@ export default function RolesPermissionsPanel() {
     })
   }
 
+  function isAdminOnlyModuleForRole(moduleKey) {
+    return selectedRole === 'Manager' && moduleKey === 'master_data'
+  }
+
   function handleToggleModuleSwitch(mod) {
-    if (!isConfigurable) return
+    if (!isConfigurable || isAdminOnlyModuleForRole(mod.moduleKey)) return
     setActionBanner(null)
 
     const modKeys = (mod.actions || []).map(
@@ -500,7 +496,8 @@ export default function RolesPermissionsPanel() {
   }
 
   function handleTogglePermission(permissionKey) {
-    if (!isConfigurable) return
+    const moduleKey = String(permissionKey || '').split('.')[0]
+    if (!isConfigurable || isAdminOnlyModuleForRole(moduleKey)) return
     setActionBanner(null)
     setDraftKeys((prev) =>
       prev.includes(permissionKey)
@@ -510,7 +507,7 @@ export default function RolesPermissionsPanel() {
   }
 
   function handleToggleModuleRow(moduleItem) {
-    if (!isConfigurable) return
+    if (!isConfigurable || isAdminOnlyModuleForRole(moduleItem.moduleKey)) return
     setActionBanner(null)
     const moduleKeys = (moduleItem.actions || []).map(
       (actionKey) => `${moduleItem.moduleKey}.${actionKey}`,
@@ -556,7 +553,6 @@ export default function RolesPermissionsPanel() {
       if (confirmModal.mode === 'delete') {
         const response = await deleteCustomRole(selectedRole)
         setRoles(response.roles || [])
-        if (response.auditLogs) setAuditLogs(response.auditLogs)
         setConfirmModal({
           isOpen: false,
           mode: 'save',
@@ -578,7 +574,6 @@ export default function RolesPermissionsPanel() {
         const nextActive = !activeRoleMeta?.isActive
         const response = await updateCustomRoleStatus(selectedRole, nextActive)
         if (response.roles) setRoles(response.roles)
-        if (response.auditLogs) setAuditLogs(response.auditLogs)
         setRoleMatrix(response)
         setConfirmModal({
           isOpen: false,
@@ -606,7 +601,6 @@ export default function RolesPermissionsPanel() {
       setDraftKeys(nextGranted)
 
       if (response.roles) setRoles(response.roles)
-      if (response.auditLogs) setAuditLogs(response.auditLogs)
 
       setConfirmModal({
         isOpen: false,
@@ -928,11 +922,6 @@ export default function RolesPermissionsPanel() {
                 </span>
               </div>
             ))}
-            <div className="bg-[#FAFAFA] px-5 py-3.5 text-xs text-[#6B7280]">
-              All administrative and staff modules (Dashboard, Accounts, Staff
-              Management, Reports, Master Data, Settings) remain blocked for
-              Customer accounts.
-            </div>
           </div>
         ) : roleMatrix?.modules ? (
           <div>
@@ -942,12 +931,15 @@ export default function RolesPermissionsPanel() {
                 const modKeys = (mod.actions || []).map(
                   (actionKey) => `${mod.moduleKey}.${actionKey}`,
                 )
-                const enabledActionCount = modKeys.filter((key) =>
-                  draftKeys.includes(key),
-                ).length
-                const isEnabled = enabledActionCount > 0
+                const isAdminOnlyModule = isAdminOnlyModuleForRole(mod.moduleKey)
+                const enabledActionCount = isAdminOnlyModule
+                  ? 0
+                  : modKeys.filter((key) => draftKeys.includes(key)).length
+                const isEnabled = !isAdminOnlyModule && enabledActionCount > 0
                 const isPartial =
-                  isEnabled && enabledActionCount < modKeys.length
+                  !isAdminOnlyModule &&
+                  isEnabled &&
+                  enabledActionCount < modKeys.length
 
                 return (
                   <div
@@ -959,6 +951,12 @@ export default function RolesPermissionsPanel() {
                         <span className="text-sm font-medium text-[#111111]">
                           {mod.moduleLabel}
                         </span>
+                        {isAdminOnlyModule ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2 py-0.5 text-[10px] font-medium text-[#4B5563]">
+                            <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                            Admin Only
+                          </span>
+                        ) : null}
                         {isPartial ? (
                           <span className="rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2 py-0.5 text-[10px] font-medium text-[#4B5563]">
                             {enabledActionCount} of {modKeys.length} actions
@@ -980,24 +978,30 @@ export default function RolesPermissionsPanel() {
                       >
                         {isEnabled ? 'ON' : 'OFF'}
                       </span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={isEnabled}
-                        aria-label={`Toggle ${mod.moduleLabel} access`}
-                        onClick={() => handleToggleModuleSwitch(mod)}
-                        className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
-                          isEnabled
-                            ? 'border-[#111111] bg-[#111111]'
-                            : 'border-[#D1D5DB] bg-[#E5E7EB]'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
-                            isEnabled ? 'translate-x-6' : 'translate-x-1'
+                      {isAdminOnlyModule ? (
+                        <span className="inline-flex h-7 items-center rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] px-2.5 text-[11px] font-medium text-[#6B7280]">
+                          Restricted
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isEnabled}
+                          aria-label={`Toggle ${mod.moduleLabel} access`}
+                          onClick={() => handleToggleModuleSwitch(mod)}
+                          className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
+                            isEnabled
+                              ? 'border-[#111111] bg-[#111111]'
+                              : 'border-[#D1D5DB] bg-[#E5E7EB]'
                           }`}
-                        />
-                      </button>
+                        >
+                          <span
+                            className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                              isEnabled ? 'translate-x-6' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                      )}
                     </div>
                   </div>
                 )
@@ -1133,64 +1137,6 @@ export default function RolesPermissionsPanel() {
             </div>
           </div>
         ) : null}
-      </section>
-
-      {/* Section 3: Permission Change Audit Log */}
-      <section className={APP_UI.sectionCard}>
-        <div className={APP_UI.sectionCardHeader}>
-          <div className="flex items-center gap-2">
-            <History className="h-4 w-4 text-[#111111]" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-[#111111]">
-              Recent Permission Changes
-            </h2>
-          </div>
-          <span className="text-xs text-[#6B7280]">
-            {auditLogs.length}{' '}
-            {auditLogs.length === 1 ? 'entry' : 'entries'}
-          </span>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className={APP_UI.table}>
-            <thead>
-              <tr className={APP_UI.tableHeadRow}>
-                <th className={APP_UI.tableHeadCell}>Timestamp</th>
-                <th className={APP_UI.tableHeadCell}>Role</th>
-                <th className={APP_UI.tableHeadCell}>Updated By</th>
-                <th className={APP_UI.tableHeadCell}>Summary</th>
-              </tr>
-            </thead>
-            <tbody className={APP_UI.tableBody}>
-              {auditLogs.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="p-0">
-                    <AppEmptyState
-                      icon={History}
-                      message="No permission changes recorded yet."
-                    />
-                  </td>
-                </tr>
-              ) : (
-                auditLogs.map((entry) => (
-                  <tr key={entry.id} className={APP_UI.tableBodyRow}>
-                    <td className={APP_UI.tableCell}>
-                      {formatTimestamp(entry.createdAt)}
-                    </td>
-                    <td className={APP_UI.tableCellStrong}>
-                      {entry.targetRole}
-                    </td>
-                    <td className={APP_UI.tableCell}>
-                      {entry.actorName || entry.actorUsername || 'Admin'}
-                    </td>
-                    <td className="break-words px-4 py-3 text-[#111111]">
-                      {entry.summary}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
       </section>
 
       <RoleFormModal

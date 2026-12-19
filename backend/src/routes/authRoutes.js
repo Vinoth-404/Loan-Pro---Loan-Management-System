@@ -8,6 +8,7 @@ router.post('/register', authController.registerCustomer);
 router.post('/login', authController.login);
 router.post('/refresh', authController.refresh);
 router.post('/logout', authController.logout);
+router.post('/change-password', authenticate, authController.changePassword);
 router.get('/me', authenticate, authController.me);
 
 module.exports = router;

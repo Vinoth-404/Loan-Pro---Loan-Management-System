@@ -3,9 +3,12 @@ const bcrypt = require('bcrypt');
 const env = require('../config/env');
 const { pool } = require('../config/db');
 const companyModel = require('../models/companyModel');
+const customerModel = require('../models/customerModel');
 const refreshTokenModel = require('../models/refreshTokenModel');
+const rolePermissionModel = require('../models/rolePermissionModel');
 const systemSettingsModel = require('../models/systemSettingsModel');
 const userModel = require('../models/userModel');
+const authService = require('./authService');
 const {
   hashToken,
   parseDurationMs,
@@ -180,19 +183,33 @@ async function getRuntimePreferences() {
 
   return {
     companyName: company?.company_name || 'Loan Pro Management',
+    companyMobileNumber: company?.mobile_number || '',
+    companyEmail: company?.email || '',
+    companyAddress: company?.address || '',
     ...businessSettings,
   };
 }
 
-async function getAdminSettings() {
+async function getAdminSettings(auth = null) {
   const [company, businessSettings] = await Promise.all([
     companyModel.findPrimaryCompany(),
     systemSettingsModel.getBusinessSettings(),
   ]);
 
+  const canEdit =
+    !auth ||
+    auth.role === 'Admin' ||
+    (await rolePermissionModel.hasRolePermission(auth.role, 'settings.edit'));
+
   return {
     companyProfile: formatCompanyProfile(company),
     businessSettings,
+    actorPermissions: {
+      canView: true,
+      canEdit,
+      canBackup: !auth || auth.role === 'Admin',
+      canChangePassword: true,
+    },
     options: {
       currencies: CURRENCY_OPTIONS,
       dateFormats: DATE_FORMAT_OPTIONS,
@@ -338,15 +355,27 @@ async function changeOwnPassword({
   const nextHash = await bcrypt.hash(rawNew, BCRYPT_SALT_ROUNDS);
   const refreshDurationMs = parseDurationMs(env.jwt.refreshExpiresIn);
   const expiresAt = new Date(Date.now() + refreshDurationMs);
-  const accessToken = signAccessToken(user);
-  const refreshToken = signRefreshToken(user, env.jwt.refreshExpiresIn);
-  const tokenHash = hashToken(refreshToken);
+
+  let accessToken;
+  let refreshToken;
+  let safeUser;
 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    await userModel.updateUserPassword(userId, nextHash, conn);
+    await userModel.updatePasswordAndClearForce(
+      { userId: user.id, passwordHash: nextHash },
+      conn
+    );
+    if (user.role === 'Customer') {
+      await customerModel.deletePendingCredentialByUserId(user.id, conn);
+    }
     await refreshTokenModel.revokeAllUserRefreshTokens(userId, conn);
+
+    const updatedUser = await userModel.findUserById(userId, conn);
+    accessToken = signAccessToken(updatedUser);
+    refreshToken = signRefreshToken(updatedUser, env.jwt.refreshExpiresIn);
+    const tokenHash = hashToken(refreshToken);
     await refreshTokenModel.createRefreshToken(
       {
         userId: user.id,
@@ -357,6 +386,7 @@ async function changeOwnPassword({
       },
       conn
     );
+    safeUser = await authService.buildUserResponse(updatedUser, conn);
     await conn.commit();
   } catch (error) {
     await conn.rollback().catch(() => {});
@@ -369,6 +399,8 @@ async function changeOwnPassword({
     accessToken,
     expiresIn: env.jwt.accessExpiresIn,
     refreshToken,
+    refreshCookieMaxAgeMs: refreshDurationMs,
+    user: safeUser,
   };
 }
 

@@ -16,6 +16,7 @@ const {
   seedEssentialMasterData,
   seedRolesAndPermissions,
 } = require('../src/config/schema');
+const { DEFAULT_ROLE_GRANTS } = require('../src/config/permissionCatalog');
 const systemSettingsModel = require('../src/models/systemSettingsModel');
 const app = require('../src/app');
 const {
@@ -66,6 +67,7 @@ test.before(async () => {
     buildMysqlConnectionOptions({ database: TEST_DB })
   );
   await safeResetTestDatabase(dbConn, TEST_DB);
+  await dbConn.query('DELETE FROM role_permissions');
   await seedEssentialMasterData(pool);
   await seedRolesAndPermissions(pool);
 
@@ -117,12 +119,25 @@ test.after(async () => {
   await closeDatabasePool();
 });
 
-test('1. Enforces strict Admin authorization on all Settings & Backup endpoints', async () => {
+test('1. Enforces Settings RBAC permissions and strict Admin-only Backup & Restore', async () => {
   // Unauthenticated
   const unauthRes = await fetch(`${baseUrl}/settings`);
   assert.equal(unauthRes.status, 401);
 
-  // Non-Admin roles blocked on every Settings management endpoint
+  // Admin has full Settings and Backup/Restore access
+  const adminGetRes = await fetch(`${baseUrl}/settings`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(adminGetRes.status, 200);
+  const adminGetBody = await adminGetRes.json();
+  assert.deepEqual(adminGetBody.actorPermissions, {
+    canView: true,
+    canEdit: true,
+    canBackup: true,
+    canChangePassword: true,
+  });
+
+  // Non-permitted roles (Collector without grants, Customer) blocked on every Settings endpoint
   const protectedEndpoints = [
     ['GET', '/settings'],
     ['PUT', '/settings/company'],
@@ -132,7 +147,7 @@ test('1. Enforces strict Admin authorization on all Settings & Backup endpoints'
     ['POST', '/settings/backup/restore'],
   ];
 
-  for (const token of [managerToken, collectorToken, customerToken]) {
+  for (const token of [collectorToken, customerToken]) {
     for (const [method, endpoint] of protectedEndpoints) {
       const res = await fetch(`${baseUrl}${endpoint}`, {
         method,
@@ -145,20 +160,253 @@ test('1. Enforces strict Admin authorization on all Settings & Backup endpoints'
       assert.equal(
         res.status,
         403,
-        `Expected 403 for ${method} ${endpoint} with non-Admin token, got ${res.status}`
+        `Expected 403 for ${method} ${endpoint} with non-permitted role, got ${res.status}`
       );
     }
   }
 
-  // Non-sensitive runtime preferences readable by authenticated staff
+  // Manager with default settings.view (without settings.edit) can read Settings and invoke own password change,
+  // but cannot edit company/business settings or access Backup & Restore.
+  const mgrViewRes = await fetch(`${baseUrl}/settings`, {
+    headers: { Authorization: `Bearer ${managerToken}` },
+  });
+  assert.equal(mgrViewRes.status, 200);
+  const mgrViewBody = await mgrViewRes.json();
+  assert.equal(mgrViewBody.actorPermissions?.canView, true);
+  assert.equal(mgrViewBody.actorPermissions?.canEdit, false);
+  assert.equal(mgrViewBody.actorPermissions?.canBackup, false);
+
+  const mgrPwdCheckRes = await fetch(
+    `${baseUrl}/settings/security/change-password`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${managerToken}`,
+      },
+      body: JSON.stringify({
+        currentPassword: 'WrongPassword@1',
+        newPassword: 'UpdatedPassword@456',
+        confirmNewPassword: 'UpdatedPassword@456',
+      }),
+    }
+  );
+  // 401 proves settings.view permission check passed and reached credential verification
+  assert.equal(mgrPwdCheckRes.status, 401);
+
+  for (const [method, endpoint] of [
+    ['PUT', '/settings/company'],
+    ['PUT', '/settings/business'],
+    ['GET', '/settings/backup'],
+    ['POST', '/settings/backup/restore'],
+  ]) {
+    const res = await fetch(`${baseUrl}${endpoint}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${managerToken}`,
+      },
+      body: method === 'GET' ? undefined : JSON.stringify({}),
+    });
+    assert.equal(
+      res.status,
+      403,
+      `Expected 403 for ${method} ${endpoint} with Manager default permissions, got ${res.status}`
+    );
+  }
+
+  // Granting settings.edit allows Manager to edit Company Profile & Business Settings,
+  // while Backup & Restore remain strictly Admin-only.
+  const grantMgrEditRes = await fetch(
+    `${baseUrl}/master-data/roles/Manager/permissions`,
+    {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        grantedKeys: [...DEFAULT_ROLE_GRANTS.Manager, 'settings.edit'],
+      }),
+    }
+  );
+  assert.equal(grantMgrEditRes.status, 200);
+
+  const mgrEditViewRes = await fetch(`${baseUrl}/settings`, {
+    headers: { Authorization: `Bearer ${managerToken}` },
+  });
+  assert.equal(mgrEditViewRes.status, 200);
+  const mgrEditViewBody = await mgrEditViewRes.json();
+  assert.equal(mgrEditViewBody.actorPermissions?.canEdit, true);
+  assert.equal(mgrEditViewBody.actorPermissions?.canBackup, false);
+
+  const mgrUpdateCompanyRes = await fetch(`${baseUrl}/settings/company`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${managerToken}`,
+    },
+    body: JSON.stringify({
+      companyName: 'Loan Pro Initial',
+      address: '100 Mount Road, Chennai',
+      mobileNumber: '9876543210',
+      email: '',
+    }),
+  });
+  assert.equal(mgrUpdateCompanyRes.status, 200);
+
+  const mgrUpdateBizRes = await fetch(`${baseUrl}/settings/business`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${managerToken}`,
+    },
+    body: JSON.stringify({
+      currency: 'INR',
+      dateFormat: 'DD MMM YYYY',
+      financialYear: 'April - March',
+    }),
+  });
+  assert.equal(mgrUpdateBizRes.status, 200);
+
+  for (const [method, endpoint] of [
+    ['GET', '/settings/backup'],
+    ['POST', '/settings/backup/restore'],
+  ]) {
+    const res = await fetch(`${baseUrl}${endpoint}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${managerToken}`,
+      },
+      body: method === 'GET' ? undefined : JSON.stringify({}),
+    });
+    assert.equal(
+      res.status,
+      403,
+      `Expected 403 for ${method} ${endpoint} even when Manager has settings.edit`
+    );
+  }
+
+  // Non-Admin (Collector) cannot access Backup & Restore even if granted Settings permissions
+  const grantColSettingsRes = await fetch(
+    `${baseUrl}/master-data/roles/Collector/permissions`,
+    {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        grantedKeys: [
+          ...DEFAULT_ROLE_GRANTS.Collector,
+          'settings.view',
+          'settings.edit',
+        ],
+      }),
+    }
+  );
+  assert.equal(grantColSettingsRes.status, 200);
+
+  for (const [method, endpoint] of [
+    ['GET', '/settings/backup'],
+    ['POST', '/settings/backup/restore'],
+  ]) {
+    const res = await fetch(`${baseUrl}${endpoint}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${collectorToken}`,
+      },
+      body: method === 'GET' ? undefined : JSON.stringify({}),
+    });
+    assert.equal(
+      res.status,
+      403,
+      `Expected 403 for ${method} ${endpoint} even when Collector has Settings permissions`
+    );
+  }
+
+  // Revoking settings.view blocks Manager read and own password change
+  const revokeMgrViewRes = await fetch(
+    `${baseUrl}/master-data/roles/Manager/permissions`,
+    {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        grantedKeys: [...DEFAULT_ROLE_GRANTS.Manager].filter(
+          (key) => key !== 'settings.view'
+        ),
+      }),
+    }
+  );
+  assert.equal(revokeMgrViewRes.status, 200);
+
+  const mgrRevokedGet = await fetch(`${baseUrl}/settings`, {
+    headers: { Authorization: `Bearer ${managerToken}` },
+  });
+  assert.equal(mgrRevokedGet.status, 403);
+
+  const mgrRevokedPwd = await fetch(
+    `${baseUrl}/settings/security/change-password`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${managerToken}`,
+      },
+      body: JSON.stringify({
+        currentPassword: 'WrongPassword@1',
+        newPassword: 'UpdatedPassword@456',
+        confirmNewPassword: 'UpdatedPassword@456',
+      }),
+    }
+  );
+  assert.equal(mgrRevokedPwd.status, 403);
+
+  // Restore default Manager and Collector permissions cleanly
+  for (const roleName of ['Manager', 'Collector']) {
+    const restorePermRes = await fetch(
+      `${baseUrl}/master-data/roles/${roleName}/permissions/restore`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }
+    );
+    assert.equal(restorePermRes.status, 200);
+  }
+
+  // Non-sensitive runtime preferences readable by authenticated staff and Customer
   const prefRes = await fetch(`${baseUrl}/settings/preferences`, {
     headers: { Authorization: `Bearer ${collectorToken}` },
   });
   assert.equal(prefRes.status, 200);
   const prefs = await prefRes.json();
+  assert.equal(prefs.companyName, 'Loan Pro Initial');
+  assert.equal(prefs.companyMobileNumber, '9876543210');
+  assert.equal(prefs.companyEmail, '');
+  assert.equal(prefs.companyAddress, '100 Mount Road, Chennai');
   assert.equal(prefs.currency, 'INR');
   assert.equal(prefs.dateFormat, 'DD MMM YYYY');
   assert.equal(prefs.financialYear, 'April - March');
+  assert.equal(prefs.companyProfile, undefined);
+  assert.equal(prefs.actorPermissions, undefined);
+  assert.equal(prefs.options, undefined);
+
+  const custPrefRes = await fetch(`${baseUrl}/settings/preferences`, {
+    headers: { Authorization: `Bearer ${customerToken}` },
+  });
+  assert.equal(custPrefRes.status, 200);
+  const custPrefs = await custPrefRes.json();
+  assert.equal(custPrefs.companyName, 'Loan Pro Initial');
+  assert.equal(custPrefs.companyMobileNumber, '9876543210');
+  assert.equal(custPrefs.companyEmail, '');
+  assert.equal(custPrefs.companyAddress, '100 Mount Road, Chennai');
+  assert.equal(custPrefs.companyProfile, undefined);
+  assert.equal(custPrefs.actorPermissions, undefined);
 });
 
 test('2. Updates Company Profile and Business Settings with validation & persistence', async () => {
@@ -358,9 +606,14 @@ test('3. Security Change Password validates credentials, hashes new password, an
 });
 
 test('4. Backup & Restore downloads valid snapshot, blocks unconfirmed/tampered payloads, and restores atomically', async () => {
+  const { token: freshAdminToken } = await loginWithCookies(
+    'set_admin',
+    'UpdatedPassword@456'
+  );
+
   // Download backup
   const backupRes = await fetch(`${baseUrl}/settings/backup`, {
-    headers: { Authorization: `Bearer ${adminToken}` },
+    headers: { Authorization: `Bearer ${freshAdminToken}` },
   });
   assert.equal(backupRes.status, 200);
   assert.match(backupRes.headers.get('content-disposition'), /attachment; filename="loan-pro-backup-/);
@@ -379,7 +632,7 @@ test('4. Backup & Restore downloads valid snapshot, blocks unconfirmed/tampered 
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${adminToken}`,
+      Authorization: `Bearer ${freshAdminToken}`,
     },
     body: JSON.stringify({ backup: backupObj, confirmRestore: false }),
   });
@@ -390,7 +643,7 @@ test('4. Backup & Restore downloads valid snapshot, blocks unconfirmed/tampered 
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${adminToken}`,
+      Authorization: `Bearer ${freshAdminToken}`,
     },
     body: JSON.stringify({
       companyName: 'Changed After Backup',
@@ -407,7 +660,7 @@ test('4. Backup & Restore downloads valid snapshot, blocks unconfirmed/tampered 
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${adminToken}`,
+      Authorization: `Bearer ${freshAdminToken}`,
     },
     body: JSON.stringify({ backup: tampered, confirmRestore: true }),
   });
@@ -415,7 +668,7 @@ test('4. Backup & Restore downloads valid snapshot, blocks unconfirmed/tampered 
 
   const afterTamper = await (
     await fetch(`${baseUrl}/settings`, {
-      headers: { Authorization: `Bearer ${adminToken}` },
+      headers: { Authorization: `Bearer ${freshAdminToken}` },
     })
   ).json();
   assert.equal(
@@ -428,7 +681,7 @@ test('4. Backup & Restore downloads valid snapshot, blocks unconfirmed/tampered 
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${adminToken}`,
+      Authorization: `Bearer ${freshAdminToken}`,
     },
     body: JSON.stringify({ backup: backupObj, confirmRestore: true }),
   });
@@ -439,7 +692,7 @@ test('4. Backup & Restore downloads valid snapshot, blocks unconfirmed/tampered 
   // Confirm DB rolled back to exact snapshot state & Admin + Setup lock remain intact
   const afterRestore = await (
     await fetch(`${baseUrl}/settings`, {
-      headers: { Authorization: `Bearer ${adminToken}` },
+      headers: { Authorization: `Bearer ${freshAdminToken}` },
     })
   ).json();
   assert.equal(

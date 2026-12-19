@@ -6,8 +6,13 @@ const { pool } = require('../config/db');
 const aadhaarKycService = require('./aadhaarKycService');
 const companyModel = require('../models/companyModel');
 const customerModel = require('../models/customerModel');
+const refreshTokenModel = require('../models/refreshTokenModel');
 const rolePermissionModel = require('../models/rolePermissionModel');
 const userModel = require('../models/userModel');
+const {
+  decryptCustomerTemporaryPassword,
+  encryptCustomerTemporaryPassword,
+} = require('../utils/customerCredentialCrypto');
 const {
   getDocumentTypeRule,
   validateAndNormalizeDocumentNumber,
@@ -20,6 +25,35 @@ const {
 } = require('../utils/validation');
 
 const BCRYPT_SALT_ROUNDS = 12;
+const TEMP_PWD_UPPER = 'ABCDEFGHIJKLMNPQRSTUVWXYZ';
+const TEMP_PWD_LOWER = 'abcdefghijkmnopqrstuvwxyz';
+const TEMP_PWD_DIGITS = '23456789';
+const TEMP_PWD_SPECIAL = '!@#$%^&*-_=+';
+const TEMP_PWD_ALL =
+  TEMP_PWD_UPPER + TEMP_PWD_LOWER + TEMP_PWD_DIGITS + TEMP_PWD_SPECIAL;
+
+function generateSecureTemporaryPassword(length = 14) {
+  const chars = [
+    TEMP_PWD_UPPER[crypto.randomInt(TEMP_PWD_UPPER.length)],
+    TEMP_PWD_LOWER[crypto.randomInt(TEMP_PWD_LOWER.length)],
+    TEMP_PWD_DIGITS[crypto.randomInt(TEMP_PWD_DIGITS.length)],
+    TEMP_PWD_SPECIAL[crypto.randomInt(TEMP_PWD_SPECIAL.length)],
+  ];
+  while (chars.length < length) {
+    chars.push(TEMP_PWD_ALL[crypto.randomInt(TEMP_PWD_ALL.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  const candidate = chars.join('');
+  if (validateStrongPassword(candidate)) {
+    throw new AppError('Failed to generate a valid temporary password.', 500);
+  }
+  return candidate;
+}
 const MAX_KYC_FILE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_GENDERS = new Set([
   'Male',
@@ -57,6 +91,12 @@ async function getActorCustomerPermissions(auth) {
       canEdit: false,
       canToggleStatus: false,
       canAssignCollector: false,
+      canUploadKyc: false,
+      canVerifyKyc: false,
+      canManageCredentials: false,
+      canViewCredentials: false,
+      canGenerateCredentials: false,
+      canResetCredentials: false,
     };
   }
   if (auth.role === 'Admin') {
@@ -65,6 +105,12 @@ async function getActorCustomerPermissions(auth) {
       canEdit: true,
       canToggleStatus: true,
       canAssignCollector: true,
+      canUploadKyc: true,
+      canVerifyKyc: true,
+      canManageCredentials: true,
+      canViewCredentials: true,
+      canGenerateCredentials: true,
+      canResetCredentials: true,
     };
   }
   if (auth.role === 'Customer' || auth.role === 'Collector') {
@@ -84,10 +130,20 @@ async function getActorCustomerPermissions(auth) {
       canEdit,
       canToggleStatus,
       canAssignCollector: false,
+      canUploadKyc: canCreate || canEdit,
+      canVerifyKyc: false,
+      canManageCredentials: false,
+      canViewCredentials: false,
+      canGenerateCredentials: false,
+      canResetCredentials: false,
     };
   }
 
-  const [canCreate, canEdit, canToggleStatus] = await Promise.all([
+  const isManager = auth.role === 'Manager';
+  const [canView, canCreate, canEdit, canToggleStatus] = await Promise.all([
+    isManager
+      ? rolePermissionModel.hasRolePermission(auth.role, 'customers.view')
+      : false,
     rolePermissionModel.hasRolePermission(auth.role, 'customers.create'),
     rolePermissionModel.hasRolePermission(auth.role, 'customers.edit'),
     rolePermissionModel.hasRolePermission(auth.role, 'customers.toggle_status'),
@@ -97,6 +153,12 @@ async function getActorCustomerPermissions(auth) {
     canEdit,
     canToggleStatus,
     canAssignCollector: canEdit,
+    canUploadKyc: canCreate || canEdit,
+    canVerifyKyc: false,
+    canManageCredentials: isManager && (canView || canCreate || canEdit),
+    canViewCredentials: isManager && canView,
+    canGenerateCredentials: isManager && (canCreate || canEdit),
+    canResetCredentials: isManager && canEdit,
   };
 }
 
@@ -350,7 +412,7 @@ function resolveContainedStoragePath(storageKey) {
   return targetPath;
 }
 
-function assertCustomerAccessScope(customer, auth) {
+async function assertCustomerAccessScope(customer, auth, conn = pool) {
   if (!auth) {
     throw new AppError('Authentication required.', 401);
   }
@@ -367,7 +429,14 @@ function assertCustomerAccessScope(customer, auth) {
   }
 
   if (auth.role === 'Collector') {
-    if (customer.assignedCollectorId !== auth.userId) {
+    if (Number(customer.assignedCollectorId) === Number(auth.userId)) {
+      return;
+    }
+    const hasLoanAccess = await customerModel.collectorHasCustomerAccess(
+      { customerId: customer.id, collectorUserId: auth.userId },
+      conn
+    );
+    if (!hasLoanAccess) {
       throw new AppError(
         'Access denied. Collectors can only access customers assigned to them.',
         403
@@ -570,7 +639,7 @@ async function getCustomerProfile({ customerId, auth }) {
   if (!customer) {
     throw new AppError('Customer not found.', 404);
   }
-  assertCustomerAccessScope(customer, auth);
+  await assertCustomerAccessScope(customer, auth);
   return buildFullProfileResponse(customer, auth);
 }
 
@@ -709,14 +778,16 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
   }
   const company = await companyModel.findPrimaryCompany();
 
-  // Admin-created customer accounts get a cryptographically random temporary hash
-  const generatedSecret = crypto.randomBytes(24).toString('base64url');
-  const passwordHash = await bcrypt.hash(generatedSecret, BCRYPT_SALT_ROUNDS);
+  // Admin/staff-created customer accounts get a cryptographically random temporary password
+  // with mandatory password change on first login.
+  const temporaryPassword = generateSecureTemporaryPassword();
+  const passwordHash = await bcrypt.hash(temporaryPassword, BCRYPT_SALT_ROUNDS);
 
   const conn = await pool.getConnection();
   const writtenPaths = [];
   let customerId;
   let customerCode;
+  let resolvedUsername;
   let aadhaarSubmission = null;
   try {
     await conn.beginTransaction();
@@ -729,9 +800,8 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
     aadhaarSubmission =
       kycSubmissions.find((item) => isAadhaarDocumentType(item.docType)) || null;
 
-    const resolvedUsername =
-      validated.personal.username ||
-      (await resolveAutoCustomerUsername(validated.personal.mobileNumber, conn));
+    resolvedUsername =
+      validated.personal.username || validated.personal.mobileNumber;
 
     const duplicate = await customerModel.findDuplicateUserFields(
       {
@@ -770,6 +840,7 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
         passwordHash,
         role: 'Customer',
         status: 'Active',
+        forcePasswordChange: true,
       },
       conn
     );
@@ -787,6 +858,20 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
     );
     customerId = createdProfile.customerId;
     customerCode = createdProfile.customerCode;
+
+    const encryptedTempPassword = encryptCustomerTemporaryPassword(
+      temporaryPassword,
+      { customerId, userId }
+    );
+    await customerModel.upsertPendingCredential(
+      {
+        customerId,
+        userId,
+        encryptedPassword: encryptedTempPassword,
+        actorUserId: auth.userId,
+      },
+      conn
+    );
 
     const uploadedDocSummaries = [];
     for (const item of kycSubmissions) {
@@ -899,6 +984,16 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
   }
 
   const customer = await customerModel.findCustomerById(customerId);
+  if (auth?.role === 'Admin' || auth?.role === 'Manager') {
+    return {
+      customer,
+      loginCredentials: {
+        username: resolvedUsername,
+        temporaryPassword,
+        forcePasswordChange: true,
+      },
+    };
+  }
   return { customer };
 }
 
@@ -920,9 +1015,20 @@ async function updateCustomer({
     if (!existing) {
       throw new AppError('Customer not found.', 404);
     }
-    assertCustomerAccessScope(existing, auth);
+    await assertCustomerAccessScope(existing, auth, conn);
 
-    const effectiveUsername = validated.personal.username || existing.username;
+    const mobileChanged =
+      validated.personal.mobileNumber !== existing.mobileNumber;
+    const shouldSyncUsernameToMobile =
+      !validated.personal.username &&
+      (mobileChanged ||
+        existing.username === existing.mobileNumber ||
+        String(existing.username || '').startsWith('cust_'));
+    const effectiveUsername = validated.personal.username
+      ? validated.personal.username
+      : shouldSyncUsernameToMobile
+        ? validated.personal.mobileNumber
+        : existing.username;
 
     const duplicate = await customerModel.findDuplicateUserFields(
       {
@@ -1060,7 +1166,7 @@ async function updateCustomerStatus({
     if (!existing) {
       throw new AppError('Customer not found.', 404);
     }
-    assertCustomerAccessScope(existing, auth);
+    await assertCustomerAccessScope(existing, auth, conn);
 
     await customerModel.updateCustomerAccountStatus(
       {
@@ -1100,6 +1206,79 @@ async function updateCustomerStatus({
   return { customer };
 }
 
+function decodeAndValidateKycDocInput({
+  payload,
+  docType,
+  allowOptionalNumber = false,
+}) {
+  const decoded = validateAndDecodeKycPayload({
+    fileName: payload?.fileName,
+    mimeType: payload?.mimeType,
+    fileDataBase64: payload?.fileDataBase64,
+  });
+
+  const isAadhaar = isAadhaarDocumentType({
+    code: docType.code,
+    name: docType.name,
+  });
+  if (
+    isAadhaar &&
+    !['application/pdf', 'image/jpeg', 'image/png'].includes(decoded.mimeType)
+  ) {
+    throw new AppError(
+      'Aadhaar front-side document must be a PDF, JPG, JPEG, or PNG file.',
+      400
+    );
+  }
+
+  if (
+    isAadhaar &&
+    payload?.requireAadhaarConsent === true &&
+    payload?.aadhaarConsentAccepted !== true
+  ) {
+    throw new AppError(
+      'Customer consent is required for Aadhaar document upload.',
+      400
+    );
+  }
+
+  let backFile = null;
+  if (!isAadhaar && payload?.backFileDataBase64) {
+    backFile = validateAndDecodeKycPayload({
+      fileName: payload?.backFileName,
+      mimeType: payload?.backMimeType,
+      fileDataBase64: payload?.backFileDataBase64,
+    });
+  }
+
+  const hasDocNumber =
+    payload?.documentNumber !== undefined &&
+    payload?.documentNumber !== null &&
+    String(payload.documentNumber).trim() !== '';
+
+  let docNumberInfo = null;
+  if (hasDocNumber || !allowOptionalNumber) {
+    docNumberInfo = validateAndNormalizeDocumentNumber(
+      payload?.documentNumber,
+      docType
+    );
+  }
+
+  return { decoded, backFile, docNumberInfo, isAadhaar };
+}
+
+async function deleteReplacedStorageKeysQuietly(storageKeys = []) {
+  for (const key of storageKeys) {
+    if (!key) continue;
+    try {
+      const target = resolveContainedStoragePath(key);
+      await fs.unlink(target).catch(() => {});
+    } catch {
+      // Ignore invalid or missing legacy path cleanup
+    }
+  }
+}
+
 async function uploadKycDocument({
   customerId,
   payload,
@@ -1109,20 +1288,7 @@ async function uploadKycDocument({
 }) {
   const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
   const docTypeId = parsePositiveId(payload?.documentTypeId, 'Document Type');
-  const decoded = validateAndDecodeKycPayload({
-    fileName: payload?.fileName,
-    mimeType: payload?.mimeType,
-    fileDataBase64: payload?.fileDataBase64,
-  });
-
-  let backFile = null;
-  if (payload?.backFileDataBase64) {
-    backFile = validateAndDecodeKycPayload({
-      fileName: payload?.backFileName,
-      mimeType: payload?.backMimeType,
-      fileDataBase64: payload?.backFileDataBase64,
-    });
-  }
+  const submitForVerification = payload?.submitForVerification !== false;
 
   const conn = await pool.getConnection();
   const writtenPaths = [];
@@ -1134,7 +1300,14 @@ async function uploadKycDocument({
     if (!customer) {
       throw new AppError('Customer not found.', 404);
     }
-    assertCustomerAccessScope(customer, auth);
+    await assertCustomerAccessScope(customer, auth, conn);
+
+    if (customer.kycStatus === 'Verified') {
+      throw new AppError(
+        'Customer KYC is already verified and locked.',
+        400
+      );
+    }
 
     const docType = await customerModel.findDocumentTypeById(docTypeId, conn);
     if (!docType || !docType.is_active) {
@@ -1144,20 +1317,24 @@ async function uploadKycDocument({
       );
     }
 
-    if (
-      isAadhaarDocumentType({ code: docType.code, name: docType.name }) &&
-      !['application/pdf', 'image/jpeg', 'image/png'].includes(decoded.mimeType)
-    ) {
+    const existingSameType = await customerModel.findKycDocumentByCustomerAndType(
+      parsedCustomerId,
+      docType.id,
+      conn
+    );
+    if (existingSameType) {
       throw new AppError(
-        'Aadhaar front-side document must be a PDF, JPG, JPEG, or PNG file.',
-        400
+        `A ${docType.name} document already exists for this customer. Use Replace Document to update it.`,
+        409
       );
     }
 
-    const docNumberInfo = validateAndNormalizeDocumentNumber(
-      payload?.documentNumber,
-      docType
-    );
+    const { decoded, backFile, docNumberInfo, isAadhaar } =
+      decodeAndValidateKycDocInput({
+        payload,
+        docType,
+        allowOptionalNumber: false,
+      });
 
     const { storageKey, backMeta } = await writeKycFileSet({
       customerId: parsedCustomerId,
@@ -1191,17 +1368,20 @@ async function uploadKycDocument({
         nextStatus: 'Pending Verification',
         remarks: `Uploaded ${docType.name} (${decoded.fileName}${
           backFile ? `, ${backFile.fileName}` : ''
-        })`,
+        })${isAadhaar && payload?.aadhaarConsentAccepted ? ' [Consent recorded]' : ''}`,
         actorId: auth.userId,
       },
       conn
     );
 
-    const kycStatus = await customerModel.recalculateCustomerKycStatus(
-      parsedCustomerId,
-      auth.userId,
-      conn
-    );
+    const kycStatus =
+      !submitForVerification && customer.kycStatus === 'Not Submitted'
+        ? customer.kycStatus
+        : await customerModel.recalculateCustomerKycStatus(
+            parsedCustomerId,
+            auth.userId,
+            conn
+          );
 
     await customerModel.createCustomerAuditLog(
       {
@@ -1217,6 +1397,9 @@ async function uploadKycDocument({
           fileName: decoded.fileName,
           backFileName: backFile ? backFile.fileName : null,
           kycStatus,
+          aadhaarConsentAccepted: isAadhaar
+            ? Boolean(payload?.aadhaarConsentAccepted)
+            : undefined,
         },
         ipAddress,
         userAgent,
@@ -1239,6 +1422,270 @@ async function uploadKycDocument({
   return buildFullProfileResponse(updatedCustomer, auth);
 }
 
+async function replaceKycDocument({
+  customerId,
+  docId,
+  payload,
+  auth,
+  ipAddress,
+  userAgent,
+}) {
+  const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
+  const parsedDocId = parsePositiveId(docId, 'Document ID');
+  const submitForVerification = payload?.submitForVerification !== false;
+
+  const conn = await pool.getConnection();
+  const writtenPaths = [];
+  const supersededStorageKeys = [];
+  try {
+    await conn.beginTransaction();
+
+    const customer = await customerModel.findCustomerById(parsedCustomerId, conn);
+    if (!customer) {
+      throw new AppError('Customer not found.', 404);
+    }
+    await assertCustomerAccessScope(customer, auth, conn);
+
+    if (customer.kycStatus === 'Verified') {
+      throw new AppError(
+        'Customer KYC is already verified and locked.',
+        400
+      );
+    }
+
+    const existingDoc = await customerModel.findKycDocumentById(
+      parsedCustomerId,
+      parsedDocId,
+      conn
+    );
+    if (!existingDoc) {
+      throw new AppError('KYC document not found.', 404);
+    }
+    if (existingDoc.verification_status === 'Verified') {
+      throw new AppError(
+        'Verified KYC documents cannot be replaced.',
+        400
+      );
+    }
+
+    const docType = await customerModel.findDocumentTypeById(
+      existingDoc.document_type_id,
+      conn
+    );
+    if (!docType) {
+      throw new AppError('Document Type configuration was not found.', 404);
+    }
+
+    const { decoded, backFile, docNumberInfo, isAadhaar } =
+      decodeAndValidateKycDocInput({
+        payload,
+        docType,
+        allowOptionalNumber: true,
+      });
+
+    const { storageKey, backMeta } = await writeKycFileSet({
+      customerId: parsedCustomerId,
+      frontFile: decoded,
+      backFile,
+      writtenPaths,
+    });
+
+    supersededStorageKeys.push(existingDoc.storage_key, existingDoc.back_storage_key);
+
+    await customerModel.replaceKycDocumentFiles(
+      {
+        docId: parsedDocId,
+        documentNumberEncrypted: docNumberInfo?.encrypted,
+        documentNumberMasked: docNumberInfo?.masked,
+        fileName: decoded.fileName,
+        mimeType: decoded.mimeType,
+        fileSize: decoded.fileSize,
+        storageKey,
+        ...(backMeta || {}),
+        actorId: auth.userId,
+      },
+      conn
+    );
+
+    const maskedForLog =
+      docNumberInfo?.masked || existingDoc.document_number_masked || '';
+
+    await customerModel.recordKycHistory(
+      {
+        customerId: parsedCustomerId,
+        kycDocumentId: parsedDocId,
+        action: 'UPLOADED',
+        previousStatus: existingDoc.verification_status,
+        nextStatus: 'Pending Verification',
+        remarks: `Replaced ${docType.name} (${decoded.fileName}${
+          backFile ? `, ${backFile.fileName}` : ''
+        })${isAadhaar && payload?.aadhaarConsentAccepted ? ' [Consent recorded]' : ''}`,
+        actorId: auth.userId,
+      },
+      conn
+    );
+
+    const kycStatus =
+      !submitForVerification && customer.kycStatus === 'Not Submitted'
+        ? customer.kycStatus
+        : await customerModel.recalculateCustomerKycStatus(
+            parsedCustomerId,
+            auth.userId,
+            conn
+          );
+
+    await customerModel.createCustomerAuditLog(
+      {
+        customerId: parsedCustomerId,
+        actorUserId: auth.userId,
+        eventType: 'KYC_DOCUMENT_REPLACED',
+        summary: `Replaced ${docType.name} KYC document (${maskedForLog}).`,
+        details: {
+          documentId: parsedDocId,
+          documentTypeId: docType.id,
+          documentTypeName: docType.name,
+          documentNumberMasked: maskedForLog,
+          previousStatus: existingDoc.verification_status,
+          fileName: decoded.fileName,
+          backFileName: backFile ? backFile.fileName : null,
+          kycStatus,
+        },
+        ipAddress,
+        userAgent,
+      },
+      conn
+    );
+
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    for (const filePath of writtenPaths) {
+      await fs.unlink(filePath).catch(() => {});
+    }
+    throw error;
+  } finally {
+    conn.release();
+  }
+
+  await deleteReplacedStorageKeysQuietly(supersededStorageKeys);
+
+  const updatedCustomer = await customerModel.findCustomerById(parsedCustomerId);
+  return buildFullProfileResponse(updatedCustomer, auth);
+}
+
+async function submitKycForVerification({
+  customerId,
+  auth,
+  ipAddress,
+  userAgent,
+}) {
+  const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const customer = await customerModel.findCustomerById(parsedCustomerId, conn);
+    if (!customer) {
+      throw new AppError('Customer not found.', 404);
+    }
+    await assertCustomerAccessScope(customer, auth, conn);
+
+    if (customer.kycStatus === 'Verified') {
+      throw new AppError('Customer KYC is already verified.', 400);
+    }
+
+    const [activeDocTypes, existingDocs] = await Promise.all([
+      customerModel.listActiveDocumentTypes(conn),
+      customerModel.listKycDocuments(parsedCustomerId, {}, conn),
+    ]);
+
+    const uploadedTypeIds = new Set(
+      existingDocs.map((d) => String(d.documentTypeId))
+    );
+    const mandatoryDocTypes = activeDocTypes.filter((dt) => dt.isMandatory);
+
+    if (mandatoryDocTypes.length > 0) {
+      const missingMandatory = mandatoryDocTypes.filter(
+        (dt) => !uploadedTypeIds.has(String(dt.id))
+      );
+      if (missingMandatory.length > 0) {
+        throw new AppError(
+          `Cannot submit KYC for verification. Missing mandatory document(s): ${missingMandatory
+            .map((dt) => dt.name)
+            .join(', ')}.`,
+          400
+        );
+      }
+    } else if (existingDocs.length === 0) {
+      throw new AppError(
+        'Cannot submit KYC for verification. Upload at least one KYC document first.',
+        400
+      );
+    }
+
+    const rejectedDocs = existingDocs.filter(
+      (d) => d.verificationStatus === 'Rejected'
+    );
+    if (rejectedDocs.length > 0) {
+      throw new AppError(
+        `Please replace rejected document(s) before submitting for verification: ${rejectedDocs
+          .map((d) => d.documentTypeName)
+          .join(', ')}.`,
+        400
+      );
+    }
+
+    const nextStatus = await customerModel.recalculateCustomerKycStatus(
+      parsedCustomerId,
+      auth.userId,
+      conn
+    );
+
+    if (existingDocs[0]) {
+      await customerModel.recordKycHistory(
+        {
+          customerId: parsedCustomerId,
+          kycDocumentId: existingDocs[0].id,
+          action: 'UPLOADED',
+          previousStatus: customer.kycStatus,
+          nextStatus,
+          remarks: `Submitted ${existingDocs.length} KYC document(s) for verification`,
+          actorId: auth.userId,
+        },
+        conn
+      );
+    }
+
+    await customerModel.createCustomerAuditLog(
+      {
+        customerId: parsedCustomerId,
+        actorUserId: auth.userId,
+        eventType: 'KYC_SUBMITTED_FOR_VERIFICATION',
+        summary: `Submitted ${existingDocs.length} KYC document(s) for verification (${nextStatus}).`,
+        details: {
+          previousKycStatus: customer.kycStatus,
+          kycStatus: nextStatus,
+          documentCount: existingDocs.length,
+        },
+        ipAddress,
+        userAgent,
+      },
+      conn
+    );
+
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    throw error;
+  } finally {
+    conn.release();
+  }
+
+  const updatedCustomer = await customerModel.findCustomerById(parsedCustomerId);
+  return buildFullProfileResponse(updatedCustomer, auth);
+}
+
 async function getKycDocumentBinary({
   customerId,
   docId,
@@ -1252,7 +1699,7 @@ async function getKycDocumentBinary({
   if (!customer) {
     throw new AppError('Customer not found.', 404);
   }
-  assertCustomerAccessScope(customer, auth);
+  await assertCustomerAccessScope(customer, auth);
 
   const doc = await customerModel.findKycDocumentById(
     parsedCustomerId,
@@ -1321,7 +1768,7 @@ async function reviewKycDocument({
     if (!customer) {
       throw new AppError('Customer not found.', 404);
     }
-    assertCustomerAccessScope(customer, auth);
+    await assertCustomerAccessScope(customer, auth, conn);
 
     const doc = await customerModel.findKycDocumentById(
       parsedCustomerId,
@@ -1514,6 +1961,231 @@ async function assignCollector({
   return buildFullProfileResponse(updatedCustomer, auth);
 }
 
+async function issueCustomerLoginCredentials({
+  customerId,
+  actorUserId,
+  ipAddress,
+  userAgent,
+  onlyIfMissing = false,
+}) {
+  const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const existing = await customerModel.findCustomerForCredentialLock(
+      parsedCustomerId,
+      conn
+    );
+    if (!existing) {
+      throw new AppError('Customer not found.', 404);
+    }
+
+    const mobileNumber = normalizeIndianMobile(existing.mobile_number);
+    if (!mobileNumber) {
+      throw new AppError(
+        'Customer must have a valid registered mobile number before generating login credentials.',
+        400
+      );
+    }
+
+    const alreadyConfigured = customerModel.isBcryptHashConfigured(
+      existing.password_hash
+    );
+    if (onlyIfMissing && alreadyConfigured) {
+      let sharedPending = null;
+      if (existing.force_password_change) {
+        const pendingRow =
+          await customerModel.findPendingCredentialByCustomerId(
+            parsedCustomerId,
+            conn
+          );
+        if (pendingRow?.encrypted_password) {
+          const decrypted = decryptCustomerTemporaryPassword(
+            pendingRow.encrypted_password,
+            { customerId: existing.id, userId: existing.user_id }
+          );
+          if (decrypted) {
+            sharedPending = {
+              username: pendingRow.username,
+              temporaryPassword: decrypted,
+              forcePasswordChange: true,
+            };
+          }
+        }
+      }
+      await conn.commit();
+      const customer = await customerModel.findCustomerById(parsedCustomerId);
+      return sharedPending
+        ? {
+            generated: false,
+            customer,
+            loginCredentials: sharedPending,
+          }
+        : {
+            generated: false,
+            customer,
+          };
+    }
+
+    const useMobileUsername =
+      onlyIfMissing ||
+      !existing.username ||
+      existing.username === existing.mobile_number ||
+      String(existing.username).startsWith('cust_');
+    const targetUsername = useMobileUsername ? mobileNumber : existing.username;
+
+    const duplicate = await customerModel.findDuplicateUserFields(
+      {
+        username: targetUsername,
+        mobileNumber,
+        excludeUserId: existing.user_id,
+      },
+      conn
+    );
+    assertDuplicateFree(duplicate, targetUsername, mobileNumber);
+
+    const temporaryPassword = generateSecureTemporaryPassword();
+    const passwordHash = await bcrypt.hash(temporaryPassword, BCRYPT_SALT_ROUNDS);
+    const encryptedTempPassword = encryptCustomerTemporaryPassword(
+      temporaryPassword,
+      { customerId: existing.id, userId: existing.user_id }
+    );
+
+    await customerModel.updateCustomerLoginCredentials(
+      {
+        userId: existing.user_id,
+        username: targetUsername,
+        mobileNumber,
+        passwordHash,
+        actorUserId,
+      },
+      conn
+    );
+    await customerModel.upsertPendingCredential(
+      {
+        customerId: existing.id,
+        userId: existing.user_id,
+        encryptedPassword: encryptedTempPassword,
+        actorUserId,
+      },
+      conn
+    );
+    await refreshTokenModel.revokeAllUserRefreshTokens(existing.user_id, conn);
+
+    await customerModel.createCustomerAuditLog(
+      {
+        customerId: existing.id,
+        actorUserId,
+        eventType: onlyIfMissing
+          ? 'CUSTOMER_CREDENTIALS_GENERATED'
+          : 'CUSTOMER_PASSWORD_RESET',
+        summary: onlyIfMissing
+          ? `Generated login credentials for customer ${existing.customer_code} (@${targetUsername}).`
+          : `Reset temporary password for customer ${existing.customer_code} (@${targetUsername}).`,
+        details: {
+          customerCode: existing.customer_code,
+          username: targetUsername,
+          forcePasswordChange: true,
+        },
+        ipAddress,
+        userAgent,
+      },
+      conn
+    );
+
+    await conn.commit();
+
+    const customer = await customerModel.findCustomerById(parsedCustomerId);
+    return {
+      generated: true,
+      customer,
+      loginCredentials: {
+        username: targetUsername,
+        temporaryPassword,
+        forcePasswordChange: true,
+      },
+    };
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    throw error;
+  } finally {
+    conn.release();
+  }
+}
+
+async function getCustomerPendingCredentials({ customerId, auth }) {
+  if (!auth || (auth.role !== 'Admin' && auth.role !== 'Manager')) {
+    throw new AppError(
+      'Access denied. Only Admin or authorized Manager users can view customer credentials.',
+      403
+    );
+  }
+
+  const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
+  const row = await customerModel.findPendingCredentialByCustomerId(
+    parsedCustomerId
+  );
+  if (!row) {
+    throw new AppError('Customer not found.', 404);
+  }
+
+  const [customer, actorPermissions] = await Promise.all([
+    customerModel.findCustomerById(parsedCustomerId),
+    getActorCustomerPermissions(auth),
+  ]);
+
+  if (!customer || !customer.hasLoginCredentials) {
+    return {
+      hasPendingPassword: false,
+      customer,
+      actorPermissions,
+    };
+  }
+
+  if (!row.force_password_change || !row.encrypted_password) {
+    if (row.encrypted_password && !row.force_password_change) {
+      await customerModel.deletePendingCredentialByUserId(row.user_id);
+    }
+    return {
+      hasPendingPassword: false,
+      customer,
+      actorPermissions,
+    };
+  }
+
+  const decrypted = decryptCustomerTemporaryPassword(row.encrypted_password, {
+    customerId: row.customer_id,
+    userId: row.user_id,
+  });
+  if (!decrypted) {
+    throw new AppError(
+      'Unable to decrypt pending temporary password. Verify server encryption key or reset the customer password.',
+      500
+    );
+  }
+
+  return {
+    hasPendingPassword: true,
+    customer,
+    actorPermissions,
+    loginCredentials: {
+      username: row.username,
+      temporaryPassword: decrypted,
+      forcePasswordChange: true,
+    },
+  };
+}
+
+function generateCustomerLoginCredentials(params) {
+  return issueCustomerLoginCredentials({ ...params, onlyIfMissing: true });
+}
+
+function resetCustomerPassword(params) {
+  return issueCustomerLoginCredentials({ ...params, onlyIfMissing: false });
+}
+
 module.exports = {
   registerPublicCustomer,
   getCustomerList,
@@ -1523,7 +2195,12 @@ module.exports = {
   updateCustomer,
   updateCustomerStatus,
   uploadKycDocument,
+  replaceKycDocument,
+  submitKycForVerification,
   getKycDocumentBinary,
   reviewKycDocument,
   assignCollector,
+  getCustomerPendingCredentials,
+  generateCustomerLoginCredentials,
+  resetCustomerPassword,
 };

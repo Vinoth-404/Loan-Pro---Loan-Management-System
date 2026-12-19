@@ -2,6 +2,12 @@ const userModel = require('../models/userModel');
 const { verifyAccessToken } = require('../utils/tokens');
 const { AppError } = require('../utils/validation');
 
+const FORCE_PASSWORD_CHANGE_ALLOWED_AUTH_PATHS = new Set([
+  '/change-password',
+  '/me',
+  '/handoff',
+]);
+
 async function authenticate(req, _res, next) {
   const authHeader = req.headers.authorization || '';
   if (!authHeader.startsWith('Bearer ')) {
@@ -35,11 +41,30 @@ async function authenticate(req, _res, next) {
       );
     }
 
+    if (Number(payload.tokenVersion ?? 0) !== Number(user.token_version || 0)) {
+      return next(new AppError('Invalid or expired access token.', 401));
+    }
+
+    if (Boolean(user.force_password_change)) {
+      const isAllowedAuthFlow =
+        req.baseUrl === '/api/auth' &&
+        FORCE_PASSWORD_CHANGE_ALLOWED_AUTH_PATHS.has(req.path);
+      if (!isAllowedAuthFlow) {
+        return next(
+          new AppError(
+            'Password change required before accessing this resource.',
+            403
+          )
+        );
+      }
+    }
+
     req.auth = {
       userId: user.id,
       role: user.role,
       status: user.status,
       companyId: user.company_id || null,
+      forcePasswordChange: Boolean(user.force_password_change),
     };
     return next();
   } catch (error) {

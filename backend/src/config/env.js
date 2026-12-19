@@ -35,6 +35,10 @@ const env = {
       process.env.JWT_REFRESH_REMEMBER_EXPIRES_IN || '30d',
   },
   kycEncryptionKey: process.env.KYC_ENCRYPTION_KEY || '',
+  customerCredentialEncryptionKey:
+    process.env.CUSTOMER_CREDENTIAL_ENCRYPTION_KEY ||
+    process.env.STAFF_CREDENTIAL_ENCRYPTION_KEY ||
+    '',
   kycPhotoMatchThreshold: Number(process.env.KYC_PHOTO_MATCH_THRESHOLD) || 0.55,
 };
 

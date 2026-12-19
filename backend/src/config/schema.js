@@ -62,6 +62,9 @@ const SCHEMA_STATEMENTS = [
     password_hash VARCHAR(255) NOT NULL,
     role VARCHAR(80) NOT NULL DEFAULT 'Customer',
     status ENUM('Active', 'Inactive', 'Suspended') NOT NULL DEFAULT 'Active',
+    force_password_change TINYINT(1) NOT NULL DEFAULT 0,
+    last_password_reset_at TIMESTAMP NULL DEFAULT NULL,
+    token_version INT UNSIGNED NOT NULL DEFAULT 0,
     last_login_at TIMESTAMP NULL DEFAULT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -1230,6 +1233,20 @@ async function migrateStaffUsersSchema(targetPool, dbName) {
     );
   }
 
+  const forcePwdCol = await getColumnType(targetPool, dbName, 'users', 'force_password_change');
+  if (!forcePwdCol) {
+    await targetPool.query('ALTER TABLE users ADD COLUMN force_password_change TINYINT(1) NOT NULL DEFAULT 0 AFTER status');
+  }
+
+  const lastResetCol = await getColumnType(targetPool, dbName, 'users', 'last_password_reset_at');
+  if (!lastResetCol) {
+    await targetPool.query('ALTER TABLE users ADD COLUMN last_password_reset_at TIMESTAMP NULL DEFAULT NULL AFTER force_password_change');
+  }
+
+  const tokenVerCol = await getColumnType(targetPool, dbName, 'users', 'token_version');
+  if (!tokenVerCol) {
+    await targetPool.query('ALTER TABLE users ADD COLUMN token_version INT UNSIGNED NOT NULL DEFAULT 0 AFTER last_password_reset_at');
+  }
   await targetPool.query(
     `UPDATE users
      SET staff_code = CONCAT('STF-', LPAD(id, 5, '0'))
