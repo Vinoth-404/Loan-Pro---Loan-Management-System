@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const env = require('../config/env');
 
 const REFRESH_COOKIE_NAME = 'lpm_refresh_token';
+const SA_REFRESH_COOKIE_NAME = 'lpm_sa_refresh_token';
 
 function assertJwtSecrets() {
   if (!env.jwt.accessSecret || !env.jwt.refreshSecret) {
@@ -18,8 +19,24 @@ function signAccessToken(user) {
     {
       sub: String(user.id),
       role: user.role,
+      scope: 'tenant',
       companyId: user.company_id || null,
       tokenVersion: Number(user.token_version || 0),
+      type: 'access',
+    },
+    env.jwt.accessSecret,
+    { expiresIn: env.jwt.accessExpiresIn }
+  );
+}
+
+function signSuperAdminAccessToken(superAdmin) {
+  assertJwtSecrets();
+  return jwt.sign(
+    {
+      sub: String(superAdmin.id),
+      role: 'Super Admin',
+      scope: 'platform',
+      tokenVersion: Number(superAdmin.token_version || 0),
       type: 'access',
     },
     env.jwt.accessSecret,
@@ -33,7 +50,23 @@ function signRefreshToken(user, expiresIn) {
     {
       sub: String(user.id),
       jti: crypto.randomUUID(),
+      scope: 'tenant',
       tokenVersion: Number(user.token_version || 0),
+      type: 'refresh',
+    },
+    env.jwt.refreshSecret,
+    { expiresIn }
+  );
+}
+
+function signSuperAdminRefreshToken(superAdmin, expiresIn) {
+  assertJwtSecrets();
+  return jwt.sign(
+    {
+      sub: String(superAdmin.id),
+      jti: crypto.randomUUID(),
+      scope: 'platform',
+      tokenVersion: Number(superAdmin.token_version || 0),
       type: 'refresh',
     },
     env.jwt.refreshSecret,
@@ -110,14 +143,31 @@ function getRefreshCookieOptions(maxAgeMs) {
   return options;
 }
 
+function getSuperAdminRefreshCookieOptions(maxAgeMs) {
+  const options = {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: env.nodeEnv === 'production',
+    path: '/api/super-admin/auth',
+  };
+  if (typeof maxAgeMs === 'number' && maxAgeMs > 0) {
+    options.maxAge = maxAgeMs;
+  }
+  return options;
+}
+
 module.exports = {
   REFRESH_COOKIE_NAME,
+  SA_REFRESH_COOKIE_NAME,
   signAccessToken,
+  signSuperAdminAccessToken,
   signRefreshToken,
+  signSuperAdminRefreshToken,
   verifyAccessToken,
   verifyRefreshToken,
   hashToken,
   parseDurationMs,
   parseCookies,
   getRefreshCookieOptions,
+  getSuperAdminRefreshCookieOptions,
 };

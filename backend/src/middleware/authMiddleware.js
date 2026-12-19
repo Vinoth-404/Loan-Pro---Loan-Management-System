@@ -27,6 +27,10 @@ async function authenticate(req, _res, next) {
     return next(new AppError('Invalid or expired access token.', 401));
   }
 
+  if (payload.scope === 'platform' || payload.role === 'Super Admin') {
+    return next(new AppError('Invalid or expired access token.', 401));
+  }
+
   try {
     const user = await userModel.findUserById(Number(payload.sub));
     if (!user) {
@@ -47,9 +51,11 @@ async function authenticate(req, _res, next) {
     }
 
     let resolvedCompanyId = user.company_id ? Number(user.company_id) : null;
+    let resolvedCompany = null;
     if (!resolvedCompanyId) {
       const companies = await companyModel.listCompanies();
       if (companies.length === 1) {
+        resolvedCompany = companies[0];
         resolvedCompanyId = Number(companies[0].id);
       } else if (companies.length > 1) {
         return next(
@@ -59,6 +65,25 @@ async function authenticate(req, _res, next) {
           )
         );
       }
+    } else {
+      resolvedCompany = await companyModel.findCompanyById(resolvedCompanyId);
+    }
+
+    if (resolvedCompany?.status === 'Suspended') {
+      return next(
+        new AppError(
+          'Your company account is currently suspended. Please contact platform support.',
+          403
+        )
+      );
+    }
+    if (resolvedCompany?.status === 'Archived') {
+      return next(
+        new AppError(
+          'Your company account has been archived and is no longer active.',
+          403
+        )
+      );
     }
 
     if (Boolean(user.force_password_change)) {

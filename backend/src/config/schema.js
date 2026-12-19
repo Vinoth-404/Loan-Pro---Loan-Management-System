@@ -31,10 +31,75 @@ const SCHEMA_STATEMENTS = [
     address TEXT NOT NULL,
     logo_data MEDIUMTEXT NULL,
     logo_mime_type VARCHAR(64) NULL,
+    primary_admin_user_id BIGINT UNSIGNED NULL,
+    status ENUM('Active', 'Suspended', 'Archived') NOT NULL DEFAULT 'Active',
+    suspended_at TIMESTAMP NULL DEFAULT NULL,
+    archived_at TIMESTAMP NULL DEFAULT NULL,
+    archive_recovery_until TIMESTAMP NULL DEFAULT NULL,
+    status_reason VARCHAR(255) NULL DEFAULT NULL,
     is_setup_completed TINYINT(1) NOT NULL DEFAULT 1,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (id)
+    PRIMARY KEY (id),
+    KEY idx_companies_primary_admin (primary_admin_user_id),
+    KEY idx_companies_status_created (status, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS super_admins (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    singleton_key TINYINT UNSIGNED NOT NULL DEFAULT 1,
+    full_name VARCHAR(120) NOT NULL,
+    username VARCHAR(50) NOT NULL,
+    email VARCHAR(150) NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    status ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
+    token_version INT UNSIGNED NOT NULL DEFAULT 0,
+    last_login_at TIMESTAMP NULL DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_super_admins_singleton (singleton_key),
+    UNIQUE KEY uq_super_admins_username (username),
+    UNIQUE KEY uq_super_admins_email (email),
+    CONSTRAINT chk_super_admins_singleton CHECK (singleton_key = 1)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS super_admin_refresh_tokens (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    super_admin_id BIGINT UNSIGNED NOT NULL,
+    token_hash CHAR(64) NOT NULL,
+    expires_at DATETIME NOT NULL,
+    revoked_at DATETIME NULL DEFAULT NULL,
+    user_agent VARCHAR(255) NULL,
+    ip_address VARCHAR(45) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_sa_refresh_tokens_hash (token_hash),
+    KEY idx_sa_refresh_tokens_active (super_admin_id, revoked_at, expires_at),
+    CONSTRAINT fk_sa_refresh_admin
+      FOREIGN KEY (super_admin_id) REFERENCES super_admins (id)
+      ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS super_admin_audit_logs (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    super_admin_id BIGINT UNSIGNED NOT NULL,
+    company_id BIGINT UNSIGNED NOT NULL,
+    event_type VARCHAR(64) NOT NULL,
+    summary VARCHAR(255) NOT NULL,
+    details_json JSON NULL,
+    ip_address VARCHAR(45) NULL,
+    user_agent VARCHAR(255) NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_sa_audit_company_time (company_id, created_at),
+    KEY idx_sa_audit_admin_time (super_admin_id, created_at),
+    CONSTRAINT fk_sa_audit_admin
+      FOREIGN KEY (super_admin_id) REFERENCES super_admins (id)
+      ON DELETE RESTRICT,
+    CONSTRAINT fk_sa_audit_company
+      FOREIGN KEY (company_id) REFERENCES companies (id)
+      ON DELETE RESTRICT
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
   `CREATE TABLE IF NOT EXISTS company_settings (
@@ -1553,6 +1618,74 @@ async function migrateCompanyProfileSchema(targetPool, dbName) {
   }
 }
 
+async function migrateSuperAdminSchema(targetPool, dbName) {
+  const columnsToEnsure = [
+    {
+      name: 'primary_admin_user_id',
+      sql: 'ALTER TABLE companies ADD COLUMN primary_admin_user_id BIGINT UNSIGNED NULL AFTER logo_mime_type',
+    },
+    {
+      name: 'status',
+      sql: "ALTER TABLE companies ADD COLUMN status ENUM('Active', 'Suspended', 'Archived') NOT NULL DEFAULT 'Active' AFTER primary_admin_user_id",
+    },
+    {
+      name: 'suspended_at',
+      sql: 'ALTER TABLE companies ADD COLUMN suspended_at TIMESTAMP NULL DEFAULT NULL AFTER status',
+    },
+    {
+      name: 'archived_at',
+      sql: 'ALTER TABLE companies ADD COLUMN archived_at TIMESTAMP NULL DEFAULT NULL AFTER suspended_at',
+    },
+    {
+      name: 'archive_recovery_until',
+      sql: 'ALTER TABLE companies ADD COLUMN archive_recovery_until TIMESTAMP NULL DEFAULT NULL AFTER archived_at',
+    },
+    {
+      name: 'status_reason',
+      sql: 'ALTER TABLE companies ADD COLUMN status_reason VARCHAR(255) NULL DEFAULT NULL AFTER archive_recovery_until',
+    },
+  ];
+
+  for (const colCfg of columnsToEnsure) {
+    const existingCol = await getColumnType(targetPool, dbName, 'companies', colCfg.name);
+    if (!existingCol) {
+      await targetPool.query(colCfg.sql);
+    }
+  }
+
+  if (!(await hasIndex(targetPool, dbName, 'companies', 'idx_companies_primary_admin'))) {
+    await targetPool.query(
+      'ALTER TABLE companies ADD KEY idx_companies_primary_admin (primary_admin_user_id)'
+    );
+  }
+  if (!(await hasIndex(targetPool, dbName, 'companies', 'idx_companies_status_created'))) {
+    await targetPool.query(
+      'ALTER TABLE companies ADD KEY idx_companies_status_created (status, created_at)'
+    );
+  }
+  if (!(await hasForeignKey(targetPool, dbName, 'companies', 'fk_companies_primary_admin'))) {
+    await targetPool.query(
+      `ALTER TABLE companies
+       ADD CONSTRAINT fk_companies_primary_admin
+       FOREIGN KEY (primary_admin_user_id) REFERENCES users (id)
+       ON DELETE SET NULL`
+    );
+  }
+
+  // Backfill primary_admin_user_id once for pre-existing companies created prior to this column
+  await targetPool.query(
+    `UPDATE companies c
+     SET c.primary_admin_user_id = (
+       SELECT u.id
+       FROM users u
+       WHERE u.company_id = c.id AND u.role = 'Admin'
+       ORDER BY u.id ASC
+       LIMIT 1
+     )
+     WHERE c.primary_admin_user_id IS NULL`
+  );
+}
+
 async function ensureCompanyColumnAndIndex(
   targetPool,
   dbName,
@@ -1894,6 +2027,7 @@ async function initializeDatabaseSchema(targetPool = pool, dbConfig = env.db) {
     await seedRolesAndPermissions(targetPool);
     await ensureRoleForeignKeys(targetPool, dbConfig.name);
     await migrateMultiTenantSchema(targetPool, dbConfig.name);
+    await migrateSuperAdminSchema(targetPool, dbConfig.name);
     await seedEssentialMasterData(targetPool, { onlyIfUnownedEmpty: true });
     await backfillExistingCustomers(targetPool);
     await syncHistoricalLoansAndCollections(targetPool);

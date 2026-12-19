@@ -1,7 +1,9 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import ProtectedRoute from './components/auth/ProtectedRoute'
+import SuperAdminProtectedRoute from './components/auth/SuperAdminProtectedRoute'
 import { AuthProvider } from './context/AuthContext'
 import { SettingsProvider } from './context/SettingsContext'
+import { SuperAdminAuthProvider } from './context/SuperAdminAuthContext'
 import { useAuth } from './hooks/useAuth'
 import AdminDashboardPage from './pages/AdminDashboardPage'
 import AccountsPage from './pages/AccountsPage'
@@ -26,6 +28,10 @@ import RegisterPage from './pages/RegisterPage'
 import SettingsPage from './pages/SettingsPage'
 import SetupPage from './pages/SetupPage'
 import StaffManagementPage from './pages/StaffManagementPage'
+import SuperAdminArchivedCompaniesPage from './pages/superAdmin/SuperAdminArchivedCompaniesPage'
+import SuperAdminCompaniesPage from './pages/superAdmin/SuperAdminCompaniesPage'
+import SuperAdminDashboardPage from './pages/superAdmin/SuperAdminDashboardPage'
+import SuperAdminLoginPage from './pages/superAdmin/SuperAdminLoginPage'
 import ReportsHubPage from './pages/ReportsHubPage'
 import CollectionReportPage from './pages/reports/CollectionReportPage'
 import CollectorPerformanceReportPage from './pages/reports/CollectorPerformanceReportPage'
@@ -47,12 +53,36 @@ function ManagerHomeRedirect() {
   return <Navigate to={getManagerDefaultRoute(user)} replace />
 }
 
+function SuperAdminRoutesView() {
+  return (
+    <SuperAdminAuthProvider>
+      <Routes>
+        <Route path="login" element={<SuperAdminLoginPage />} />
+        <Route element={<SuperAdminProtectedRoute />}>
+          <Route path="dashboard" element={<SuperAdminDashboardPage />} />
+          <Route path="companies" element={<SuperAdminCompaniesPage />} />
+          <Route
+            path="archived"
+            element={<SuperAdminArchivedCompaniesPage />}
+          />
+        </Route>
+        <Route path="*" element={<Navigate to="/super-admin/login" replace />} />
+      </Routes>
+    </SuperAdminAuthProvider>
+  )
+}
+
 function App() {
   return (
-    <AuthProvider>
-      <SettingsProvider>
-        <BrowserRouter>
-          <Routes>
+    <BrowserRouter>
+      <Routes>
+        <Route path="/super-admin/*" element={<SuperAdminRoutesView />} />
+        <Route
+          path="*"
+          element={
+            <AuthProvider>
+              <SettingsProvider>
+                <Routes>
           <Route path="/" element={<LoginPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
@@ -353,10 +383,13 @@ function App() {
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </BrowserRouter>
-      </SettingsProvider>
-    </AuthProvider>
+                </Routes>
+              </SettingsProvider>
+            </AuthProvider>
+          }
+        />
+      </Routes>
+    </BrowserRouter>
   )
 }
 

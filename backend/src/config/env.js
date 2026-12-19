@@ -40,6 +40,11 @@ const env = {
     process.env.STAFF_CREDENTIAL_ENCRYPTION_KEY ||
     '',
   kycPhotoMatchThreshold: Number(process.env.KYC_PHOTO_MATCH_THRESHOLD) || 0.55,
+  companyArchiveRecoveryDays:
+    Number.isInteger(Number(process.env.COMPANY_ARCHIVE_RECOVERY_DAYS)) &&
+    Number(process.env.COMPANY_ARCHIVE_RECOVERY_DAYS) > 0
+      ? Number(process.env.COMPANY_ARCHIVE_RECOVERY_DAYS)
+      : 30,
 };
 
 module.exports = env;

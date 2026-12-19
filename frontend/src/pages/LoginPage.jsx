@@ -226,6 +226,15 @@ export default function LoginPage() {
             <UserPlus className="h-4 w-4" aria-hidden="true" />
             New Account
           </Link>
+
+          <div className="mt-3 text-center">
+            <Link
+              to="/super-admin/login"
+              className="text-xs font-medium text-[#6B7280] transition-colors hover:text-[#111111] hover:underline"
+            >
+              Super Admin Login
+            </Link>
+          </div>
         </div>
       </form>
     </AuthLayout>

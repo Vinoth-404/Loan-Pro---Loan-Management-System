@@ -2,7 +2,9 @@ const { pool } = require('../config/db');
 
 async function findPrimaryCompany(conn = pool) {
   const [rows] = await conn.query(
-    `SELECT id, company_name, branch_name, mobile_number, email, address, logo_mime_type, is_setup_completed
+    `SELECT id, company_name, branch_name, mobile_number, email, address, logo_mime_type,
+            primary_admin_user_id, status, suspended_at, archived_at, archive_recovery_until,
+            status_reason, is_setup_completed
      FROM companies
      ORDER BY id ASC
      LIMIT 1`
@@ -13,7 +15,9 @@ async function findPrimaryCompany(conn = pool) {
 async function findCompanyById(companyId, conn = pool) {
   if (!companyId) return null;
   const [rows] = await conn.query(
-    `SELECT id, company_name, branch_name, mobile_number, email, address, logo_mime_type, is_setup_completed
+    `SELECT id, company_name, branch_name, mobile_number, email, address, logo_mime_type,
+            primary_admin_user_id, status, suspended_at, archived_at, archive_recovery_until,
+            status_reason, is_setup_completed
      FROM companies
      WHERE id = ?
      LIMIT 1`,
@@ -24,11 +28,22 @@ async function findCompanyById(companyId, conn = pool) {
 
 async function listCompanies(conn = pool) {
   const [rows] = await conn.query(
-    `SELECT id, company_name, branch_name, mobile_number, email, address, is_setup_completed, created_at
+    `SELECT id, company_name, branch_name, mobile_number, email, address,
+            primary_admin_user_id, status, is_setup_completed, created_at
      FROM companies
      ORDER BY id ASC`
   );
   return rows;
+}
+
+async function setPrimaryAdminUserId(companyId, adminUserId, conn = pool) {
+  if (!companyId || !adminUserId) return;
+  await conn.query(
+    `UPDATE companies
+     SET primary_admin_user_id = ?
+     WHERE id = ? AND primary_admin_user_id IS NULL`,
+    [adminUserId, companyId]
+  );
 }
 
 async function updateCompanyById(
@@ -88,6 +103,7 @@ module.exports = {
   findCompanyById,
   listCompanies,
   createCompany,
+  setPrimaryAdminUserId,
   updateCompanyById,
   updatePrimaryCompany,
 };

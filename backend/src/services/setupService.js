@@ -146,6 +146,8 @@ async function initializeSystem(payload) {
       conn
     );
 
+    await companyModel.setPrimaryAdminUserId(companyId, adminId, conn);
+
     await seedCompanyDefaults(companyId, conn, {
       claimUnownedMasterRows: true,
     });

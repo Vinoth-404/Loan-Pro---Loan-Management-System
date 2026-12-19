@@ -1,0 +1,382 @@
+const { pool } = require('../config/db');
+
+async function findSuperAdminByUsername(username, conn = pool) {
+  const [rows] = await conn.query(
+    `SELECT id, full_name, username, email, password_hash, status, token_version, last_login_at
+     FROM super_admins
+     WHERE username = ?
+     LIMIT 1`,
+    [username]
+  );
+  return rows[0] || null;
+}
+
+async function findSuperAdminById(id, conn = pool) {
+  const [rows] = await conn.query(
+    `SELECT id, full_name, username, email, status, token_version, last_login_at, created_at
+     FROM super_admins
+     WHERE id = ?
+     LIMIT 1`,
+    [id]
+  );
+  return rows[0] || null;
+}
+
+async function updateSuperAdminLastLogin(id, conn = pool) {
+  await conn.query(
+    'UPDATE super_admins SET last_login_at = NOW() WHERE id = ?',
+    [id]
+  );
+}
+
+async function createSuperAdminRefreshToken(
+  { superAdminId, tokenHash, expiresAt, userAgent, ipAddress },
+  conn = pool
+) {
+  await conn.query(
+    `INSERT INTO super_admin_refresh_tokens (
+      super_admin_id, token_hash, expires_at, user_agent, ip_address
+    ) VALUES (?, ?, ?, ?, ?)`,
+    [superAdminId, tokenHash, expiresAt, userAgent || null, ipAddress || null]
+  );
+}
+
+async function findSuperAdminRefreshTokenByHash(
+  tokenHash,
+  conn = pool,
+  { forUpdate = false } = {}
+) {
+  const lockClause = forUpdate ? ' FOR UPDATE' : '';
+  const [rows] = await conn.query(
+    `SELECT id, super_admin_id, token_hash, expires_at, revoked_at
+     FROM super_admin_refresh_tokens
+     WHERE token_hash = ?
+     LIMIT 1${lockClause}`,
+    [tokenHash]
+  );
+  return rows[0] || null;
+}
+
+async function revokeSuperAdminRefreshTokenByHash(tokenHash, conn = pool) {
+  await conn.query(
+    `UPDATE super_admin_refresh_tokens
+     SET revoked_at = NOW()
+     WHERE token_hash = ? AND revoked_at IS NULL`,
+    [tokenHash]
+  );
+}
+
+function mapCompanySummaryRow(row) {
+  const recoverySecondsRemaining =
+    row.recovery_seconds_remaining !== undefined &&
+    row.recovery_seconds_remaining !== null
+      ? Number(row.recovery_seconds_remaining)
+      : null;
+  const isArchived = row.status === 'Archived';
+  const canRestore =
+    isArchived &&
+    recoverySecondsRemaining !== null &&
+    recoverySecondsRemaining >= 0;
+
+  return {
+    id: row.id,
+    companyName: row.company_name,
+    branchName: row.branch_name || '',
+    mobileNumber: row.mobile_number,
+    email: row.email || '',
+    address: row.address || '',
+    status: row.status || 'Active',
+    statusReason: row.status_reason || '',
+    suspendedAt: row.suspended_at || null,
+    archivedAt: row.archived_at || null,
+    archiveRecoveryUntil: row.archive_recovery_until || null,
+    canRestore,
+    recoveryExpired: isArchived ? !canRestore : false,
+    recoveryDaysRemaining:
+      isArchived && canRestore
+        ? Math.max(0, Math.ceil(recoverySecondsRemaining / 86400))
+        : 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at || null,
+    primaryAdmin: row.primary_admin_user_id
+      ? {
+          id: row.primary_admin_user_id,
+          fullName: row.admin_full_name || '',
+          username: row.admin_username || '',
+          mobileNumber: row.admin_mobile_number || '',
+          email: row.admin_email || '',
+          status: row.admin_status || '',
+        }
+      : null,
+  };
+}
+
+async function getPlatformDashboardStats(conn = pool) {
+  const [[aggRow]] = await conn.query(
+    `SELECT
+       COUNT(*) AS totalCompanies,
+       COALESCE(SUM(CASE WHEN status = 'Active' THEN 1 ELSE 0 END), 0) AS activeCompanies,
+       COALESCE(SUM(CASE WHEN status = 'Suspended' THEN 1 ELSE 0 END), 0) AS suspendedCompanies,
+       COALESCE(SUM(CASE WHEN status = 'Archived' THEN 1 ELSE 0 END), 0) AS archivedCompanies,
+       COALESCE(
+         SUM(
+           CASE
+             WHEN created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00')
+              AND created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00'), INTERVAL 1 MONTH)
+             THEN 1
+             ELSE 0
+           END
+         ),
+         0
+       ) AS newRegistrations,
+       DATE_FORMAT(CURDATE(), '%Y-%m-01') AS periodStart,
+       LAST_DAY(CURDATE()) AS periodEnd
+     FROM companies`
+  );
+
+  const [recentRows] = await conn.query(
+    `SELECT
+       c.id,
+       c.company_name,
+       c.branch_name,
+       c.mobile_number,
+       c.email,
+       c.address,
+       c.primary_admin_user_id,
+       c.status,
+       c.status_reason,
+       c.suspended_at,
+       c.archived_at,
+       c.archive_recovery_until,
+       TIMESTAMPDIFF(SECOND, NOW(), c.archive_recovery_until) AS recovery_seconds_remaining,
+       c.created_at,
+       c.updated_at,
+       au.full_name AS admin_full_name,
+       au.username AS admin_username,
+       au.mobile_number AS admin_mobile_number,
+       au.email AS admin_email,
+       au.status AS admin_status
+     FROM companies c
+     LEFT JOIN users au ON au.id = c.primary_admin_user_id
+     ORDER BY c.created_at DESC, c.id DESC
+     LIMIT 8`
+  );
+
+  return {
+    summary: {
+      totalCompanies: Number(aggRow?.totalCompanies || 0),
+      activeCompanies: Number(aggRow?.activeCompanies || 0),
+      suspendedCompanies: Number(aggRow?.suspendedCompanies || 0),
+      archivedCompanies: Number(aggRow?.archivedCompanies || 0),
+      newRegistrations: Number(aggRow?.newRegistrations || 0),
+    },
+    reportingPeriod: {
+      periodStart: aggRow?.periodStart || null,
+      periodEnd: aggRow?.periodEnd || null,
+      label: 'Current Month',
+    },
+    recentCompanies: recentRows.map(mapCompanySummaryRow),
+  };
+}
+
+async function listRegisteredCompanies(
+  { search = '', status = 'all', page = 1, limit = 15 } = {},
+  conn = pool
+) {
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 15), 100);
+  const offset = (safePage - 1) * safeLimit;
+
+  const whereParts = [];
+  const params = [];
+
+  if (status && status !== 'all') {
+    whereParts.push('c.status = ?');
+    params.push(status);
+  }
+
+  const trimmedSearch = String(search || '').trim();
+  if (trimmedSearch) {
+    const like = `%${trimmedSearch}%`;
+    whereParts.push(
+      '(c.company_name LIKE ? OR c.mobile_number LIKE ? OR au.full_name LIKE ? OR au.mobile_number LIKE ?)'
+    );
+    params.push(like, like, like, like);
+  }
+
+  const whereSql =
+    whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';
+  const baseFrom = `
+    FROM companies c
+    LEFT JOIN users au ON au.id = c.primary_admin_user_id
+  `;
+
+  const [[countRow]] = await conn.query(
+    `SELECT COUNT(*) AS total ${baseFrom} ${whereSql}`,
+    params
+  );
+  const total = Number(countRow?.total || 0);
+
+  const [rows] = await conn.query(
+    `SELECT
+       c.id,
+       c.company_name,
+       c.branch_name,
+       c.mobile_number,
+       c.email,
+       c.address,
+       c.primary_admin_user_id,
+       c.status,
+       c.status_reason,
+       c.suspended_at,
+       c.archived_at,
+       c.archive_recovery_until,
+       TIMESTAMPDIFF(SECOND, NOW(), c.archive_recovery_until) AS recovery_seconds_remaining,
+       c.created_at,
+       c.updated_at,
+       au.full_name AS admin_full_name,
+       au.username AS admin_username,
+       au.mobile_number AS admin_mobile_number,
+       au.email AS admin_email,
+       au.status AS admin_status
+     ${baseFrom}
+     ${whereSql}
+     ORDER BY c.created_at DESC, c.id DESC
+     LIMIT ? OFFSET ?`,
+    [...params, safeLimit, offset]
+  );
+
+  return {
+    items: rows.map(mapCompanySummaryRow),
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+    },
+  };
+}
+
+async function findRegisteredCompanyById(
+  companyId,
+  { forUpdate = false } = {},
+  conn = pool
+) {
+  const lockClause = forUpdate ? ' FOR UPDATE' : '';
+  const [rows] = await conn.query(
+    `SELECT
+       c.id,
+       c.company_name,
+       c.branch_name,
+       c.mobile_number,
+       c.email,
+       c.address,
+       c.primary_admin_user_id,
+       c.status,
+       c.status_reason,
+       c.suspended_at,
+       c.archived_at,
+       c.archive_recovery_until,
+       TIMESTAMPDIFF(SECOND, NOW(), c.archive_recovery_until) AS recovery_seconds_remaining,
+       c.created_at,
+       c.updated_at,
+       au.full_name AS admin_full_name,
+       au.username AS admin_username,
+       au.mobile_number AS admin_mobile_number,
+       au.email AS admin_email,
+       au.status AS admin_status
+     FROM companies c
+     LEFT JOIN users au ON au.id = c.primary_admin_user_id
+     WHERE c.id = ?
+     LIMIT 1${lockClause}`,
+    [companyId]
+  );
+  return rows[0] ? mapCompanySummaryRow(rows[0]) : null;
+}
+
+async function listCompanyAuditLogs(companyId, limit = 25, conn = pool) {
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 25), 100);
+  const [rows] = await conn.query(
+    `SELECT
+       sal.id,
+       sal.event_type,
+       sal.summary,
+       sal.details_json,
+       sal.created_at,
+       sa.full_name AS actor_name,
+       sa.username AS actor_username
+     FROM super_admin_audit_logs sal
+     INNER JOIN super_admins sa ON sa.id = sal.super_admin_id
+     WHERE sal.company_id = ?
+     ORDER BY sal.created_at DESC, sal.id DESC
+     LIMIT ?`,
+    [companyId, safeLimit]
+  );
+
+  return rows.map((row) => ({
+    id: row.id,
+    eventType: row.event_type,
+    summary: row.summary,
+    details: row.details_json
+      ? typeof row.details_json === 'string'
+        ? JSON.parse(row.details_json)
+        : row.details_json
+      : null,
+    actorName: row.actor_name,
+    actorUsername: row.actor_username,
+    createdAt: row.created_at,
+  }));
+}
+
+async function insertSuperAdminAuditLog(
+  {
+    superAdminId,
+    companyId,
+    eventType,
+    summary,
+    details = null,
+    ipAddress = null,
+    userAgent = null,
+  },
+  conn = pool
+) {
+  await conn.query(
+    `INSERT INTO super_admin_audit_logs (
+      super_admin_id, company_id, event_type, summary, details_json, ip_address, user_agent
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      superAdminId,
+      companyId,
+      eventType,
+      String(summary).slice(0, 255),
+      details ? JSON.stringify(details) : null,
+      ipAddress ? String(ipAddress).slice(0, 45) : null,
+      userAgent ? String(userAgent).slice(0, 255) : null,
+    ]
+  );
+}
+
+async function revokeCompanyUserRefreshTokens(companyId, conn = pool) {
+  await conn.query(
+    `UPDATE refresh_tokens rt
+     INNER JOIN users u ON rt.user_id = u.id
+     SET rt.revoked_at = NOW()
+     WHERE u.company_id = ? AND rt.revoked_at IS NULL`,
+    [companyId]
+  );
+}
+
+module.exports = {
+  findSuperAdminByUsername,
+  findSuperAdminById,
+  updateSuperAdminLastLogin,
+  createSuperAdminRefreshToken,
+  findSuperAdminRefreshTokenByHash,
+  revokeSuperAdminRefreshTokenByHash,
+  getPlatformDashboardStats,
+  listRegisteredCompanies,
+  findRegisteredCompanyById,
+  listCompanyAuditLogs,
+  insertSuperAdminAuditLog,
+  revokeCompanyUserRefreshTokens,
+};

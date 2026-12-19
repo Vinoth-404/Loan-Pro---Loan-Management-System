@@ -11,6 +11,7 @@ const reportRoutes = require('./reportRoutes');
 const settingsRoutes = require('./settingsRoutes');
 const setupRoutes = require('./setupRoutes');
 const staffRoutes = require('./staffRoutes');
+const superAdminRoutes = require('./superAdminRoutes');
 
 const router = express.Router();
 
@@ -26,5 +27,6 @@ router.use('/master-data', masterDataRoutes);
 router.use('/reports', reportRoutes);
 router.use('/settings', settingsRoutes);
 router.use('/staff', staffRoutes);
+router.use('/super-admin', superAdminRoutes);
 
 module.exports = router;

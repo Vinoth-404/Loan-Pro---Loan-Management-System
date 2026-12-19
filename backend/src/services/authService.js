@@ -176,6 +176,8 @@ async function registerCompany({
       [adminUserId]
     );
 
+    await companyModel.setPrimaryAdminUserId(companyId, adminUserId, conn);
+
     await seedCompanyDefaults(companyId, conn);
     await systemSettingsModel.markSystemInitialized(conn);
 
@@ -269,6 +271,31 @@ async function issueSessionTokens(user, { rememberMe, userAgent, ipAddress }, co
   };
 }
 
+async function assertCompanyActiveForUser(user, conn = pool) {
+  let company = null;
+  if (user.company_id) {
+    company = await companyModel.findCompanyById(Number(user.company_id), conn);
+  } else {
+    const companies = await companyModel.listCompanies(conn);
+    if (companies.length === 1) {
+      company = companies[0];
+    }
+  }
+  if (!company) return;
+  if (company.status === 'Suspended') {
+    throw new AppError(
+      'Your company account is currently suspended. Please contact platform support.',
+      403
+    );
+  }
+  if (company.status === 'Archived') {
+    throw new AppError(
+      'Your company account has been archived and is no longer active.',
+      403
+    );
+  }
+}
+
 async function loginUser({
   identifier,
   password,
@@ -309,6 +336,8 @@ async function loginUser({
     );
   }
 
+  await assertCompanyActiveForUser(user);
+
   await userModel.updateLastLogin(user.id);
   const tokens = await issueSessionTokens(user, {
     rememberMe: Boolean(rememberMe),
@@ -331,6 +360,9 @@ async function refreshSession({ rawRefreshToken, userAgent, ipAddress }) {
   try {
     payload = verifyRefreshToken(rawRefreshToken);
   } catch {
+    throw new AppError('Invalid or expired refresh session.', 401);
+  }
+  if (payload.scope === 'platform') {
     throw new AppError('Invalid or expired refresh session.', 401);
   }
 
@@ -372,6 +404,8 @@ async function refreshSession({ rawRefreshToken, userAgent, ipAddress }) {
         403
       );
     }
+
+    await assertCompanyActiveForUser(user, conn);
 
     await refreshTokenModel.revokeRefreshTokenByHash(tokenHash, conn);
 

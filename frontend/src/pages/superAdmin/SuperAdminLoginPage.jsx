@@ -1,0 +1,163 @@
+import { useState } from 'react'
+import { Link, Navigate, useNavigate } from 'react-router-dom'
+import { ArrowLeft, Loader2, Shield } from 'lucide-react'
+import AuthLayout from '../../components/auth/AuthLayout'
+import FormField from '../../components/ui/FormField'
+import PasswordField from '../../components/ui/PasswordField'
+import StatusBanner from '../../components/ui/StatusBanner'
+import { useAuthForm } from '../../hooks/useAuthForm'
+import { useSuperAdminAuth } from '../../hooks/useSuperAdminAuth'
+import { extractSuperAdminApiError } from '../../services/superAdminApi'
+import { loginSuperAdmin } from '../../services/superAdminService'
+import {
+  validateRequired,
+  validateUsername,
+} from '../../utils/authValidation'
+
+const SA_LOGIN_VALIDATORS = {
+  username: (value) => validateUsername(value),
+  password: (value) => validateRequired(value, 'Password'),
+}
+
+export default function SuperAdminLoginPage() {
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [apiError, setApiError] = useState('')
+
+  const { superAdmin, setAuthenticatedSuperAdmin } = useSuperAdminAuth()
+  const navigate = useNavigate()
+
+  const {
+    values,
+    errors,
+    registerRef,
+    handleChange,
+    handleBlur,
+    validateAll,
+  } = useAuthForm(
+    {
+      username: '',
+      password: '',
+      rememberMe: false,
+    },
+    SA_LOGIN_VALIDATORS
+  )
+
+  if (superAdmin) {
+    return <Navigate to="/super-admin/dashboard" replace />
+  }
+
+  const handleSubmit = async (event) => {
+    event.preventDefault()
+    if (isSubmitting) return
+
+    setApiError('')
+    const isValid = validateAll(['username', 'password'])
+    if (!isValid) return
+
+    setIsSubmitting(true)
+    try {
+      const data = await loginSuperAdmin({
+        username: values.username.trim(),
+        password: values.password,
+        rememberMe: values.rememberMe,
+      })
+      setAuthenticatedSuperAdmin(data.user)
+      navigate('/super-admin/dashboard', { replace: true })
+    } catch (error) {
+      setApiError(
+        extractSuperAdminApiError(
+          error,
+          'Unable to sign in. Verify your Super Admin credentials and try again.'
+        )
+      )
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  return (
+    <AuthLayout
+      title="Super Admin Login"
+      subtitle="Platform-level company administration portal."
+    >
+      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+        {apiError ? (
+          <StatusBanner
+            tone="error"
+            title="Authentication failed"
+            message={apiError}
+          />
+        ) : null}
+
+        <FormField
+          id="sa-login-username"
+          name="username"
+          label="Super Admin Username"
+          value={values.username}
+          onChange={handleChange('username')}
+          onBlur={handleBlur('username')}
+          error={errors.username}
+          required
+          autoComplete="username"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="next"
+          inputRef={registerRef('username')}
+        />
+
+        <PasswordField
+          id="sa-login-password"
+          name="password"
+          label="Password"
+          value={values.password}
+          onChange={handleChange('password')}
+          onBlur={handleBlur('password')}
+          error={errors.password}
+          required
+          autoComplete="current-password"
+          enterKeyHint="done"
+          inputRef={registerRef('password')}
+        />
+
+        <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#4B5563]">
+          <input
+            type="checkbox"
+            checked={Boolean(values.rememberMe)}
+            onChange={(event) => handleChange('rememberMe')(event.target.checked)}
+            className="h-4 w-4 rounded border-[#D1D5DB] text-[#111111] focus:ring-[#111111]"
+          />
+          Keep me signed in on this device
+        </label>
+
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#111111] px-4 text-sm font-medium text-white transition-colors hover:bg-[#262626] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] disabled:cursor-not-allowed disabled:bg-[#6B7280]"
+        >
+          {isSubmitting ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              Signing in...
+            </>
+          ) : (
+            <>
+              <Shield className="h-4 w-4" aria-hidden="true" />
+              Sign In as Super Admin
+            </>
+          )}
+        </button>
+
+        <div className="border-t border-[#E5E7EB] pt-4 text-center">
+          <Link
+            to="/login"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#4B5563] transition-colors hover:text-[#111111]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            Back to Company Login
+          </Link>
+        </div>
+      </form>
+    </AuthLayout>
+  )
+}
