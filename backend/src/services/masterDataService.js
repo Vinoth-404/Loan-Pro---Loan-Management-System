@@ -1,5 +1,6 @@
 const { getCategoryConfig } = require('../config/masterDataCatalog');
 const masterDataModel = require('../models/masterDataModel');
+const { normalizeCompanyId } = require('../utils/tenantScope');
 const { AppError } = require('../utils/validation');
 
 function requireCategory(categoryKey) {
@@ -37,7 +38,8 @@ function deriveCodeFromName(name) {
 async function validateAndNormalizePayload(
   categoryConfig,
   payload,
-  existing = null
+  existing = null,
+  companyId = undefined
 ) {
   const name = String(payload?.name || '').trim();
   if (!name) {
@@ -112,7 +114,8 @@ async function validateAndNormalizePayload(
       const interestId = parsePositiveId(rawInterestId, 'default interest type');
       const exists = await masterDataModel.referenceExists(
         'master_interest_types',
-        interestId
+        interestId,
+        companyId
       );
       if (!exists) {
         throw new AppError('Selected default interest type does not exist.', 400);
@@ -130,7 +133,8 @@ async function validateAndNormalizePayload(
       const freqId = parsePositiveId(rawFreqId, 'default repayment frequency');
       const exists = await masterDataModel.referenceExists(
         'master_repayment_frequencies',
-        freqId
+        freqId,
+        companyId
       );
       if (!exists) {
         throw new AppError(
@@ -147,11 +151,12 @@ async function validateAndNormalizePayload(
   return normalized;
 }
 
-async function ensureNoDuplicate(categoryConfig, { name, code, excludeId = null }) {
+async function ensureNoDuplicate(categoryConfig, { name, code, excludeId = null, companyId = null }) {
   const duplicate = await masterDataModel.findDuplicate(categoryConfig, {
     name,
     code,
     excludeId,
+    companyId,
   });
   if (!duplicate) return;
 
@@ -167,11 +172,11 @@ async function ensureNoDuplicate(categoryConfig, { name, code, excludeId = null 
   );
 }
 
-async function getCategories() {
-  return masterDataModel.getCategorySummaries();
+async function getCategories(companyId = null) {
+  return masterDataModel.getCategorySummaries(normalizeCompanyId(companyId));
 }
 
-async function listCategoryRecords(categoryKey, query = {}) {
+async function listCategoryRecords(categoryKey, query = {}, companyId = null) {
   const config = requireCategory(categoryKey);
   const result = await masterDataModel.listRecords(config, {
     search: query.search || '',
@@ -180,6 +185,7 @@ async function listCategoryRecords(categoryKey, query = {}) {
     limit: query.limit || 25,
     sortBy: query.sortBy || 'name',
     sortOrder: query.sortOrder || 'asc',
+    companyId: normalizeCompanyId(companyId),
   });
 
   return {
@@ -193,17 +199,19 @@ async function listCategoryRecords(categoryKey, query = {}) {
   };
 }
 
-async function createCategoryRecord(categoryKey, payload, actorId) {
+async function createCategoryRecord(categoryKey, payload, actorId, companyId = null) {
+  const cid = normalizeCompanyId(companyId);
   const config = requireCategory(categoryKey);
-  const normalized = await validateAndNormalizePayload(config, payload);
-  await ensureNoDuplicate(config, normalized);
+  const normalized = await validateAndNormalizePayload(config, payload, null, cid);
+  await ensureNoDuplicate(config, { ...normalized, companyId: cid });
 
   try {
     const newId = await masterDataModel.createRecord(config, {
       ...normalized,
+      companyId: cid,
       actorId,
     });
-    return masterDataModel.findById(config, newId);
+    return masterDataModel.findById(config, newId, cid);
   } catch (error) {
     if (error && error.code === 'ER_DUP_ENTRY') {
       throw new AppError(
@@ -215,11 +223,12 @@ async function createCategoryRecord(categoryKey, payload, actorId) {
   }
 }
 
-async function updateCategoryRecord(categoryKey, rawId, payload, actorId) {
+async function updateCategoryRecord(categoryKey, rawId, payload, actorId, companyId = null) {
+  const cid = normalizeCompanyId(companyId);
   const config = requireCategory(categoryKey);
   const id = parsePositiveId(rawId);
 
-  const existing = await masterDataModel.findById(config, id);
+  const existing = await masterDataModel.findById(config, id, cid);
   if (!existing) {
     throw new AppError(`${config.singularLabel} record not found.`, 404);
   }
@@ -227,16 +236,18 @@ async function updateCategoryRecord(categoryKey, rawId, payload, actorId) {
   const normalized = await validateAndNormalizePayload(
     config,
     payload,
-    existing
+    existing,
+    cid
   );
-  await ensureNoDuplicate(config, { ...normalized, excludeId: id });
+  await ensureNoDuplicate(config, { ...normalized, excludeId: id, companyId: cid });
 
   try {
     await masterDataModel.updateRecord(config, id, {
       ...normalized,
+      companyId: cid,
       actorId,
     });
-    return masterDataModel.findById(config, id);
+    return masterDataModel.findById(config, id, cid);
   } catch (error) {
     if (error && error.code === 'ER_DUP_ENTRY') {
       throw new AppError(
@@ -248,7 +259,8 @@ async function updateCategoryRecord(categoryKey, rawId, payload, actorId) {
   }
 }
 
-async function toggleCategoryRecordStatus(categoryKey, rawId, payload, actorId) {
+async function toggleCategoryRecordStatus(categoryKey, rawId, payload, actorId, companyId = null) {
+  const cid = normalizeCompanyId(companyId);
   const config = requireCategory(categoryKey);
   const id = parsePositiveId(rawId);
 
@@ -256,17 +268,18 @@ async function toggleCategoryRecordStatus(categoryKey, rawId, payload, actorId) 
     throw new AppError('isActive must be a boolean value.', 400);
   }
 
-  const existing = await masterDataModel.findById(config, id);
+  const existing = await masterDataModel.findById(config, id, cid);
   if (!existing) {
     throw new AppError(`${config.singularLabel} record not found.`, 404);
   }
 
   await masterDataModel.updateStatus(config, id, {
     isActive: payload.isActive,
+    companyId: cid,
     actorId,
   });
 
-  return masterDataModel.findById(config, id);
+  return masterDataModel.findById(config, id, cid);
 }
 
 module.exports = {

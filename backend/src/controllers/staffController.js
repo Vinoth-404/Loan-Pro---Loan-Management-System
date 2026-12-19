@@ -42,6 +42,7 @@ async function updateStaff(req, res) {
     staffId: req.params.id,
     payload: req.body,
     actorUserId: req.auth.userId,
+    actorCompanyId: req.auth.companyId,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
@@ -57,6 +58,7 @@ async function updateStaffStatus(req, res) {
     staffId: req.params.id,
     status: req.body?.status,
     actorUserId: req.auth.userId,
+    actorCompanyId: req.auth.companyId,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
@@ -71,6 +73,7 @@ async function ensureTemporaryPassword(req, res) {
   const data = await staffService.ensureStaffTemporaryPassword({
     staffId: req.params.id,
     actorUserId: req.auth.userId,
+    actorCompanyId: req.auth.companyId,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
@@ -87,6 +90,7 @@ async function resetTemporaryPassword(req, res) {
   const data = await staffService.resetStaffTemporaryPassword({
     staffId: req.params.id,
     actorUserId: req.auth.userId,
+    actorCompanyId: req.auth.companyId,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });

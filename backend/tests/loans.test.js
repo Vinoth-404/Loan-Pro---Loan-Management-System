@@ -121,16 +121,18 @@ test.before(async () => {
     }),
   });
   assert.equal(initRes.status, 201);
+  const initBody = await initRes.json();
+  const primaryCompanyId = initBody.company.id;
 
   const hash = await bcrypt.hash('Strong@123', 10);
   await dbConn.query(
-    `INSERT INTO users (full_name, username, mobile_number, password_hash, role, status)
+    `INSERT INTO users (company_id, full_name, username, mobile_number, password_hash, role, status)
      VALUES
-       ('Loan Manager', 'loan_mgr', '9000020001', ?, 'Manager', 'Active'),
-       ('Collector Alpha', 'loan_col_a', '9000020002', ?, 'Collector', 'Active'),
-       ('Collector Beta', 'loan_col_b', '9000020003', ?, 'Collector', 'Active'),
-       ('Collector Inactive', 'loan_col_inactive', '9000020004', ?, 'Collector', 'Inactive')`,
-    [hash, hash, hash, hash]
+       (?, 'Loan Manager', 'loan_mgr', '9000020001', ?, 'Manager', 'Active'),
+       (?, 'Collector Alpha', 'loan_col_a', '9000020002', ?, 'Collector', 'Active'),
+       (?, 'Collector Beta', 'loan_col_b', '9000020003', ?, 'Collector', 'Active'),
+       (?, 'Collector Inactive', 'loan_col_inactive', '9000020004', ?, 'Collector', 'Inactive')`,
+    [primaryCompanyId, hash, primaryCompanyId, hash, primaryCompanyId, hash, primaryCompanyId, hash]
   );
 
   const [[colA]] = await dbConn.query(
@@ -1043,6 +1045,7 @@ test('4. Outstanding balance calculation across unpaid, partial, fully paid, fai
   assert.equal(partialPayRes.status, 201);
 
   // Scenario 4: Failed mid-transaction payment must NOT reduce outstanding balance
+  const [[compRow]] = await dbConn.query('SELECT id FROM companies ORDER BY id ASC LIMIT 1');
   await assert.rejects(
     () =>
       collectionService.recordPayment({
@@ -1053,7 +1056,7 @@ test('4. Outstanding balance calculation across unpaid, partial, fully paid, fai
           paymentMethodId: cashMethodId,
           idempotencyKey: 'loan-balance-failed-tx',
         },
-        auth: { userId: adminUserId, role: 'Admin' },
+        auth: { userId: adminUserId, role: 'Admin', companyId: compRow.id },
         _afterInsertHook: async () => {
           throw new Error('Simulated payment gateway failure');
         },

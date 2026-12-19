@@ -1,8 +1,8 @@
 const path = require('path');
 const loanService = require('../services/loanService');
 
-async function getMeta(_req, res) {
-  const data = await loanService.getLoanMeta();
+async function getMeta(req, res) {
+  const data = await loanService.getLoanMeta(req.auth);
   res.status(200).json(data);
 }
 
@@ -15,7 +15,7 @@ async function searchCustomers(req, res) {
 }
 
 async function previewSchedule(req, res) {
-  const data = await loanService.previewRepaymentSchedule(req.body);
+  const data = await loanService.previewRepaymentSchedule(req.body, req.auth);
   res.status(200).json(data);
 }
 

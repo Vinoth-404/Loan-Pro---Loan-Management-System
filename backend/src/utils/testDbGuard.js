@@ -58,7 +58,18 @@ async function safeResetTestDatabase(conn, expectedDbName) {
   await conn.query('DELETE FROM customers');
   await conn.query('DELETE FROM refresh_tokens');
   await conn.query('DELETE FROM users');
+  await conn.query('DELETE FROM master_expense_categories');
+  await conn.query('DELETE FROM master_document_types');
+  await conn.query('DELETE FROM master_loan_types');
+  await conn.query('DELETE FROM master_payment_methods');
+  await conn.query('DELETE FROM master_repayment_frequencies');
+  await conn.query('DELETE FROM master_interest_types');
+  await conn.query('DELETE FROM roles WHERE is_system = 0');
+  await conn.query('DELETE FROM company_role_permissions');
+  await conn.query('DELETE FROM company_settings');
   await conn.query('DELETE FROM companies');
+  const { seedEssentialMasterData } = require('../config/schema');
+  await seedEssentialMasterData(conn);
   await conn.query(
     `UPDATE system_settings SET setting_value = 'false', initialized_at = NULL WHERE setting_key = 'system_initialized'`
   );

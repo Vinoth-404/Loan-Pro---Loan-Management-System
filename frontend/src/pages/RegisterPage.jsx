@@ -7,9 +7,10 @@ import PasswordField from '../components/ui/PasswordField'
 import StatusBanner from '../components/ui/StatusBanner'
 import { useAuthForm } from '../hooks/useAuthForm'
 import { extractApiError } from '../services/api'
-import { registerCustomerAccount } from '../services/authService'
+import { registerCompanyAccount } from '../services/authService'
 import {
   evaluatePasswordStrength,
+  validateCompanyName,
   validateConfirmPassword,
   validateFullName,
   validateIndianMobile,
@@ -17,6 +18,7 @@ import {
 } from '../utils/authValidation'
 
 const REGISTER_VALIDATORS = {
+  companyName: (value) => validateCompanyName(value),
   fullName: (value) => validateFullName(value),
   username: (value) => validateUsername(value),
   mobile: (value) => validateIndianMobile(value),
@@ -43,6 +45,7 @@ export default function RegisterPage() {
     validateAll,
   } = useAuthForm(
     {
+      companyName: '',
       fullName: '',
       username: '',
       mobile: '',
@@ -59,6 +62,7 @@ export default function RegisterPage() {
     setApiError('')
 
     const isValid = validateAll([
+      'companyName',
       'fullName',
       'username',
       'mobile',
@@ -69,14 +73,19 @@ export default function RegisterPage() {
 
     setIsSubmitting(true)
     try {
-      const response = await registerCustomerAccount({
+      const response = await registerCompanyAccount({
+        companyName: values.companyName.trim(),
         fullName: values.fullName.trim(),
         username: values.username.trim(),
         mobile: values.mobile.trim(),
         password: values.password,
+        confirmPassword: values.confirmPassword,
       })
+      const registeredCompany =
+        response.company?.companyName || values.companyName.trim()
+      const adminUsername = response.user?.username || values.username.trim()
       setStatusMessage(
-        `${response.message} Your Customer ID is ${response.customer?.customerCode || ''}.`
+        `${response.message || 'Company account created.'} Workspace "${registeredCompany}" is ready. Sign in as Admin (${adminUsername}).`
       )
     } catch (error) {
       setApiError(
@@ -92,8 +101,8 @@ export default function RegisterPage() {
 
   return (
     <AuthLayout
-      title="Create customer account"
-      subtitle="Register a new customer account for Loan Pro Management."
+      title="Create company account"
+      subtitle="Register an independent company workspace and owner Admin account."
     >
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
         {apiError ? (
@@ -107,15 +116,29 @@ export default function RegisterPage() {
         {statusMessage ? (
           <StatusBanner
             tone="info"
-            title="Customer account created"
+            title="Company workspace created"
             message={statusMessage}
           />
         ) : null}
 
         <FormField
+          id="register-company-name"
+          name="companyName"
+          label="Company Name"
+          value={values.companyName}
+          onChange={handleChange('companyName')}
+          onBlur={handleBlur('companyName')}
+          error={errors.companyName}
+          required
+          autoComplete="organization"
+          enterKeyHint="next"
+          inputRef={registerRef('companyName')}
+        />
+
+        <FormField
           id="register-full-name"
           name="fullName"
-          label="Full Name"
+          label="Admin Full Name"
           value={values.fullName}
           onChange={handleChange('fullName')}
           onBlur={handleBlur('fullName')}
@@ -205,7 +228,7 @@ export default function RegisterPage() {
           </button>
 
           <Link
-            to="/"
+            to="/login"
             className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#111111] bg-white px-4 text-sm font-medium text-[#111111] transition-colors hover:bg-[#F3F4F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />

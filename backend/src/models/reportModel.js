@@ -1,11 +1,22 @@
 const { pool } = require('../config/db');
+const {
+  buildCompanyWhereClause,
+  normalizeCompanyId,
+} = require('../utils/tenantScope');
 const { formatDateOnly } = require('./loanModel');
+
+function scopeClause(column, companyId) {
+  if (companyId === undefined) return { hasScope: false, sql: '1=1', params: [] };
+  const s = buildCompanyWhereClause(column, normalizeCompanyId(companyId));
+  return { hasScope: true, sql: s.clause, params: s.params };
+}
 
 const EFFECTIVE_LOAN_COLLECTOR_EXPR = 'l.assigned_collector_id';
 const EFFECTIVE_COLLECTION_COLLECTOR_EXPR = 'col.collector_id_snapshot';
 
 async function getLoanReportData(
   {
+    companyId = undefined,
     dateFrom = '',
     dateTo = '',
     loanTypeId = 'all',
@@ -23,6 +34,12 @@ async function getLoanReportData(
 
   const whereParts = [];
   const params = [];
+
+  const loanScope = scopeClause('l.company_id', companyId);
+  if (loanScope.hasScope) {
+    whereParts.push(loanScope.sql);
+    params.push(...loanScope.params);
+  }
 
   if (scopeCollectorId) {
     whereParts.push(`${EFFECTIVE_LOAN_COLLECTOR_EXPR} = ?`);
@@ -107,12 +124,15 @@ async function getLoanReportData(
     [...params, safeLimit, offset]
   );
 
+  const plainScope = scopeClause('company_id', companyId);
   const [[loanTypesRows], [collectorRows]] = await Promise.all([
     conn.query(
-      'SELECT id, name FROM master_loan_types ORDER BY is_active DESC, name ASC'
+      `SELECT id, name FROM master_loan_types WHERE ${plainScope.sql} ORDER BY is_active DESC, name ASC`,
+      plainScope.params
     ),
     conn.query(
-      `SELECT id, full_name FROM users WHERE role = 'Collector' ORDER BY status ASC, full_name ASC`
+      `SELECT id, full_name FROM users WHERE role = 'Collector' AND ${plainScope.sql} ORDER BY status ASC, full_name ASC`,
+      plainScope.params
     ),
   ]);
 
@@ -155,6 +175,7 @@ async function getLoanReportData(
 
 async function getCollectionReportData(
   {
+    companyId = undefined,
     frequency = 'all',
     dateFrom = '',
     dateTo = '',
@@ -181,16 +202,30 @@ async function getCollectionReportData(
   // Schedule due / pending calculation within date window
   const schedWhere = ["l.status IN ('Active', 'Closed')"];
   const schedParams = [];
+  const subPaidConds = [];
   const subPaidParams = [];
+
+  const loanScope = scopeClause('l.company_id', companyId);
+  if (loanScope.hasScope) {
+    schedWhere.push(loanScope.sql);
+    schedParams.push(...loanScope.params);
+  }
+  const plainScope = scopeClause('company_id', companyId);
+  if (plainScope.hasScope) {
+    subPaidConds.push(plainScope.sql);
+    subPaidParams.push(...plainScope.params);
+  }
 
   if (dateFrom) {
     schedWhere.push('s.due_date >= ?');
     schedParams.push(dateFrom);
+    subPaidConds.push('payment_date >= ?');
     subPaidParams.push(dateFrom);
   }
   if (dateTo) {
     schedWhere.push('s.due_date <= ?');
     schedParams.push(dateTo);
+    subPaidConds.push('payment_date <= ?');
     subPaidParams.push(dateTo);
   }
   if (frequency && frequency !== 'all') {
@@ -207,9 +242,7 @@ async function getCollectionReportData(
   }
 
   const subPaidWhere =
-    subPaidParams.length > 0
-      ? `WHERE ${dateFrom ? 'payment_date >= ?' : ''}${dateFrom && dateTo ? ' AND ' : ''}${dateTo ? 'payment_date <= ?' : ''}`
-      : '';
+    subPaidConds.length > 0 ? `WHERE ${subPaidConds.join(' AND ')}` : '';
 
   const [[schedAgg]] = await conn.query(
     `SELECT
@@ -232,6 +265,11 @@ async function getCollectionReportData(
   // Payment collections query
   const colWhere = [];
   const colParams = [];
+  const colScope = scopeClause('col.company_id', companyId);
+  if (colScope.hasScope) {
+    colWhere.push(colScope.sql);
+    colParams.push(...colScope.params);
+  }
   if (dateFrom) {
     colWhere.push('col.payment_date >= ?');
     colParams.push(dateFrom);
@@ -295,10 +333,12 @@ async function getCollectionReportData(
   );
 
   const [pmRows] = await conn.query(
-    'SELECT id, name FROM master_payment_methods ORDER BY is_active DESC, name ASC'
+    `SELECT id, name FROM master_payment_methods WHERE ${plainScope.sql} ORDER BY is_active DESC, name ASC`,
+    plainScope.params
   );
   const [collectorRows] = await conn.query(
-    `SELECT id, full_name FROM users WHERE role = 'Collector' ORDER BY status ASC, full_name ASC`
+    `SELECT id, full_name FROM users WHERE role = 'Collector' AND ${plainScope.sql} ORDER BY status ASC, full_name ASC`,
+    plainScope.params
   );
 
   const total = Number(colAgg?.collectionCount || 0);
@@ -336,6 +376,7 @@ async function getCollectionReportData(
 
 async function getPendingOverdueReportData(
   {
+    companyId = undefined,
     statusType = 'all',
     dateFrom = '',
     dateTo = '',
@@ -361,6 +402,11 @@ async function getPendingOverdueReportData(
 
   const baseWhere = ["l.status = 'Active'", 's.remaining_amount > 0'];
   const baseParams = [];
+  const loanScope = scopeClause('l.company_id', companyId);
+  if (loanScope.hasScope) {
+    baseWhere.push(loanScope.sql);
+    baseParams.push(...loanScope.params);
+  }
 
   if (dateFrom) {
     baseWhere.push('s.due_date >= ?');
@@ -432,8 +478,10 @@ async function getPendingOverdueReportData(
     [today, ...rowParams, today, safeLimit, offset]
   );
 
+  const plainScope = scopeClause('company_id', companyId);
   const [collectorRows] = await conn.query(
-    `SELECT id, full_name FROM users WHERE role = 'Collector' ORDER BY status ASC, full_name ASC`
+    `SELECT id, full_name FROM users WHERE role = 'Collector' AND ${plainScope.sql} ORDER BY status ASC, full_name ASC`,
+    plainScope.params
   );
 
   const total = Number(rowCount?.total || 0);
@@ -475,7 +523,15 @@ async function getPendingOverdueReportData(
 }
 
 async function getIncomeReportData(
-  { dateFrom = '', dateTo = '', category = 'all', paymentMethodId = 'all', page = 1, limit = 20 },
+  {
+    companyId = undefined,
+    dateFrom = '',
+    dateTo = '',
+    category = 'all',
+    paymentMethodId = 'all',
+    page = 1,
+    limit = 20,
+  },
   conn = pool
 ) {
   const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 10000);
@@ -484,6 +540,11 @@ async function getIncomeReportData(
 
   const baseWhere = ["atx.transaction_type = 'Income'"];
   const baseParams = [];
+  const atxScope = scopeClause('atx.company_id', companyId);
+  if (atxScope.hasScope) {
+    baseWhere.push(atxScope.sql);
+    baseParams.push(...atxScope.params);
+  }
 
   if (dateFrom) {
     baseWhere.push('atx.transaction_date >= ?');
@@ -556,8 +617,10 @@ async function getIncomeReportData(
     [...rowParams, safeLimit, offset]
   );
 
+  const plainScope = scopeClause('company_id', companyId);
   const [pmRows] = await conn.query(
-    'SELECT id, name FROM master_payment_methods ORDER BY is_active DESC, name ASC'
+    `SELECT id, name FROM master_payment_methods WHERE ${plainScope.sql} ORDER BY is_active DESC, name ASC`,
+    plainScope.params
   );
 
   const total = Number(countRow?.total || 0);
@@ -589,7 +652,15 @@ async function getIncomeReportData(
 }
 
 async function getExpenseReportData(
-  { dateFrom = '', dateTo = '', category = 'all', paymentMethodId = 'all', page = 1, limit = 20 },
+  {
+    companyId = undefined,
+    dateFrom = '',
+    dateTo = '',
+    category = 'all',
+    paymentMethodId = 'all',
+    page = 1,
+    limit = 20,
+  },
   conn = pool
 ) {
   const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 10000);
@@ -598,6 +669,11 @@ async function getExpenseReportData(
 
   const baseWhere = ["atx.transaction_type = 'Expense'"];
   const baseParams = [];
+  const atxScope = scopeClause('atx.company_id', companyId);
+  if (atxScope.hasScope) {
+    baseWhere.push(atxScope.sql);
+    baseParams.push(...atxScope.params);
+  }
 
   if (dateFrom) {
     baseWhere.push('atx.transaction_date >= ?');
@@ -656,11 +732,14 @@ async function getExpenseReportData(
     [...rowParams, safeLimit, offset]
   );
 
+  const plainScope = scopeClause('company_id', companyId);
   const [pmRows] = await conn.query(
-    'SELECT id, name FROM master_payment_methods ORDER BY is_active DESC, name ASC'
+    `SELECT id, name FROM master_payment_methods WHERE ${plainScope.sql} ORDER BY is_active DESC, name ASC`,
+    plainScope.params
   );
   const [expCatRows] = await conn.query(
-    'SELECT name FROM master_expense_categories ORDER BY is_active DESC, name ASC'
+    `SELECT name FROM master_expense_categories WHERE ${plainScope.sql} ORDER BY is_active DESC, name ASC`,
+    plainScope.params
   );
 
   const totalExpenses = catRows.reduce(
@@ -707,9 +786,18 @@ async function getExpenseReportData(
   };
 }
 
-async function getProfitLossReportData({ dateFrom = '', dateTo = '' }, conn = pool) {
+async function getProfitLossReportData(
+  { companyId = undefined, dateFrom = '', dateTo = '' },
+  conn = pool
+) {
   const whereParts = ["transaction_type IN ('Income', 'Expense')"];
   const params = [];
+
+  const plainScope = scopeClause('company_id', companyId);
+  if (plainScope.hasScope) {
+    whereParts.push(plainScope.sql);
+    params.push(...plainScope.params);
+  }
 
   if (dateFrom) {
     whereParts.push('transaction_date >= ?');
@@ -801,6 +889,7 @@ async function getProfitLossReportData({ dateFrom = '', dateTo = '' }, conn = po
 
 async function getCustomerReportData(
   {
+    companyId = undefined,
     dateFrom = '',
     dateTo = '',
     status = 'all',
@@ -817,6 +906,12 @@ async function getCustomerReportData(
 
   const whereParts = ["u.role = 'Customer'"];
   const params = [];
+
+  const custScope = scopeClause('c.company_id', companyId);
+  if (custScope.hasScope) {
+    whereParts.push(custScope.sql);
+    params.push(...custScope.params);
+  }
 
   if (scopeCollectorId) {
     whereParts.push(
@@ -897,8 +992,10 @@ async function getCustomerReportData(
     [...params, safeLimit, offset]
   );
 
+  const plainScope = scopeClause('company_id', companyId);
   const [collectorRows] = await conn.query(
-    `SELECT id, full_name FROM users WHERE role = 'Collector' ORDER BY status ASC, full_name ASC`
+    `SELECT id, full_name FROM users WHERE role = 'Collector' AND ${plainScope.sql} ORDER BY status ASC, full_name ASC`,
+    plainScope.params
   );
 
   const total = Number(aggRow?.totalCustomers || 0);
@@ -935,6 +1032,7 @@ async function getCustomerReportData(
 
 async function getCollectorPerformanceReportData(
   {
+    companyId = undefined,
     dateFrom = '',
     dateTo = '',
     selectedCollectorId = 'all',
@@ -955,10 +1053,24 @@ async function getCollectorPerformanceReportData(
       ? Number(selectedCollectorId)
       : null;
 
+  const plainScope = scopeClause('company_id', companyId);
+  const loanScope = scopeClause('l.company_id', companyId);
+  const colScope = scopeClause('col.company_id', companyId);
+  const userScope = scopeClause('u.company_id', companyId);
+
   const schedDateWhere = ["l.status IN ('Active', 'Closed')"];
   const schedParams = [];
   const subPaidConds = [];
   const subPaidParams = [];
+
+  if (loanScope.hasScope) {
+    schedDateWhere.push(loanScope.sql);
+    schedParams.push(...loanScope.params);
+  }
+  if (plainScope.hasScope) {
+    subPaidConds.push(plainScope.sql);
+    subPaidParams.push(...plainScope.params);
+  }
 
   if (dateFrom) {
     schedDateWhere.push('s.due_date >= ?');
@@ -977,6 +1089,10 @@ async function getCollectorPerformanceReportData(
 
   const colWhere = [];
   const colParams = [];
+  if (colScope.hasScope) {
+    colWhere.push(colScope.sql);
+    colParams.push(...colScope.params);
+  }
   if (dateFrom) {
     colWhere.push('col.payment_date >= ?');
     colParams.push(dateFrom);
@@ -990,10 +1106,17 @@ async function getCollectorPerformanceReportData(
 
   const collectorWhere = ["u.role = 'Collector'"];
   const collectorParams = [];
+  if (userScope.hasScope) {
+    collectorWhere.push(userScope.sql);
+    collectorParams.push(...userScope.params);
+  }
   if (targetCollectorId) {
     collectorWhere.push('u.id = ?');
     collectorParams.push(targetCollectorId);
   }
+
+  const csExtraSql = plainScope.hasScope ? `AND ${plainScope.sql}` : '';
+  const lsExtraSql = loanScope.hasScope ? `AND ${loanScope.sql}` : '';
 
   const [perfRows] = await conn.query(
     `SELECT
@@ -1010,14 +1133,14 @@ async function getCollectorPerformanceReportData(
      LEFT JOIN (
        SELECT assigned_collector_id AS collector_id, COUNT(DISTINCT customer_id) AS assigned_customers
        FROM loans
-       WHERE assigned_collector_id IS NOT NULL
+       WHERE assigned_collector_id IS NOT NULL ${csExtraSql}
        GROUP BY assigned_collector_id
      ) cs ON cs.collector_id = u.id
      LEFT JOIN (
        SELECT ${EFFECTIVE_LOAN_COLLECTOR_EXPR} AS collector_id, COUNT(*) AS active_loans
        FROM loans l
        INNER JOIN customers c ON l.customer_id = c.id
-       WHERE l.status = 'Active' AND ${EFFECTIVE_LOAN_COLLECTOR_EXPR} IS NOT NULL
+       WHERE l.status = 'Active' AND ${EFFECTIVE_LOAN_COLLECTOR_EXPR} IS NOT NULL ${lsExtraSql}
        GROUP BY ${EFFECTIVE_LOAN_COLLECTOR_EXPR}
      ) ls ON ls.collector_id = u.id
      LEFT JOIN (
@@ -1051,6 +1174,8 @@ async function getCollectorPerformanceReportData(
      WHERE ${collectorWhere.join(' AND ')}
      ORDER BY total_amount_collected DESC, u.full_name ASC`,
     [
+      ...plainScope.params,
+      ...loanScope.params,
       today,
       today,
       ...subPaidParams,
@@ -1066,6 +1191,10 @@ async function getCollectorPerformanceReportData(
   if (targetCollectorId) {
     const detailConds = [`${EFFECTIVE_COLLECTION_COLLECTOR_EXPR} = ?`];
     const detailParams = [targetCollectorId];
+    if (colScope.hasScope) {
+      detailConds.push(colScope.sql);
+      detailParams.push(...colScope.params);
+    }
     if (dateFrom) {
       detailConds.push('col.payment_date >= ?');
       detailParams.push(dateFrom);
@@ -1116,7 +1245,8 @@ async function getCollectorPerformanceReportData(
   }
 
   const [allCollectorRows] = await conn.query(
-    `SELECT id, full_name FROM users WHERE role = 'Collector' ORDER BY status ASC, full_name ASC`
+    `SELECT id, full_name FROM users WHERE role = 'Collector' AND ${plainScope.sql} ORDER BY status ASC, full_name ASC`,
+    plainScope.params
   );
 
   const items = perfRows.map((r) => ({

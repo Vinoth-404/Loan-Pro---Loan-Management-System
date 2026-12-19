@@ -6,6 +6,10 @@ const {
   parseDecimalToScaledBigInt,
   parseYmdDate,
 } = require('../utils/loanCalculator');
+const {
+  buildCompanyWhereClause,
+  normalizeCompanyId,
+} = require('../utils/tenantScope');
 const { AppError } = require('../utils/validation');
 
 function parsePositiveId(rawId, label = 'ID') {
@@ -29,11 +33,15 @@ function trimOptional(val, maxLen = 255) {
   return String(val).trim().slice(0, maxLen);
 }
 
-async function checkIdempotencyDuplicate(idempotencyKey, conn) {
+async function checkIdempotencyDuplicate(idempotencyKey, conn, companyId) {
   if (!idempotencyKey) return;
+  const scope = buildCompanyWhereClause('company_id', companyId);
   const [[existing]] = await conn.query(
-    'SELECT id, transaction_code FROM account_transactions WHERE idempotency_key = ? LIMIT 1',
-    [idempotencyKey]
+    `SELECT id, transaction_code
+     FROM account_transactions
+     WHERE idempotency_key = ? AND ${scope.clause}
+     LIMIT 1`,
+    [idempotencyKey, ...scope.params]
   );
   if (existing) {
     throw new AppError(
@@ -43,13 +51,17 @@ async function checkIdempotencyDuplicate(idempotencyKey, conn) {
   }
 }
 
-async function resolvePaymentAndAccount({ paymentMethodId, accountId }, conn) {
+async function resolvePaymentAndAccount({ paymentMethodId, accountId, companyId }, conn) {
   let pmRow = null;
   if (paymentMethodId) {
     const pmId = parsePositiveId(paymentMethodId, 'Payment Method');
+    const pmScope = buildCompanyWhereClause('company_id', companyId);
     const [[row]] = await conn.query(
-      'SELECT id, name, code FROM master_payment_methods WHERE id = ? AND is_active = 1 LIMIT 1',
-      [pmId]
+      `SELECT id, name, code
+       FROM master_payment_methods
+       WHERE id = ? AND is_active = 1 AND ${pmScope.clause}
+       LIMIT 1`,
+      [pmId, ...pmScope.params]
     );
     if (!row) {
       throw new AppError('Selected Payment Method is invalid or inactive.', 400);
@@ -59,10 +71,13 @@ async function resolvePaymentAndAccount({ paymentMethodId, accountId }, conn) {
 
   const parsedAccId = accountId ? parsePositiveId(accountId, 'Account') : null;
   const account = await accountModel.resolveFinancialAccount(
-    { accountId: parsedAccId, paymentMethodId: pmRow?.id || null },
+    { accountId: parsedAccId, paymentMethodId: pmRow?.id || null, companyId },
     conn
   );
   if (!account) {
+    if (parsedAccId) {
+      throw new AppError('Selected Cash or Bank account not found.', 404);
+    }
     throw new AppError('No active Cash or Bank account found.', 400);
   }
 
@@ -74,12 +89,13 @@ async function resolvePaymentAndAccount({ paymentMethodId, accountId }, conn) {
   };
 }
 
-async function getOverview() {
+async function getOverview({ auth } = {}) {
+  const companyId = normalizeCompanyId(auth?.companyId);
   const [summary, accounts, metadata, recent] = await Promise.all([
-    accountModel.getAccountsSummary(),
-    accountModel.listFinancialAccounts(),
-    accountModel.getAccountsMetadata(),
-    accountModel.listTransactions({ page: 1, limit: 10 }),
+    accountModel.getAccountsSummary(undefined, companyId),
+    accountModel.listFinancialAccounts(undefined, companyId),
+    accountModel.getAccountsMetadata(undefined, companyId),
+    accountModel.listTransactions({ companyId, page: 1, limit: 10 }),
   ]);
 
   return {
@@ -90,7 +106,8 @@ async function getOverview() {
   };
 }
 
-async function getTransactions({ query = {} }) {
+async function getTransactions({ query = {}, auth } = {}) {
+  const companyId = normalizeCompanyId(auth?.companyId);
   const page = Math.max(1, Number(query.page) || 1);
   const limit = Math.min(Math.max(1, Number(query.limit) || 15), 50);
 
@@ -101,6 +118,7 @@ async function getTransactions({ query = {} }) {
 
   const [list, metadata] = await Promise.all([
     accountModel.listTransactions({
+      companyId,
       search: String(query.search || '').trim(),
       type: String(query.type || 'all').trim(),
       category: String(query.category || '').trim(),
@@ -110,13 +128,14 @@ async function getTransactions({ query = {} }) {
       page,
       limit,
     }),
-    accountModel.getAccountsMetadata(),
+    accountModel.getAccountsMetadata(undefined, companyId),
   ]);
 
   return { ...list, metadata };
 }
 
-async function getProfitLoss({ query = {} }) {
+async function getProfitLoss({ query = {}, auth } = {}) {
+  const companyId = normalizeCompanyId(auth?.companyId);
   const dateFrom = String(query.dateFrom || '').trim();
   const dateTo = String(query.dateTo || '').trim();
   if (dateFrom) parseYmdDate(dateFrom, 'From Date');
@@ -125,17 +144,19 @@ async function getProfitLoss({ query = {} }) {
     throw new AppError('From Date cannot be later than To Date.', 400);
   }
 
-  return accountModel.getProfitAndLossReport({ dateFrom, dateTo });
+  return accountModel.getProfitAndLossReport({ companyId, dateFrom, dateTo });
 }
 
-async function getCashAndBank({ query = {} }) {
+async function getCashAndBank({ query = {}, auth } = {}) {
+  const companyId = normalizeCompanyId(auth?.companyId);
   const page = Math.max(1, Number(query.page) || 1);
   const limit = Math.min(Math.max(1, Number(query.limit) || 15), 50);
 
   const [accounts, metadata, movements] = await Promise.all([
-    accountModel.listFinancialAccounts(),
-    accountModel.getAccountsMetadata(),
+    accountModel.listFinancialAccounts(undefined, companyId),
+    accountModel.getAccountsMetadata(undefined, companyId),
     accountModel.listTransactions({
+      companyId,
       accountId: String(query.accountId || '').trim(),
       page,
       limit,
@@ -174,22 +195,25 @@ async function recordIncome({ payload, auth, ipAddress, userAgent }) {
   const description = trimOptional(payload?.description, 255) || category;
   const idempotencyKey = trimOptional(payload?.idempotencyKey, 100);
 
+  const companyId = normalizeCompanyId(auth?.companyId);
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    await checkIdempotencyDuplicate(idempotencyKey, conn);
+    await checkIdempotencyDuplicate(idempotencyKey, conn, companyId);
 
     const { account, paymentMethodId, paymentMethodName } =
       await resolvePaymentAndAccount(
         {
           paymentMethodId: payload?.paymentMethodId,
           accountId: payload?.accountId,
+          companyId,
         },
         conn
       );
 
     const entry = await accountModel.insertLedgerEntry(
       {
+        companyId,
         transactionDate: date,
         transactionType: 'Income',
         category,
@@ -241,16 +265,21 @@ async function recordExpense({ payload, auth, ipAddress, userAgent }) {
   const description = trimOptional(payload?.description, 255);
   const idempotencyKey = trimOptional(payload?.idempotencyKey, 100);
 
+  const companyId = normalizeCompanyId(auth?.companyId);
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    await checkIdempotencyDuplicate(idempotencyKey, conn);
+    await checkIdempotencyDuplicate(idempotencyKey, conn, companyId);
 
     let resolvedCategoryId = null;
     if (rawCategoryId) {
+      const catScope = buildCompanyWhereClause('company_id', companyId);
       const [[catRow]] = await conn.query(
-        'SELECT id, name FROM master_expense_categories WHERE id = ? AND is_active = 1 LIMIT 1',
-        [rawCategoryId]
+        `SELECT id, name
+         FROM master_expense_categories
+         WHERE id = ? AND is_active = 1 AND ${catScope.clause}
+         LIMIT 1`,
+        [rawCategoryId, ...catScope.params]
       );
       if (!catRow) {
         throw new AppError(
@@ -271,12 +300,14 @@ async function recordExpense({ payload, auth, ipAddress, userAgent }) {
         {
           paymentMethodId: payload?.paymentMethodId,
           accountId: payload?.accountId,
+          companyId,
         },
         conn
       );
 
     const entry = await accountModel.insertLedgerEntry(
       {
+        companyId,
         transactionDate: date,
         transactionType: 'Expense',
         category: categoryName,
@@ -325,14 +356,19 @@ async function createAccount({ payload, auth, ipAddress, userAgent }) {
     'Opening Balance'
   );
 
+  const companyId = normalizeCompanyId(auth?.companyId);
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    await accountModel.ensureDefaultFinancialAccounts(conn);
+    await accountModel.ensureDefaultFinancialAccounts(conn, companyId);
 
+    const acctScope = buildCompanyWhereClause('company_id', companyId);
     const [[dup]] = await conn.query(
-      'SELECT id FROM financial_accounts WHERE LOWER(account_name) = LOWER(?) LIMIT 1',
-      [accountName]
+      `SELECT id
+       FROM financial_accounts
+       WHERE LOWER(account_name) = LOWER(?) AND ${acctScope.clause}
+       LIMIT 1`,
+      [accountName, ...acctScope.params]
     );
     if (dup) {
       throw new AppError(`Account "${accountName}" already exists.`, 409);
@@ -341,10 +377,11 @@ async function createAccount({ payload, auth, ipAddress, userAgent }) {
     const tempCode = `TMP-${crypto.randomUUID()}`.slice(0, 40);
     const [res] = await conn.query(
       `INSERT INTO financial_accounts (
-        account_name, account_code, account_type, opening_balance,
+        company_id, account_name, account_code, account_type, opening_balance,
         current_balance, is_active, created_by, updated_by
-      ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       [
+        companyId,
         accountName,
         tempCode,
         accountType,
@@ -364,6 +401,7 @@ async function createAccount({ payload, auth, ipAddress, userAgent }) {
 
     await accountModel.insertAccountAuditLog(
       {
+        companyId,
         accountId,
         actorUserId: auth.userId,
         eventType: 'FINANCIAL_ACCOUNT_CREATED',
@@ -410,18 +448,23 @@ async function recordCashMovement({
     (type === 'Deposit' ? 'Account Deposit' : 'Account Withdrawal');
   const idempotencyKey = trimOptional(payload?.idempotencyKey, 100);
 
+  const companyId = normalizeCompanyId(auth?.companyId);
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    await checkIdempotencyDuplicate(idempotencyKey, conn);
+    await checkIdempotencyDuplicate(idempotencyKey, conn, companyId);
 
-    const account = await accountModel.resolveFinancialAccount({ accountId }, conn);
+    const account = await accountModel.resolveFinancialAccount(
+      { accountId, companyId },
+      conn
+    );
     if (!account) {
       throw new AppError('Selected Cash or Bank account not found.', 404);
     }
 
     const entry = await accountModel.insertLedgerEntry(
       {
+        companyId,
         transactionDate: date,
         transactionType: type,
         category: type === 'Deposit' ? 'Cash / Bank Deposit' : 'Withdrawal',
@@ -470,23 +513,25 @@ async function transferMoney({ payload, auth, ipAddress, userAgent }) {
   const description = trimOptional(payload?.description, 255);
   const idempotencyKey = trimOptional(payload?.idempotencyKey, 100);
 
+  const companyId = normalizeCompanyId(auth?.companyId);
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    await checkIdempotencyDuplicate(idempotencyKey, conn);
+    await checkIdempotencyDuplicate(idempotencyKey, conn, companyId);
 
     // Lock accounts in deterministic ascending ID order to avoid deadlocks
     const orderedIds =
       fromAccountId < toAccountId
         ? [fromAccountId, toAccountId]
         : [toAccountId, fromAccountId];
+    const acctScope = buildCompanyWhereClause('company_id', companyId);
     const [lockedRows] = await conn.query(
       `SELECT id, account_name, account_type, current_balance, is_active
        FROM financial_accounts
-       WHERE id IN (?, ?) AND is_active = 1
+       WHERE id IN (?, ?) AND is_active = 1 AND ${acctScope.clause}
        ORDER BY id ASC
        FOR UPDATE`,
-      orderedIds
+      [...orderedIds, ...acctScope.params]
     );
     const byId = new Map(lockedRows.map((r) => [Number(r.id), r]));
     const fromAcc = byId.get(fromAccountId);
@@ -498,6 +543,7 @@ async function transferMoney({ payload, auth, ipAddress, userAgent }) {
 
     const entry = await accountModel.insertLedgerEntry(
       {
+        companyId,
         transactionDate: date,
         transactionType: 'Transfer',
         category: 'Account Transfer',

@@ -4,8 +4,8 @@ const {
   getRefreshCookieOptions,
 } = require('../utils/tokens');
 
-async function getPreferences(_req, res) {
-  const preferences = await settingsService.getRuntimePreferences();
+async function getPreferences(req, res) {
+  const preferences = await settingsService.getRuntimePreferences(req.auth);
   res.status(200).json(preferences);
 }
 
@@ -15,7 +15,10 @@ async function getSettings(req, res) {
 }
 
 async function updateCompanyProfile(req, res) {
-  const companyProfile = await settingsService.updateCompanyProfile(req.body);
+  const companyProfile = await settingsService.updateCompanyProfile(
+    req.body,
+    req.auth
+  );
   res.status(200).json({
     message: 'Company profile updated successfully.',
     companyProfile,
@@ -24,7 +27,8 @@ async function updateCompanyProfile(req, res) {
 
 async function updateBusinessSettings(req, res) {
   const businessSettings = await settingsService.updateBusinessSettings(
-    req.body
+    req.body,
+    req.auth
   );
   res.status(200).json({
     message: 'Business settings saved successfully.',
@@ -59,6 +63,7 @@ async function changePassword(req, res) {
 async function downloadBackup(req, res) {
   const backup = await settingsService.createDatabaseBackup({
     actorUsername: req.auth?.username,
+    companyId: req.auth?.companyId,
   });
   res.setHeader('Content-Type', backup.mimeType);
   res.setHeader(
@@ -73,6 +78,7 @@ async function restoreBackup(req, res) {
   const result = await settingsService.restoreDatabaseBackup({
     backupInput: req.body?.backup,
     confirmRestore: req.body?.confirmRestore,
+    companyId: req.auth?.companyId,
   });
   res.status(200).json({
     message: 'Database backup restored successfully.',

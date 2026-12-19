@@ -5,6 +5,7 @@ const {
 } = require('../config/permissionCatalog');
 const rolePermissionModel = require('../models/rolePermissionModel');
 const userModel = require('../models/userModel');
+const { assertSameCompany, normalizeCompanyId } = require('../utils/tenantScope');
 const { AppError } = require('../utils/validation');
 
 function validateCustomRoleFields({ roleName, description }) {
@@ -72,10 +73,11 @@ async function resolveUniqueRoleCode(roleName, conn) {
   return candidate;
 }
 
-async function requireExistingRole(roleIdentifier, conn = pool) {
+async function requireExistingRole(roleIdentifier, conn = pool, companyId = null) {
   const role = await rolePermissionModel.findRoleByIdentifier(
     roleIdentifier,
-    conn
+    conn,
+    companyId
   );
   if (!role) {
     throw new AppError(`Role "${roleIdentifier}" was not found.`, 404);
@@ -108,20 +110,20 @@ async function resolveValidatedPermissionIds(grantedKeys, conn = pool) {
   return { allPermissions, keyToId, nextGrantedSet, grantedIdSet };
 }
 
-async function getRolesOverview() {
+async function getRolesOverview(companyId = null) {
   const [roles, auditLogs] = await Promise.all([
-    rolePermissionModel.listRolesWithStats(),
-    rolePermissionModel.listSecurityAuditLogs(15),
+    rolePermissionModel.listRolesWithStats(pool, companyId),
+    rolePermissionModel.listSecurityAuditLogs(15, pool, companyId),
   ]);
 
   return { roles, auditLogs };
 }
 
-async function getRolePermissionMatrix(roleIdentifier) {
-  const role = await requireExistingRole(roleIdentifier);
+async function getRolePermissionMatrix(roleIdentifier, companyId = null) {
+  const role = await requireExistingRole(roleIdentifier, pool, companyId);
   const [userCounts, permissionRows] = await Promise.all([
-    rolePermissionModel.countUsersAssignedToRole(role.roleName),
-    rolePermissionModel.getRolePermissions(role.roleName),
+    rolePermissionModel.countUsersAssignedToRole(role.roleName, pool, companyId),
+    rolePermissionModel.getRolePermissions(role.roleName, pool, companyId),
   ]);
 
   const grantedCount = permissionRows.filter((r) => r.isGranted).length;
@@ -144,10 +146,12 @@ async function createCustomRole({
   description,
   grantedKeys = [],
   actorUserId,
+  companyId = null,
   ipAddress,
   userAgent,
 }) {
   const normalized = validateCustomRoleFields({ roleName, description });
+  const cid = normalizeCompanyId(companyId);
 
   if (SYSTEM_ROLE_NAMES.has(normalized.roleName.toLowerCase())) {
     throw new AppError(
@@ -181,6 +185,7 @@ async function createCustomRole({
         roleName: normalized.roleName,
         roleCode,
         description: effectiveDescription,
+        companyId: cid,
       },
       conn
     );
@@ -191,12 +196,14 @@ async function createCustomRole({
         permissionIds: allPermissions.map((p) => p.id),
         grantedIdSet,
         actorId: actorUserId,
+        companyId: cid,
       },
       conn
     );
 
     await rolePermissionModel.createSecurityAuditLog(
       {
+        companyId: cid,
         actorUserId,
         eventType: 'CUSTOM_ROLE_CREATED',
         targetRole: normalized.roleName,
@@ -221,8 +228,8 @@ async function createCustomRole({
   }
 
   const [overview, matrix] = await Promise.all([
-    getRolesOverview(),
-    getRolePermissionMatrix(normalized.roleName),
+    getRolesOverview(cid),
+    getRolePermissionMatrix(normalized.roleName, cid),
   ]);
 
   return {
@@ -237,10 +244,12 @@ async function updateCustomRole({
   roleName,
   description,
   actorUserId,
+  companyId = null,
   ipAddress,
   userAgent,
 }) {
-  const existingRole = await requireExistingRole(roleIdentifier);
+  const cid = normalizeCompanyId(companyId);
+  const existingRole = await requireExistingRole(roleIdentifier, pool, cid);
   if (existingRole.isSystem) {
     throw new AppError('System roles cannot be renamed or modified.', 403);
   }
@@ -274,17 +283,22 @@ async function updateCustomRole({
     const effectiveDescription =
       normalized.description || 'Custom role with Admin-configured access.';
 
-    await rolePermissionModel.updateCustomRole(
+    const updated = await rolePermissionModel.updateCustomRole(
       {
         currentRoleName: existingRole.roleName,
         nextRoleName: normalized.roleName,
         description: effectiveDescription,
+        companyId: cid,
       },
       conn
     );
+    if (!updated) {
+      throw new AppError(`Role "${roleIdentifier}" was not found.`, 404);
+    }
 
     await rolePermissionModel.createSecurityAuditLog(
       {
+        companyId: cid,
         actorUserId,
         eventType: 'CUSTOM_ROLE_UPDATED',
         targetRole: normalized.roleName,
@@ -312,8 +326,8 @@ async function updateCustomRole({
   }
 
   const [overview, matrix] = await Promise.all([
-    getRolesOverview(),
-    getRolePermissionMatrix(normalized.roleName),
+    getRolesOverview(cid),
+    getRolePermissionMatrix(normalized.roleName, cid),
   ]);
 
   return {
@@ -327,6 +341,7 @@ async function updateCustomRoleStatus({
   roleIdentifier,
   isActive,
   actorUserId,
+  companyId = null,
   ipAddress,
   userAgent,
 }) {
@@ -334,7 +349,8 @@ async function updateCustomRoleStatus({
     throw new AppError('isActive boolean value is required.', 400);
   }
 
-  const existingRole = await requireExistingRole(roleIdentifier);
+  const cid = normalizeCompanyId(companyId);
+  const existingRole = await requireExistingRole(roleIdentifier, pool, cid);
   if (existingRole.isSystem) {
     throw new AppError(
       'System roles cannot be deactivated or modified.',
@@ -350,7 +366,8 @@ async function updateCustomRoleStatus({
       const { activeUsers } =
         await rolePermissionModel.countUsersAssignedToRole(
           existingRole.roleName,
-          conn
+          conn,
+          cid
         );
       if (activeUsers > 0) {
         throw new AppError(
@@ -362,13 +379,17 @@ async function updateCustomRoleStatus({
       }
     }
 
-    await rolePermissionModel.updateCustomRoleStatus(
-      { roleName: existingRole.roleName, isActive },
+    const updated = await rolePermissionModel.updateCustomRoleStatus(
+      { roleName: existingRole.roleName, isActive, companyId: cid },
       conn
     );
+    if (!updated) {
+      throw new AppError(`Role "${roleIdentifier}" was not found.`, 404);
+    }
 
     await rolePermissionModel.createSecurityAuditLog(
       {
+        companyId: cid,
         actorUserId,
         eventType: 'CUSTOM_ROLE_STATUS_UPDATED',
         targetRole: existingRole.roleName,
@@ -389,8 +410,8 @@ async function updateCustomRoleStatus({
   }
 
   const [overview, matrix] = await Promise.all([
-    getRolesOverview(),
-    getRolePermissionMatrix(existingRole.roleName),
+    getRolesOverview(cid),
+    getRolePermissionMatrix(existingRole.roleName, cid),
   ]);
 
   return {
@@ -403,10 +424,12 @@ async function updateCustomRoleStatus({
 async function deleteCustomRole({
   roleIdentifier,
   actorUserId,
+  companyId = null,
   ipAddress,
   userAgent,
 }) {
-  const existingRole = await requireExistingRole(roleIdentifier);
+  const cid = normalizeCompanyId(companyId);
+  const existingRole = await requireExistingRole(roleIdentifier, pool, cid);
   if (existingRole.isSystem) {
     throw new AppError('System roles cannot be deleted.', 403);
   }
@@ -417,7 +440,8 @@ async function deleteCustomRole({
 
     const { totalUsers } = await rolePermissionModel.countUsersAssignedToRole(
       existingRole.roleName,
-      conn
+      conn,
+      cid
     );
     if (totalUsers > 0) {
       throw new AppError(
@@ -428,10 +452,11 @@ async function deleteCustomRole({
       );
     }
 
-    await rolePermissionModel.deleteCustomRole(existingRole.roleName, conn);
+    await rolePermissionModel.deleteCustomRole(existingRole.roleName, conn, cid);
 
     await rolePermissionModel.createSecurityAuditLog(
       {
+        companyId: cid,
         actorUserId,
         eventType: 'CUSTOM_ROLE_DELETED',
         targetRole: existingRole.roleName,
@@ -454,7 +479,7 @@ async function deleteCustomRole({
     conn.release();
   }
 
-  const overview = await getRolesOverview();
+  const overview = await getRolesOverview(cid);
   return overview;
 }
 
@@ -462,10 +487,12 @@ async function updateRolePermissions({
   roleIdentifier,
   grantedKeys,
   actorUserId,
+  companyId = null,
   ipAddress,
   userAgent,
 }) {
-  const roleDef = await requireExistingRole(roleIdentifier);
+  const cid = normalizeCompanyId(companyId);
+  const roleDef = await requireExistingRole(roleIdentifier, pool, cid);
   if (!roleDef.isConfigurable) {
     throw new AppError(
       `Permissions for the ${roleDef.roleName} role are fixed and cannot be modified.`,
@@ -496,7 +523,8 @@ async function updateRolePermissions({
 
     const currentRows = await rolePermissionModel.getRolePermissions(
       roleDef.roleName,
-      conn
+      conn,
+      cid
     );
     const currentGrantedSet = new Set(
       currentRows.filter((r) => r.isGranted).map((r) => r.permissionKey)
@@ -514,6 +542,7 @@ async function updateRolePermissions({
           permissionId,
           isGranted: nextGrantedSet.has(key),
           actorId: actorUserId,
+          companyId: cid,
         },
         conn
       );
@@ -521,6 +550,7 @@ async function updateRolePermissions({
 
     await rolePermissionModel.createSecurityAuditLog(
       {
+        companyId: cid,
         actorUserId,
         eventType: 'ROLE_PERMISSIONS_UPDATED',
         targetRole: roleDef.roleName,
@@ -545,8 +575,8 @@ async function updateRolePermissions({
   }
 
   const [overview, matrix] = await Promise.all([
-    getRolesOverview(),
-    getRolePermissionMatrix(roleDef.roleName),
+    getRolesOverview(cid),
+    getRolePermissionMatrix(roleDef.roleName, cid),
   ]);
 
   return {
@@ -559,10 +589,12 @@ async function updateRolePermissions({
 async function restoreDefaultPermissions({
   roleIdentifier,
   actorUserId,
+  companyId = null,
   ipAddress,
   userAgent,
 }) {
-  const roleDef = await requireExistingRole(roleIdentifier);
+  const cid = normalizeCompanyId(companyId);
+  const roleDef = await requireExistingRole(roleIdentifier, pool, cid);
   if (!roleDef.isConfigurable) {
     throw new AppError(
       `Permissions for the ${roleDef.roleName} role are fixed and cannot be restored.`,
@@ -577,17 +609,20 @@ async function restoreDefaultPermissions({
     await rolePermissionModel.restoreDefaultGrants(
       roleDef.roleName,
       actorUserId,
-      conn
+      conn,
+      cid
     );
 
     const restoredRows = await rolePermissionModel.getRolePermissions(
       roleDef.roleName,
-      conn
+      conn,
+      cid
     );
     const grantedCount = restoredRows.filter((r) => r.isGranted).length;
 
     await rolePermissionModel.createSecurityAuditLog(
       {
+        companyId: cid,
         actorUserId,
         eventType: 'ROLE_PERMISSIONS_RESTORED',
         targetRole: roleDef.roleName,
@@ -608,8 +643,8 @@ async function restoreDefaultPermissions({
   }
 
   const [overview, matrix] = await Promise.all([
-    getRolesOverview(),
-    getRolePermissionMatrix(roleDef.roleName),
+    getRolesOverview(cid),
+    getRolePermissionMatrix(roleDef.roleName, cid),
   ]);
 
   return {
@@ -619,8 +654,8 @@ async function restoreDefaultPermissions({
   };
 }
 
-async function listUsersForRoleAssignment() {
-  const users = await userModel.listUsers();
+async function listUsersForRoleAssignment(companyId = null) {
+  const users = await userModel.listUsers(pool, normalizeCompanyId(companyId));
   return { users };
 }
 
@@ -628,6 +663,7 @@ async function assignUserRole({
   userId,
   roleName,
   actorUserId,
+  companyId = null,
   ipAddress,
   userAgent,
 }) {
@@ -636,7 +672,8 @@ async function assignUserRole({
     throw new AppError('Invalid user ID.', 400);
   }
 
-  const targetRole = await requireExistingRole(roleName);
+  const cid = normalizeCompanyId(companyId);
+  const targetRole = await requireExistingRole(roleName, pool, cid);
   if (!targetRole.isActive) {
     throw new AppError(
       `Cannot assign inactive role "${targetRole.roleName}" to a user.`,
@@ -653,13 +690,16 @@ async function assignUserRole({
     if (!user) {
       throw new AppError('User account not found.', 404);
     }
+    if (cid !== null) {
+      assertSameCompany(user.company_id || cid, cid, 'User account not found.');
+    }
 
     if (
       user.role === 'Admin' &&
       user.status === 'Active' &&
       targetRole.roleName !== 'Admin'
     ) {
-      const adminCount = await userModel.countActiveAdmins(conn);
+      const adminCount = await userModel.countActiveAdmins(conn, cid);
       if (adminCount <= 1) {
         throw new AppError(
           'Cannot reassign the last active Admin account.',
@@ -673,6 +713,7 @@ async function assignUserRole({
 
     await rolePermissionModel.createSecurityAuditLog(
       {
+        companyId: cid,
         actorUserId,
         eventType: 'USER_ROLE_ASSIGNED',
         targetRole: targetRole.roleName,
@@ -697,7 +738,7 @@ async function assignUserRole({
     conn.release();
   }
 
-  const overview = await getRolesOverview();
+  const overview = await getRolesOverview(cid);
   return {
     user: {
       id: updatedUser.id,

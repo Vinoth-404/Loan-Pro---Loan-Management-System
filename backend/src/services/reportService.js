@@ -3,6 +3,7 @@ const reportModel = require('../models/reportModel');
 const rolePermissionModel = require('../models/rolePermissionModel');
 const systemSettingsModel = require('../models/systemSettingsModel');
 const { buildExcelXml, buildPdfBuffer } = require('../utils/reportExporter');
+const { normalizeCompanyId } = require('../utils/tenantScope');
 const { AppError } = require('../utils/validation');
 
 function getTodayYmd() {
@@ -170,10 +171,16 @@ function assertReportAccess(reportKey, auth) {
 }
 
 async function getActorReportPermissions(auth) {
+  const companyId = normalizeCompanyId(auth?.companyId);
   const canExport =
     auth.role === 'Admin'
       ? true
-      : await rolePermissionModel.hasRolePermission(auth.role, 'reports.export');
+      : await rolePermissionModel.hasRolePermission(
+          auth.role,
+          'reports.export',
+          undefined,
+          companyId
+        );
   return {
     canView: true,
     canExport,
@@ -204,9 +211,10 @@ function formatMoneyString(value, currency = 'INR') {
 
 async function getReport(reportKey, query = {}, auth, { forExport = false } = {}) {
   const def = assertReportAccess(reportKey, auth);
+  const companyId = normalizeCompanyId(auth?.companyId);
   const [permissions, businessSettings] = await Promise.all([
     getActorReportPermissions(auth),
-    systemSettingsModel.getBusinessSettings(),
+    systemSettingsModel.getBusinessSettings(undefined, companyId),
   ]);
   const today = getTodayYmd();
 
@@ -239,6 +247,7 @@ async function getReport(reportKey, query = {}, auth, { forExport = false } = {}
   let data;
   if (reportKey === 'loans') {
     data = await reportModel.getLoanReportData({
+      companyId,
       dateFrom: dateRange.dateFrom,
       dateTo: dateRange.dateTo,
       loanTypeId: String(query.loanTypeId || 'all'),
@@ -250,6 +259,7 @@ async function getReport(reportKey, query = {}, auth, { forExport = false } = {}
     });
   } else if (reportKey === 'collections') {
     data = await reportModel.getCollectionReportData({
+      companyId,
       frequency: String(query.frequency || 'all'),
       dateFrom: dateRange.dateFrom,
       dateTo: dateRange.dateTo,
@@ -262,6 +272,7 @@ async function getReport(reportKey, query = {}, auth, { forExport = false } = {}
     data.viewType = String(query.viewType || 'daily').toLowerCase();
   } else if (reportKey === 'pending-overdue') {
     data = await reportModel.getPendingOverdueReportData({
+      companyId,
       statusType: String(query.statusType || 'all'),
       dateFrom: dateRange.dateFrom,
       dateTo: dateRange.dateTo,
@@ -273,6 +284,7 @@ async function getReport(reportKey, query = {}, auth, { forExport = false } = {}
     });
   } else if (reportKey === 'income') {
     data = await reportModel.getIncomeReportData({
+      companyId,
       dateFrom: dateRange.dateFrom,
       dateTo: dateRange.dateTo,
       category: String(query.category || 'all'),
@@ -282,6 +294,7 @@ async function getReport(reportKey, query = {}, auth, { forExport = false } = {}
     });
   } else if (reportKey === 'expenses') {
     data = await reportModel.getExpenseReportData({
+      companyId,
       dateFrom: dateRange.dateFrom,
       dateTo: dateRange.dateTo,
       category: String(query.category || 'all'),
@@ -291,11 +304,13 @@ async function getReport(reportKey, query = {}, auth, { forExport = false } = {}
     });
   } else if (reportKey === 'profit-loss') {
     data = await reportModel.getProfitLossReportData({
+      companyId,
       dateFrom: dateRange.dateFrom,
       dateTo: dateRange.dateTo,
     });
   } else if (reportKey === 'customers') {
     data = await reportModel.getCustomerReportData({
+      companyId,
       dateFrom: dateRange.dateFrom,
       dateTo: dateRange.dateTo,
       status: String(query.status || 'all'),
@@ -306,6 +321,7 @@ async function getReport(reportKey, query = {}, auth, { forExport = false } = {}
     });
   } else if (reportKey === 'collector-performance') {
     data = await reportModel.getCollectorPerformanceReportData({
+      companyId,
       dateFrom: dateRange.dateFrom,
       dateTo: dateRange.dateTo,
       selectedCollectorId: String(query.collectorId || 'all'),
@@ -506,9 +522,12 @@ async function exportReport(reportKey, format = 'excel', query = {}, auth) {
     throw new AppError('Export format must be excel or pdf.', 400);
   }
 
+  const companyId = normalizeCompanyId(auth?.companyId);
   const [result, company] = await Promise.all([
     getReport(reportKey, query, auth, { forExport: true }),
-    companyModel.findPrimaryCompany(),
+    companyId
+      ? companyModel.findCompanyById(companyId)
+      : companyModel.findPrimaryCompany(),
   ]);
 
   const descriptor = buildExportDescriptor(reportKey, result);

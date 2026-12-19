@@ -31,8 +31,8 @@ const allowCustomerKycUpload = async (req, _res, next) => {
   }
   try {
     const [canCreate, canEdit] = await Promise.all([
-      rolePermissionModel.hasRolePermission(role, 'customers.create'),
-      rolePermissionModel.hasRolePermission(role, 'customers.edit'),
+      rolePermissionModel.hasRolePermission(role, 'customers.create', undefined, req.auth.companyId || null),
+      rolePermissionModel.hasRolePermission(role, 'customers.edit', undefined, req.auth.companyId || null),
     ]);
     if (!canCreate && !canEdit) {
       return next(
@@ -68,7 +68,9 @@ const requireAdminOrManagerPermission =
     }
     try {
       const checks = await Promise.all(
-        permissionKeys.map((key) => rolePermissionModel.hasRolePermission(role, key))
+        permissionKeys.map((key) =>
+          rolePermissionModel.hasRolePermission(role, key, undefined, req.auth.companyId || null)
+        )
       );
       if (!checks.some(Boolean)) {
         return next(

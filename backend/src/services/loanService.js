@@ -26,6 +26,11 @@ const {
   savePrivateFile,
 } = require('../utils/secureFileStorage');
 const { AppError, normalizeIndianMobile } = require('../utils/validation');
+const {
+  assertSameCompany,
+  buildCompanyWhereClause,
+  normalizeCompanyId,
+} = require('../utils/tenantScope');
 
 const COLLATERAL_STORAGE_ROOT = path.resolve(
   __dirname,
@@ -69,17 +74,24 @@ const COLLECTOR_EDIT_ALLOWED_STATUSES = new Set([
   'Active',
 ]);
 
-async function resolveCollectorUser(rawCollectorId, conn = pool) {
+async function resolveCollectorUser(rawCollectorId, conn = pool, companyId = undefined) {
   if (rawCollectorId === undefined || rawCollectorId === null || rawCollectorId === '') {
     return null;
   }
   const collectorId = parsePositiveId(rawCollectorId, 'Collector');
+  const params = [collectorId];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [[row]] = await conn.query(
     `SELECT id, full_name, username, role, status
      FROM users
-     WHERE id = ?
+     WHERE id = ?${companyClause}
      LIMIT 1`,
-    [collectorId]
+    params
   );
   if (!row) {
     throw new AppError('Selected Collector does not exist.', 400);
@@ -108,6 +120,9 @@ function assertLoanAccessScope(detail, auth) {
   if (!auth) {
     throw new AppError('Authentication required.', 401);
   }
+  if (auth.companyId !== undefined) {
+    assertSameCompany(detail.loan.companyId, auth.companyId, 'Loan record not found.');
+  }
   if (auth.role === 'Admin') return;
 
   if (auth.role === 'Customer') {
@@ -132,11 +147,16 @@ function assertLoanAccessScope(detail, auth) {
   }
 }
 
-async function resolveLoanTermsMasterData(payload, conn) {
+async function resolveLoanTermsMasterData(payload, conn, companyId = undefined) {
+  const scope =
+    companyId !== undefined
+      ? buildCompanyWhereClause('company_id', companyId)
+      : { clause: '1=1', params: [] };
+
   const loanTypeId = parsePositiveId(payload?.loanTypeId, 'Loan Type');
   const [[loanTypeRow]] = await conn.query(
-    `SELECT id, name, code FROM master_loan_types WHERE id = ? AND is_active = 1 LIMIT 1`,
-    [loanTypeId]
+    `SELECT id, name, code FROM master_loan_types WHERE id = ? AND is_active = 1 AND ${scope.clause} LIMIT 1`,
+    [loanTypeId, ...scope.params]
   );
   if (!loanTypeRow) {
     throw new AppError('Selected Loan Type is invalid or inactive.', 400);
@@ -149,9 +169,9 @@ async function resolveLoanTermsMasterData(payload, conn) {
   const [[freqRow]] = await conn.query(
     `SELECT id, name, code, interval_days
      FROM master_repayment_frequencies
-     WHERE id = ? AND is_active = 1
+     WHERE id = ? AND is_active = 1 AND ${scope.clause}
      LIMIT 1`,
-    [repaymentFrequencyId]
+    [repaymentFrequencyId, ...scope.params]
   );
   if (!freqRow) {
     throw new AppError(
@@ -171,8 +191,8 @@ async function resolveLoanTermsMasterData(payload, conn) {
       'Interest Type'
     );
     const [[row]] = await conn.query(
-      `SELECT id, name, code FROM master_interest_types WHERE id = ? AND is_active = 1 LIMIT 1`,
-      [interestTypeId]
+      `SELECT id, name, code FROM master_interest_types WHERE id = ? AND is_active = 1 AND ${scope.clause} LIMIT 1`,
+      [interestTypeId, ...scope.params]
     );
     if (!row) {
       throw new AppError(
@@ -186,8 +206,8 @@ async function resolveLoanTermsMasterData(payload, conn) {
     const desiredCode =
       normalizedInterest === 'Flat' ? 'FLAT' : 'REDUCING_BALANCE';
     const [[row]] = await conn.query(
-      `SELECT id, name, code FROM master_interest_types WHERE code = ? AND is_active = 1 LIMIT 1`,
-      [desiredCode]
+      `SELECT id, name, code FROM master_interest_types WHERE code = ? AND is_active = 1 AND ${scope.clause} LIMIT 1`,
+      [desiredCode, ...scope.params]
     );
     interestTypeRow = row || null;
   }
@@ -203,8 +223,8 @@ async function resolveLoanTermsMasterData(payload, conn) {
       'Disbursement Method'
     );
     const [[pmRow]] = await conn.query(
-      `SELECT id FROM master_payment_methods WHERE id = ? AND is_active = 1 LIMIT 1`,
-      [preferredDisbursementMethodId]
+      `SELECT id FROM master_payment_methods WHERE id = ? AND is_active = 1 AND ${scope.clause} LIMIT 1`,
+      [preferredDisbursementMethodId, ...scope.params]
     );
     if (!pmRow) {
       throw new AppError(
@@ -224,7 +244,7 @@ async function resolveLoanTermsMasterData(payload, conn) {
   };
 }
 
-async function validateGuarantorInput(rawGuarantor, guarantorMode, conn) {
+async function validateGuarantorInput(rawGuarantor, guarantorMode, conn, companyId = undefined) {
   if (guarantorMode === 'not_required') {
     return null;
   }
@@ -292,9 +312,13 @@ async function validateGuarantorInput(rawGuarantor, guarantorMode, conn) {
       rawIdDocType,
       'Guarantor ID Document Type'
     );
+    const scope =
+      companyId !== undefined
+        ? buildCompanyWhereClause('company_id', companyId)
+        : { clause: '1=1', params: [] };
     const [[docType]] = await conn.query(
-      `SELECT id FROM master_document_types WHERE id = ? AND is_active = 1 LIMIT 1`,
-      [idDocumentTypeId]
+      `SELECT id FROM master_document_types WHERE id = ? AND is_active = 1 AND ${scope.clause} LIMIT 1`,
+      [idDocumentTypeId, ...scope.params]
     );
     if (!docType) {
       throw new AppError(
@@ -406,16 +430,24 @@ function normalizeLateFeeInputs(payload, loanConfig) {
   };
 }
 
-async function previewRepaymentSchedule(payload) {
+async function previewRepaymentSchedule(payload, auth = null) {
+  const cid = auth ? normalizeCompanyId(auth.companyId) : undefined;
+  const scope =
+    cid !== undefined
+      ? buildCompanyWhereClause('company_id', cid)
+      : { clause: '1=1', params: [] };
   const conn = await pool.getConnection();
   try {
-    const loanConfig = await systemSettingsModel.getLoanConfiguration(conn);
+    const loanConfig = await systemSettingsModel.getLoanConfiguration(
+      conn,
+      cid ?? null
+    );
 
     let interestType = payload?.interestType;
     if (!interestType && payload?.interestTypeId) {
       const [[row]] = await conn.query(
-        'SELECT code, name FROM master_interest_types WHERE id = ? LIMIT 1',
-        [Number(payload.interestTypeId)]
+        `SELECT code, name FROM master_interest_types WHERE id = ? AND ${scope.clause} LIMIT 1`,
+        [Number(payload.interestTypeId), ...scope.params]
       );
       interestType = row?.code || row?.name;
     }
@@ -423,8 +455,8 @@ async function previewRepaymentSchedule(payload) {
     let repaymentFrequency = payload?.repaymentFrequencyCode;
     if (!repaymentFrequency && payload?.repaymentFrequencyId) {
       const [[row]] = await conn.query(
-        'SELECT code, name, interval_days FROM master_repayment_frequencies WHERE id = ? LIMIT 1',
-        [Number(payload.repaymentFrequencyId)]
+        `SELECT code, name, interval_days FROM master_repayment_frequencies WHERE id = ? AND ${scope.clause} LIMIT 1`,
+        [Number(payload.repaymentFrequencyId), ...scope.params]
       );
       repaymentFrequency = row?.code || row?.name || row?.interval_days;
     }
@@ -481,22 +513,26 @@ async function previewRepaymentSchedule(payload) {
   }
 }
 
-async function getLoanMeta() {
-  return loanModel.getLoanMetadata();
+async function getLoanMeta(auth = null) {
+  const cid = auth ? normalizeCompanyId(auth.companyId) : undefined;
+  return loanModel.getLoanMetadata(pool, cid);
 }
 
 async function searchLoanCustomers({ query, auth }) {
   const search = trimOptional(query?.search, 100);
   const collectorUserId = auth?.role === 'Collector' ? auth.userId : null;
+  const cid = normalizeCompanyId(auth?.companyId);
   const items = await loanModel.searchCustomersForLoan({
     search,
     limit: 25,
     collectorUserId,
+    companyId: cid,
   });
   return { items };
 }
 
 async function getLoanList({ query, auth }) {
+  const cid = normalizeCompanyId(auth?.companyId);
   const search = trimOptional(query?.search, 100);
   const loanTypeId = trimOptional(query?.loanTypeId || 'all', 30) || 'all';
   const status = trimOptional(query?.status || 'all', 40) || 'all';
@@ -517,12 +553,16 @@ async function getLoanList({ query, auth }) {
   if (auth.role === 'Collector') {
     collectorUserId = auth.userId;
   } else if (auth.role === 'Customer') {
-    const ownCustomer = await customerModel.findCustomerByUserId(auth.userId);
+    const ownCustomer = await customerModel.findCustomerByUserId(
+      auth.userId,
+      pool,
+      { companyId: cid }
+    );
     if (!ownCustomer) {
       return {
         items: [],
         pagination: { page: 1, limit, total: 0, totalPages: 1 },
-        metadata: await loanModel.getLoanMetadata(),
+        metadata: await loanModel.getLoanMetadata(pool, cid),
       };
     }
     customerIdFilter = ownCustomer.id;
@@ -538,8 +578,9 @@ async function getLoanList({ query, auth }) {
       limit,
       collectorUserId,
       customerIdFilter,
+      companyId: cid,
     }),
-    loanModel.getLoanMetadata(),
+    loanModel.getLoanMetadata(pool, cid),
   ]);
 
   return {
@@ -552,11 +593,17 @@ async function buildLoanActorPermissions(auth) {
   if (!auth) {
     return { canManageCollector: false };
   }
+  const cid = normalizeCompanyId(auth?.companyId);
   const canManageCollector =
     auth.role === 'Admin' ||
     (auth.role !== 'Customer' &&
       auth.role !== 'Collector' &&
-      (await rolePermissionModel.hasRolePermission(auth.role, 'loans.edit')));
+      (await rolePermissionModel.hasRolePermission(
+        auth.role,
+        'loans.edit',
+        undefined,
+        cid
+      )));
   return {
     canManageCollector: Boolean(canManageCollector),
   };
@@ -564,8 +611,10 @@ async function buildLoanActorPermissions(auth) {
 
 async function getLoanDetails({ loanId, auth }) {
   const parsedId = parsePositiveId(loanId, 'Loan ID');
+  const cid = normalizeCompanyId(auth?.companyId);
   const detail = await loanModel.findLoanById(parsedId, {
     includeDecryptedGuarantor: auth?.role === 'Admin',
+    companyId: cid,
   });
   if (!detail) {
     throw new AppError('Loan record not found.', 404);
@@ -581,15 +630,19 @@ async function createLoan({ payload, auth, ipAddress, userAgent }) {
   const customerId = parsePositiveId(payload?.customerId, 'Customer');
   const submitImmediately = Boolean(payload?.submitForApproval);
   const savedKeys = [];
+  const cid = normalizeCompanyId(auth?.companyId);
 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
 
-    const customer = await customerModel.findCustomerById(customerId, conn);
+    const customer = await customerModel.findCustomerById(customerId, conn, {
+      companyId: cid,
+    });
     if (!customer) {
       throw new AppError('Selected customer does not exist.', 404);
     }
+    const effectiveCompanyId = customer.companyId ?? cid;
     if (customer.accountStatus !== 'Active') {
       throw new AppError(
         'Loans cannot be created for an inactive or suspended customer account.',
@@ -629,12 +682,20 @@ async function createLoan({ payload, auth, ipAddress, userAgent }) {
 
     const selectedCollector = await resolveCollectorUser(
       payload?.assignedCollectorId,
-      conn
+      conn,
+      effectiveCompanyId
     );
     const assignedCollectorId = selectedCollector ? selectedCollector.id : null;
 
-    const loanConfig = await systemSettingsModel.getLoanConfiguration(conn);
-    const terms = await resolveLoanTermsMasterData(payload, conn);
+    const loanConfig = await systemSettingsModel.getLoanConfiguration(
+      conn,
+      effectiveCompanyId
+    );
+    const terms = await resolveLoanTermsMasterData(
+      payload,
+      conn,
+      effectiveCompanyId
+    );
 
     const loanTenure = Number(payload?.loanTenure);
     if (!Number.isInteger(loanTenure) || loanTenure < 1 || loanTenure > 3650) {
@@ -671,7 +732,8 @@ async function createLoan({ payload, auth, ipAddress, userAgent }) {
     const guarantor = await validateGuarantorInput(
       payload?.guarantor,
       loanConfig.guarantorMode,
-      conn
+      conn,
+      effectiveCompanyId
     );
 
     const collaterals = validateCollateralEntries(payload?.collaterals);
@@ -681,6 +743,7 @@ async function createLoan({ payload, auth, ipAddress, userAgent }) {
     const { loanId, loanCode } = await loanModel.createLoanRecord(
       {
         customerId,
+        companyId: effectiveCompanyId,
         loanTypeId: terms.loanTypeId,
         interestTypeId: terms.interestTypeId,
         repaymentFrequencyId: terms.repaymentFrequencyId,
@@ -804,12 +867,17 @@ async function createLoan({ payload, auth, ipAddress, userAgent }) {
 async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) {
   const parsedId = parsePositiveId(loanId, 'Loan ID');
   const savedKeys = [];
+  const cid = normalizeCompanyId(auth?.companyId);
   const conn = await pool.getConnection();
 
   try {
     await conn.beginTransaction();
 
-    const detail = await loanModel.findLoanById(parsedId, { forUpdate: true }, conn);
+    const detail = await loanModel.findLoanById(
+      parsedId,
+      { forUpdate: true, companyId: cid },
+      conn
+    );
     if (!detail) {
       throw new AppError('Loan record not found.', 404);
     }
@@ -853,7 +921,8 @@ async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) 
     if (hasCollectorField && !hasTermFields) {
       const nextCollector = await resolveCollectorUser(
         payload.assignedCollectorId,
-        conn
+        conn,
+        detail.loan.companyId ?? cid
       );
       const nextCollectorId = nextCollector ? nextCollector.id : null;
       const prevCollectorId = detail.loan.assignedCollectorId || null;
@@ -899,8 +968,16 @@ async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) 
       };
     }
 
-    const loanConfig = await systemSettingsModel.getLoanConfiguration(conn);
-    const terms = await resolveLoanTermsMasterData(payload, conn);
+    const effectiveCompanyId = detail.loan.companyId ?? cid;
+    const loanConfig = await systemSettingsModel.getLoanConfiguration(
+      conn,
+      effectiveCompanyId
+    );
+    const terms = await resolveLoanTermsMasterData(
+      payload,
+      conn,
+      effectiveCompanyId
+    );
 
     const loanTenure = Number(payload?.loanTenure);
     if (!Number.isInteger(loanTenure) || loanTenure < 1 || loanTenure > 3650) {
@@ -930,11 +1007,16 @@ async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) 
     const guarantor = await validateGuarantorInput(
       payload?.guarantor,
       detail.loan.guarantorModeSnapshot || loanConfig.guarantorMode,
-      conn
+      conn,
+      effectiveCompanyId
     );
     const collaterals = validateCollateralEntries(payload?.collaterals);
     const nextCollector = hasCollectorField
-      ? await resolveCollectorUser(payload.assignedCollectorId, conn)
+      ? await resolveCollectorUser(
+          payload.assignedCollectorId,
+          conn,
+          effectiveCompanyId
+        )
       : null;
     const nextAssignedCollectorId = hasCollectorField
       ? nextCollector
@@ -1091,11 +1173,16 @@ async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) 
 
 async function submitLoan({ loanId, auth, ipAddress, userAgent }) {
   const parsedId = parsePositiveId(loanId, 'Loan ID');
+  const cid = normalizeCompanyId(auth?.companyId);
   const conn = await pool.getConnection();
 
   try {
     await conn.beginTransaction();
-    const detail = await loanModel.findLoanById(parsedId, { forUpdate: true }, conn);
+    const detail = await loanModel.findLoanById(
+      parsedId,
+      { forUpdate: true, companyId: cid },
+      conn
+    );
     if (!detail) {
       throw new AppError('Loan record not found.', 404);
     }
@@ -1163,11 +1250,16 @@ async function submitLoan({ loanId, auth, ipAddress, userAgent }) {
 
 async function approveLoan({ loanId, payload, auth, ipAddress, userAgent }) {
   const parsedId = parsePositiveId(loanId, 'Loan ID');
+  const cid = normalizeCompanyId(auth?.companyId);
   const conn = await pool.getConnection();
 
   try {
     await conn.beginTransaction();
-    const detail = await loanModel.findLoanById(parsedId, { forUpdate: true }, conn);
+    const detail = await loanModel.findLoanById(
+      parsedId,
+      { forUpdate: true, companyId: cid },
+      conn
+    );
     if (!detail) {
       throw new AppError('Loan record not found.', 404);
     }
@@ -1239,6 +1331,7 @@ async function approveLoan({ loanId, payload, auth, ipAddress, userAgent }) {
 
 async function rejectLoan({ loanId, payload, auth, ipAddress, userAgent }) {
   const parsedId = parsePositiveId(loanId, 'Loan ID');
+  const cid = normalizeCompanyId(auth?.companyId);
   const rejectionReason = trimOptional(
     payload?.rejectionReason || payload?.reason,
     500
@@ -1253,7 +1346,11 @@ async function rejectLoan({ loanId, payload, auth, ipAddress, userAgent }) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const detail = await loanModel.findLoanById(parsedId, { forUpdate: true }, conn);
+    const detail = await loanModel.findLoanById(
+      parsedId,
+      { forUpdate: true, companyId: cid },
+      conn
+    );
     if (!detail) {
       throw new AppError('Loan record not found.', 404);
     }
@@ -1307,6 +1404,7 @@ async function rejectLoan({ loanId, payload, auth, ipAddress, userAgent }) {
 
 async function cancelLoan({ loanId, payload, auth, ipAddress, userAgent }) {
   const parsedId = parsePositiveId(loanId, 'Loan ID');
+  const cid = normalizeCompanyId(auth?.companyId);
   const cancellationReason = trimOptional(
     payload?.cancellationReason || payload?.reason,
     500
@@ -1328,7 +1426,11 @@ async function cancelLoan({ loanId, payload, auth, ipAddress, userAgent }) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const detail = await loanModel.findLoanById(parsedId, { forUpdate: true }, conn);
+    const detail = await loanModel.findLoanById(
+      parsedId,
+      { forUpdate: true, companyId: cid },
+      conn
+    );
     if (!detail) {
       throw new AppError('Loan record not found.', 404);
     }
@@ -1383,11 +1485,16 @@ async function cancelLoan({ loanId, payload, auth, ipAddress, userAgent }) {
 
 async function moveToDisbursementPending({ loanId, auth, ipAddress, userAgent }) {
   const parsedId = parsePositiveId(loanId, 'Loan ID');
+  const cid = normalizeCompanyId(auth?.companyId);
   const conn = await pool.getConnection();
 
   try {
     await conn.beginTransaction();
-    const detail = await loanModel.findLoanById(parsedId, { forUpdate: true }, conn);
+    const detail = await loanModel.findLoanById(
+      parsedId,
+      { forUpdate: true, companyId: cid },
+      conn
+    );
     if (!detail) {
       throw new AppError('Loan record not found.', 404);
     }
@@ -1436,6 +1543,7 @@ async function moveToDisbursementPending({ loanId, auth, ipAddress, userAgent })
 
 async function disburseLoan({ loanId, payload, auth, ipAddress, userAgent }) {
   const parsedId = parsePositiveId(loanId, 'Loan ID');
+  const cid = normalizeCompanyId(auth?.companyId);
   const paymentMethodId = parsePositiveId(
     payload?.paymentMethodId,
     'Disbursement Method'
@@ -1453,11 +1561,17 @@ async function disburseLoan({ loanId, payload, auth, ipAddress, userAgent }) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const detail = await loanModel.findLoanById(parsedId, { forUpdate: true }, conn);
+    const detail = await loanModel.findLoanById(
+      parsedId,
+      { forUpdate: true, companyId: cid },
+      conn
+    );
     if (!detail) {
       throw new AppError('Loan record not found.', 404);
     }
     assertLoanAccessScope(detail, auth);
+    const effectiveCompanyId = detail.loan.companyId ?? cid;
+    const companyScope = buildCompanyWhereClause('company_id', effectiveCompanyId);
 
     if (detail.loan.status !== 'Disbursement Pending') {
       throw new AppError(
@@ -1474,8 +1588,8 @@ async function disburseLoan({ loanId, payload, auth, ipAddress, userAgent }) {
     }
 
     const [[pmRow]] = await conn.query(
-      `SELECT id, name, code FROM master_payment_methods WHERE id = ? AND is_active = 1 LIMIT 1`,
-      [paymentMethodId]
+      `SELECT id, name, code FROM master_payment_methods WHERE id = ? AND is_active = 1 AND ${companyScope.clause} LIMIT 1`,
+      [paymentMethodId, ...companyScope.params]
     );
     if (!pmRow) {
       throw new AppError(
@@ -1496,8 +1610,8 @@ async function disburseLoan({ loanId, payload, auth, ipAddress, userAgent }) {
     const txRef = rawTxRef || null;
     if (txRef) {
       const [[dupRef]] = await conn.query(
-        `SELECT id FROM loan_disbursements WHERE transaction_reference = ? LIMIT 1`,
-        [txRef]
+        `SELECT id FROM loan_disbursements WHERE ${companyScope.clause} AND transaction_reference = ? LIMIT 1`,
+        [...companyScope.params, txRef]
       );
       if (dupRef) {
         throw new AppError(
@@ -1529,13 +1643,14 @@ async function disburseLoan({ loanId, payload, auth, ipAddress, userAgent }) {
 
     const [disbRes] = await conn.query(
       `INSERT INTO loan_disbursements (
-        loan_id, payment_method_id, disbursed_amount, processing_fee_deducted,
+        loan_id, company_id, payment_method_id, disbursed_amount, processing_fee_deducted,
         net_disbursed_amount, transaction_reference, disbursement_date,
         proof_file_name, proof_mime_type, proof_file_size, proof_storage_key,
         remarks, disbursed_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         parsedId,
+        effectiveCompanyId,
         pmRow.id,
         formatPaise(principalPaise),
         formatPaise(feePaise),
@@ -1552,12 +1667,13 @@ async function disburseLoan({ loanId, payload, auth, ipAddress, userAgent }) {
     );
 
     const ledgerAccount = await accountModel.resolveFinancialAccount(
-      { paymentMethodId: pmRow.id },
+      { paymentMethodId: pmRow.id, companyId: effectiveCompanyId },
       conn
     );
     if (ledgerAccount) {
       await accountModel.insertLedgerEntry(
         {
+          companyId: effectiveCompanyId,
           transactionDate: disbursementDate,
           transactionType: 'Loan Disbursement',
           category: 'Loan Disbursement',
@@ -1578,6 +1694,7 @@ async function disburseLoan({ loanId, payload, auth, ipAddress, userAgent }) {
       if (feePaise > 0n) {
         await accountModel.insertLedgerEntry(
           {
+            companyId: effectiveCompanyId,
             transactionDate: disbursementDate,
             transactionType: 'Income',
             category: 'Processing Fees',
@@ -1653,11 +1770,16 @@ async function disburseLoan({ loanId, payload, auth, ipAddress, userAgent }) {
 
 async function activateLoan({ loanId, auth, ipAddress, userAgent }) {
   const parsedId = parsePositiveId(loanId, 'Loan ID');
+  const cid = normalizeCompanyId(auth?.companyId);
   const conn = await pool.getConnection();
 
   try {
     await conn.beginTransaction();
-    const detail = await loanModel.findLoanById(parsedId, { forUpdate: true }, conn);
+    const detail = await loanModel.findLoanById(
+      parsedId,
+      { forUpdate: true, companyId: cid },
+      conn
+    );
     if (!detail) {
       throw new AppError('Loan record not found.', 404);
     }
@@ -1727,6 +1849,7 @@ async function activateLoan({ loanId, auth, ipAddress, userAgent }) {
 
 async function addCollateral({ loanId, payload, auth, ipAddress, userAgent }) {
   const parsedId = parsePositiveId(loanId, 'Loan ID');
+  const cid = normalizeCompanyId(auth?.companyId);
   const [entry] = validateCollateralEntries([payload]);
   if (!entry) {
     throw new AppError('Valid collateral details are required.', 400);
@@ -1736,7 +1859,11 @@ async function addCollateral({ loanId, payload, auth, ipAddress, userAgent }) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const detail = await loanModel.findLoanById(parsedId, { forUpdate: true }, conn);
+    const detail = await loanModel.findLoanById(
+      parsedId,
+      { forUpdate: true, companyId: cid },
+      conn
+    );
     if (!detail) {
       throw new AppError('Loan record not found.', 404);
     }
@@ -1806,6 +1933,7 @@ async function verifyCollateral({
 }) {
   const parsedLoanId = parsePositiveId(loanId, 'Loan ID');
   const parsedColId = parsePositiveId(collateralId, 'Collateral ID');
+  const cid = normalizeCompanyId(auth?.companyId);
   if (!['Verified', 'Rejected'].includes(verificationStatus)) {
     throw new AppError(
       'Collateral verification status must be Verified or Rejected.',
@@ -1816,7 +1944,11 @@ async function verifyCollateral({
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const detail = await loanModel.findLoanById(parsedLoanId, { forUpdate: true }, conn);
+    const detail = await loanModel.findLoanById(
+      parsedLoanId,
+      { forUpdate: true, companyId: cid },
+      conn
+    );
     if (!detail) {
       throw new AppError('Loan record not found.', 404);
     }
@@ -1911,6 +2043,7 @@ async function applyAuthorizedCorrection({
   }
 
   const parsedId = parsePositiveId(loanId, 'Loan ID');
+  const cid = normalizeCompanyId(auth?.companyId);
   const correctionReason = trimOptional(payload?.correctionReason, 500);
   if (!correctionReason || correctionReason.length < 5) {
     throw new AppError(
@@ -1922,10 +2055,15 @@ async function applyAuthorizedCorrection({
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const detail = await loanModel.findLoanById(parsedId, { forUpdate: true }, conn);
+    const detail = await loanModel.findLoanById(
+      parsedId,
+      { forUpdate: true, companyId: cid },
+      conn
+    );
     if (!detail) {
       throw new AppError('Loan record not found.', 404);
     }
+    assertLoanAccessScope(detail, auth);
 
     const updates = [];
     const params = [];
@@ -1934,7 +2072,8 @@ async function applyAuthorizedCorrection({
     if (payload?.assignedCollectorId !== undefined) {
       const nextCollector = await resolveCollectorUser(
         payload.assignedCollectorId,
-        conn
+        conn,
+        detail.loan.companyId ?? cid
       );
       const collectorId = nextCollector ? nextCollector.id : null;
       updates.push('assigned_collector_id = ?');
@@ -2018,6 +2157,7 @@ async function assignLoanCollector({
 
   const parsedId = parsePositiveId(loanId, 'Loan ID');
   const cleanRemarks = trimOptional(remarks, 255);
+  const cid = normalizeCompanyId(auth?.companyId);
 
   const conn = await pool.getConnection();
   try {
@@ -2025,12 +2165,13 @@ async function assignLoanCollector({
 
     const detail = await loanModel.findLoanById(
       parsedId,
-      { forUpdate: true, includeDecryptedGuarantor: auth?.role === 'Admin' },
+      { forUpdate: true, includeDecryptedGuarantor: auth?.role === 'Admin', companyId: cid },
       conn
     );
     if (!detail) {
       throw new AppError('Loan record not found.', 404);
     }
+    assertLoanAccessScope(detail, auth);
 
     if (!COLLECTOR_EDIT_ALLOWED_STATUSES.has(detail.loan.status)) {
       throw new AppError(
@@ -2039,7 +2180,11 @@ async function assignLoanCollector({
       );
     }
 
-    const nextCollector = await resolveCollectorUser(assignedCollectorId, conn);
+    const nextCollector = await resolveCollectorUser(
+      assignedCollectorId,
+      conn,
+      detail.loan.companyId ?? cid
+    );
     const nextCollectorId = nextCollector ? nextCollector.id : null;
     const prevCollectorId = detail.loan.assignedCollectorId || null;
 

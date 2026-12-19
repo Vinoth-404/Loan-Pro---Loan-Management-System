@@ -1,7 +1,7 @@
 const rolePermissionService = require('../services/rolePermissionService');
 
-async function getRoles(_req, res) {
-  const data = await rolePermissionService.getRolesOverview();
+async function getRoles(req, res) {
+  const data = await rolePermissionService.getRolesOverview(req.auth?.companyId);
   res.status(200).json(data);
 }
 
@@ -11,6 +11,7 @@ async function createCustomRole(req, res) {
     description: req.body?.description,
     grantedKeys: req.body?.grantedKeys || [],
     actorUserId: req.auth.userId,
+    companyId: req.auth.companyId,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
@@ -27,6 +28,7 @@ async function updateCustomRole(req, res) {
     roleName: req.body?.roleName,
     description: req.body?.description,
     actorUserId: req.auth.userId,
+    companyId: req.auth.companyId,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
@@ -42,6 +44,7 @@ async function updateCustomRoleStatus(req, res) {
     roleIdentifier: req.params.roleName,
     isActive: req.body?.isActive,
     actorUserId: req.auth.userId,
+    companyId: req.auth.companyId,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
@@ -58,6 +61,7 @@ async function deleteCustomRole(req, res) {
   const data = await rolePermissionService.deleteCustomRole({
     roleIdentifier: req.params.roleName,
     actorUserId: req.auth.userId,
+    companyId: req.auth.companyId,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
@@ -70,7 +74,8 @@ async function deleteCustomRole(req, res) {
 
 async function getRolePermissions(req, res) {
   const data = await rolePermissionService.getRolePermissionMatrix(
-    req.params.roleName
+    req.params.roleName,
+    req.auth?.companyId
   );
   res.status(200).json(data);
 }
@@ -81,6 +86,7 @@ async function updateRolePermissions(req, res) {
     roleIdentifier: req.params.roleName,
     grantedKeys,
     actorUserId: req.auth.userId,
+    companyId: req.auth.companyId,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
@@ -95,6 +101,7 @@ async function restoreDefaultPermissions(req, res) {
   const data = await rolePermissionService.restoreDefaultPermissions({
     roleIdentifier: req.params.roleName,
     actorUserId: req.auth.userId,
+    companyId: req.auth.companyId,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
@@ -105,8 +112,10 @@ async function restoreDefaultPermissions(req, res) {
   });
 }
 
-async function listUsers(_req, res) {
-  const data = await rolePermissionService.listUsersForRoleAssignment();
+async function listUsers(req, res) {
+  const data = await rolePermissionService.listUsersForRoleAssignment(
+    req.auth?.companyId
+  );
   res.status(200).json(data);
 }
 
@@ -115,6 +124,7 @@ async function assignUserRole(req, res) {
     userId: req.params.userId,
     roleName: req.body?.roleName,
     actorUserId: req.auth.userId,
+    companyId: req.auth.companyId,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });

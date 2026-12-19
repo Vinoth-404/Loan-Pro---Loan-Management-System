@@ -4,6 +4,7 @@ const {
   decryptDocumentNumber,
   getDocumentTypeRule,
 } = require('../utils/kycCrypto');
+const { buildCompanyWhereClause, normalizeCompanyId } = require('../utils/tenantScope');
 const { normalizeIndianMobile } = require('../utils/validation');
 
 const BCRYPT_HASH_REGEX = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
@@ -30,6 +31,7 @@ function mapCustomerSummaryRow(row) {
   return {
     id: row.id,
     userId: row.user_id,
+    companyId: row.company_id || null,
     customerCode: row.customer_code,
     fullName: row.full_name,
     username: row.username,
@@ -100,26 +102,38 @@ const COLLECTOR_CUSTOMER_SCOPE_SQL = `(
 )`;
 
 async function collectorHasCustomerAccess(
-  { customerId, collectorUserId },
+  { customerId, collectorUserId, companyId = undefined },
   conn = pool
 ) {
+  const params = [customerId, collectorUserId, collectorUserId];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('c.company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [rows] = await conn.query(
     `SELECT c.id
      FROM customers c
      WHERE c.id = ?
-       AND ${COLLECTOR_CUSTOMER_SCOPE_SQL}
+       AND ${COLLECTOR_CUSTOMER_SCOPE_SQL}${companyClause}
      LIMIT 1`,
-    [customerId, collectorUserId, collectorUserId]
+    params
   );
   return rows.length > 0;
 }
 
 async function getCustomerSummary(
-  { collectorScopeUserId = null } = {},
+  { collectorScopeUserId = null, companyId = undefined } = {},
   conn = pool
 ) {
   const params = [];
   let whereSql = "WHERE u.role = 'Customer'";
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('c.company_id', companyId);
+    whereSql += ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   if (collectorScopeUserId) {
     whereSql += ` AND ${COLLECTOR_CUSTOMER_SCOPE_SQL}`;
     params.push(collectorScopeUserId, collectorScopeUserId);
@@ -155,6 +169,7 @@ async function listCustomers(
     assignedCollectorId = 'all',
     assignmentStatus = 'all',
     collectorScopeUserId = null,
+    companyId = undefined,
     page = 1,
     limit = 15,
   },
@@ -166,6 +181,12 @@ async function listCustomers(
 
   const whereParts = ["u.role = 'Customer'"];
   const params = [];
+
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('c.company_id', companyId);
+    whereParts.push(scope.clause);
+    params.push(...scope.params);
+  }
 
   if (collectorScopeUserId) {
     whereParts.push(COLLECTOR_CUSTOMER_SCOPE_SQL);
@@ -225,6 +246,7 @@ async function listCustomers(
     `SELECT
        c.id,
        c.user_id,
+       c.company_id,
        c.customer_code,
        c.email,
        c.kyc_status,
@@ -267,6 +289,7 @@ const DETAIL_SELECT_SQL = `
   SELECT
     c.id,
     c.user_id,
+    c.company_id,
     c.customer_code,
     c.email,
     c.date_of_birth,
@@ -308,27 +331,49 @@ const DETAIL_SELECT_SQL = `
   LEFT JOIN users uu ON c.updated_by = uu.id
 `;
 
-async function findCustomerById(customerId, conn = pool) {
+async function findCustomerById(customerId, conn = pool, { companyId = undefined } = {}) {
+  const params = [customerId];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('c.company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [rows] = await conn.query(
-    `${DETAIL_SELECT_SQL} WHERE c.id = ? LIMIT 1`,
-    [customerId]
+    `${DETAIL_SELECT_SQL} WHERE c.id = ?${companyClause} LIMIT 1`,
+    params
   );
   return rows[0] ? mapCustomerDetailRow(rows[0]) : null;
 }
 
-async function findCustomerByUserId(userId, conn = pool) {
+async function findCustomerByUserId(userId, conn = pool, { companyId = undefined } = {}) {
+  const params = [userId];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('c.company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [rows] = await conn.query(
-    `${DETAIL_SELECT_SQL} WHERE c.user_id = ? LIMIT 1`,
-    [userId]
+    `${DETAIL_SELECT_SQL} WHERE c.user_id = ?${companyClause} LIMIT 1`,
+    params
   );
   return rows[0] ? mapCustomerDetailRow(rows[0]) : null;
 }
 
-async function findCustomerForCredentialLock(customerId, conn) {
+async function findCustomerForCredentialLock(customerId, conn, companyId = undefined) {
+  const params = [customerId];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('c.company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [rows] = await conn.query(
     `SELECT
        c.id,
        c.user_id,
+       c.company_id,
        c.customer_code,
        u.full_name,
        u.username,
@@ -339,9 +384,9 @@ async function findCustomerForCredentialLock(customerId, conn) {
        u.force_password_change
      FROM customers c
      INNER JOIN users u ON c.user_id = u.id
-     WHERE c.id = ? AND u.role = 'Customer'
+     WHERE c.id = ? AND u.role = 'Customer'${companyClause}
      LIMIT 1 FOR UPDATE`,
-    [customerId]
+    params
   );
   return rows[0] || null;
 }
@@ -381,11 +426,19 @@ async function upsertPendingCredential(
   );
 }
 
-async function findPendingCredentialByCustomerId(customerId, conn = pool) {
+async function findPendingCredentialByCustomerId(customerId, conn = pool, companyId = undefined) {
+  const params = [customerId];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('c.company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [rows] = await conn.query(
     `SELECT
        c.id AS customer_id,
        c.user_id,
+       c.company_id,
        c.customer_code,
        u.full_name,
        u.username,
@@ -397,9 +450,9 @@ async function findPendingCredentialByCustomerId(customerId, conn = pool) {
      FROM customers c
      INNER JOIN users u ON c.user_id = u.id
      LEFT JOIN customer_pending_credentials cpc ON cpc.customer_id = c.id
-     WHERE c.id = ? AND u.role = 'Customer'
+     WHERE c.id = ? AND u.role = 'Customer'${companyClause}
      LIMIT 1`,
-    [customerId]
+    params
   );
   return rows[0] || null;
 }
@@ -452,6 +505,7 @@ async function usernameExists(username, conn = pool) {
 async function createCustomerProfile(
   {
     userId,
+    companyId = null,
     personal = {},
     address = {},
     additional = {},
@@ -464,6 +518,7 @@ async function createCustomerProfile(
   const [result] = await conn.query(
     `INSERT INTO customers (
       user_id,
+      company_id,
       customer_code,
       email,
       date_of_birth,
@@ -483,9 +538,10 @@ async function createCustomerProfile(
       assigned_at,
       created_by,
       updated_by
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Not Submitted', ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Not Submitted', ?, ?, ?, ?)`,
     [
       userId,
+      normalizeCompanyId(companyId),
       tempCode,
       personal.email || null,
       personal.dateOfBirth || null,
@@ -587,7 +643,17 @@ async function updateCustomerAccountStatus(
   }
 }
 
-async function listActiveCollectors(conn = pool) {
+async function listActiveCollectors(conn = pool, companyId = undefined) {
+  const params = [];
+  let subClause = '';
+  let userClause = '';
+  if (companyId !== undefined) {
+    const subScope = buildCompanyWhereClause('company_id', companyId);
+    const userScope = buildCompanyWhereClause('u.company_id', companyId);
+    subClause = ` AND ${subScope.clause}`;
+    userClause = ` AND ${userScope.clause}`;
+    params.push(...subScope.params, ...userScope.params);
+  }
   const [rows] = await conn.query(
     `SELECT
        u.id,
@@ -599,11 +665,12 @@ async function listActiveCollectors(conn = pool) {
      LEFT JOIN (
        SELECT assigned_collector_id, COUNT(*) AS assigned_count
        FROM customers
-       WHERE assigned_collector_id IS NOT NULL
+       WHERE assigned_collector_id IS NOT NULL${subClause}
        GROUP BY assigned_collector_id
      ) cnt ON cnt.assigned_collector_id = u.id
-     WHERE u.role = 'Collector' AND u.status = 'Active'
-     ORDER BY u.full_name ASC`
+     WHERE u.role = 'Collector' AND u.status = 'Active'${userClause}
+     ORDER BY u.full_name ASC`,
+    params
   );
   return rows.map((row) => ({
     id: row.id,
@@ -614,23 +681,38 @@ async function listActiveCollectors(conn = pool) {
   }));
 }
 
-async function findCollectorById(collectorId, conn = pool) {
+async function findCollectorById(collectorId, conn = pool, companyId = undefined) {
+  const params = [collectorId];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [rows] = await conn.query(
-    `SELECT id, full_name, username, mobile_number, role, status
+    `SELECT id, company_id, full_name, username, mobile_number, role, status
      FROM users
-     WHERE id = ?
+     WHERE id = ?${companyClause}
      LIMIT 1`,
-    [collectorId]
+    params
   );
   return rows[0] || null;
 }
 
-async function listActiveDocumentTypes(conn = pool) {
+async function listActiveDocumentTypes(conn = pool, companyId = undefined) {
+  const params = [];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [rows] = await conn.query(
     `SELECT id, name, code, description, is_mandatory
      FROM master_document_types
-     WHERE is_active = 1
-     ORDER BY name ASC`
+     WHERE is_active = 1${companyClause}
+     ORDER BY name ASC`,
+    params
   );
   return rows.map((row) => {
     const rule = getDocumentTypeRule(row);
@@ -653,13 +735,20 @@ async function listActiveDocumentTypes(conn = pool) {
   });
 }
 
-async function findDocumentTypeById(docTypeId, conn = pool) {
+async function findDocumentTypeById(docTypeId, conn = pool, companyId = undefined) {
+  const params = [docTypeId];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [rows] = await conn.query(
-    `SELECT id, name, code, is_active, is_mandatory
+    `SELECT id, company_id, name, code, is_active, is_mandatory
      FROM master_document_types
-     WHERE id = ?
+     WHERE id = ?${companyClause}
      LIMIT 1`,
-    [docTypeId]
+    params
   );
   return rows[0] || null;
 }

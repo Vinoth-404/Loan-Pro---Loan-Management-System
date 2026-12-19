@@ -12,6 +12,7 @@ const {
   validateStrongPassword,
   validateUsername,
 } = require('../utils/validation');
+const { normalizeCompanyId } = require('../utils/tenantScope');
 
 const BCRYPT_SALT_ROUNDS = 12;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -88,8 +89,16 @@ function validateStaffBaseFields(payload) {
   };
 }
 
-async function resolveAssignableStaffRole(roleName, { allowCurrentRole = null } = {}, conn = pool) {
-  const roleDef = await rolePermissionModel.findRoleByIdentifier(roleName, conn);
+async function resolveAssignableStaffRole(
+  roleName,
+  { allowCurrentRole = null, companyId = null } = {},
+  conn = pool
+) {
+  const roleDef = await rolePermissionModel.findRoleByIdentifier(
+    roleName,
+    conn,
+    companyId
+  );
   if (!roleDef) {
     throw new AppError(`Role "${roleName}" was not found.`, 404);
   }
@@ -161,10 +170,11 @@ async function getActorStaffPermissions(auth) {
     };
   }
 
+  const cid = normalizeCompanyId(auth?.companyId);
   const [canCreate, canEdit, canToggleStatus] = await Promise.all([
-    rolePermissionModel.hasRolePermission(auth.role, 'staff.create'),
-    rolePermissionModel.hasRolePermission(auth.role, 'staff.edit'),
-    rolePermissionModel.hasRolePermission(auth.role, 'staff.toggle_status'),
+    rolePermissionModel.hasRolePermission(auth.role, 'staff.create', pool, cid),
+    rolePermissionModel.hasRolePermission(auth.role, 'staff.edit', pool, cid),
+    rolePermissionModel.hasRolePermission(auth.role, 'staff.toggle_status', pool, cid),
   ]);
 
   return {
@@ -177,9 +187,10 @@ async function getActorStaffPermissions(auth) {
 }
 
 async function listStaff({ search, role, status, page, limit, auth }) {
+  const cid = normalizeCompanyId(auth?.companyId);
   const [listResult, staffRoles, permissions] = await Promise.all([
-    staffModel.listStaff({ search, role, status, page, limit }),
-    staffModel.listStaffRoles(),
+    staffModel.listStaff({ search, role, status, page, limit, companyId: cid }),
+    staffModel.listStaffRoles(pool, cid),
     getActorStaffPermissions(auth),
   ]);
 
@@ -198,14 +209,17 @@ async function getStaffDetails({ staffId, auth }) {
     throw new AppError('Invalid staff ID.', 400);
   }
 
-  const staff = await staffModel.findStaffById(parsedId);
+  const cid = normalizeCompanyId(auth?.companyId);
+  const staff = await staffModel.findStaffById(parsedId, pool, {
+    companyId: cid,
+  });
   if (!staff) {
     throw new AppError('Staff member not found.', 404);
   }
 
   const [roleMeta, rolePermissions, actorPermissions] = await Promise.all([
-    rolePermissionModel.findRoleByIdentifier(staff.role),
-    rolePermissionModel.getRolePermissions(staff.role),
+    rolePermissionModel.findRoleByIdentifier(staff.role, pool, cid),
+    rolePermissionModel.getRolePermissions(staff.role, pool, cid),
     getActorStaffPermissions(auth),
   ]);
 
@@ -239,7 +253,9 @@ async function createStaff({
     throw new AppError('Passwords do not match.', 400);
   }
 
-  const roleDef = await resolveAssignableStaffRole(validated.role);
+  const roleDef = await resolveAssignableStaffRole(validated.role, {
+    companyId: actorCompanyId,
+  });
   const passwordHash = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
 
   const conn = await pool.getConnection();
@@ -257,7 +273,7 @@ async function createStaff({
     );
     throwConflictError(conflict, validated);
 
-    let resolvedCompanyId = actorCompanyId || null;
+    let resolvedCompanyId = normalizeCompanyId(actorCompanyId);
     if (!resolvedCompanyId) {
       const company = await companyModel.findPrimaryCompany(conn);
       resolvedCompanyId = company?.id || null;
@@ -280,6 +296,7 @@ async function createStaff({
 
     await rolePermissionModel.createSecurityAuditLog(
       {
+        companyId: resolvedCompanyId,
         actorUserId,
         eventType: 'STAFF_CREATED',
         targetRole: createdStaff.role,
@@ -314,6 +331,7 @@ async function updateStaff({
   staffId,
   payload,
   actorUserId,
+  actorCompanyId = undefined,
   ipAddress,
   userAgent,
 }) {
@@ -322,6 +340,7 @@ async function updateStaff({
     throw new AppError('Invalid staff ID.', 400);
   }
 
+  const cid = actorCompanyId !== undefined ? normalizeCompanyId(actorCompanyId) : undefined;
   const validated = validateStaffBaseFields(payload);
 
   const conn = await pool.getConnection();
@@ -331,6 +350,7 @@ async function updateStaff({
 
     const existing = await staffModel.findStaffById(parsedId, conn, {
       forUpdate: true,
+      companyId: cid,
     });
     if (!existing) {
       throw new AppError('Staff member not found.', 404);
@@ -344,7 +364,7 @@ async function updateStaff({
 
     const roleDef = await resolveAssignableStaffRole(
       validated.role,
-      { allowCurrentRole: existing.role },
+      { allowCurrentRole: existing.role, companyId: existing.companyId },
       conn
     );
 
@@ -375,6 +395,7 @@ async function updateStaff({
 
     await rolePermissionModel.createSecurityAuditLog(
       {
+        companyId: existing.companyId,
         actorUserId,
         eventType: 'STAFF_UPDATED',
         targetRole: updatedStaff.role,
@@ -411,6 +432,7 @@ async function updateStaffStatus({
   staffId,
   status,
   actorUserId,
+  actorCompanyId = undefined,
   ipAddress,
   userAgent,
 }) {
@@ -419,6 +441,7 @@ async function updateStaffStatus({
     throw new AppError('Invalid staff ID.', 400);
   }
 
+  const cid = actorCompanyId !== undefined ? normalizeCompanyId(actorCompanyId) : undefined;
   const nextStatus =
     status === 'Active' || status === 'Inactive' ? status : null;
   if (!nextStatus) {
@@ -432,6 +455,7 @@ async function updateStaffStatus({
 
     const existing = await staffModel.findStaffById(parsedId, conn, {
       forUpdate: true,
+      companyId: cid,
     });
     if (!existing) {
       throw new AppError('Staff member not found.', 404);
@@ -458,6 +482,7 @@ async function updateStaffStatus({
 
     await rolePermissionModel.createSecurityAuditLog(
       {
+        companyId: existing.companyId,
         actorUserId,
         eventType:
           nextStatus === 'Active' ? 'STAFF_ACTIVATED' : 'STAFF_DEACTIVATED',
@@ -489,6 +514,7 @@ async function updateStaffStatus({
 async function issueStaffTemporaryPassword({
   staffId,
   actorUserId,
+  actorCompanyId = undefined,
   ipAddress,
   userAgent,
   onlyIfMissing = false,
@@ -498,12 +524,14 @@ async function issueStaffTemporaryPassword({
     throw new AppError('Invalid staff ID.', 400);
   }
 
+  const cid = actorCompanyId !== undefined ? normalizeCompanyId(actorCompanyId) : undefined;
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
 
     const existing = await staffModel.findStaffById(parsedId, conn, {
       forUpdate: true,
+      companyId: cid,
     });
     if (!existing) {
       throw new AppError('Staff member not found.', 404);
@@ -536,6 +564,7 @@ async function issueStaffTemporaryPassword({
 
     await rolePermissionModel.createSecurityAuditLog(
       {
+        companyId: existing.companyId,
         actorUserId,
         eventType: onlyIfMissing
           ? 'STAFF_TEMP_PASSWORD_GENERATED'

@@ -13,6 +13,11 @@ const {
   parseYmdDate,
 } = require('../utils/loanCalculator');
 const { AppError } = require('../utils/validation');
+const {
+  assertSameCompany,
+  buildCompanyWhereClause,
+  normalizeCompanyId,
+} = require('../utils/tenantScope');
 
 function parsePositiveId(rawId, label = 'ID') {
   const num = Number(rawId);
@@ -40,11 +45,16 @@ async function resolveScopeFilters(auth, conn = pool) {
     throw new AppError('Authentication required.', 401);
   }
 
+  const companyId = normalizeCompanyId(auth.companyId);
   let collectorUserId = null;
   let customerIdFilter = null;
 
   if (auth.role === 'Customer') {
-    const ownCustomer = await customerModel.findCustomerByUserId(auth.userId, conn);
+    const ownCustomer = await customerModel.findCustomerByUserId(
+      auth.userId,
+      conn,
+      { companyId }
+    );
     if (!ownCustomer) {
       throw new AppError('Customer profile not found.', 404);
     }
@@ -53,12 +63,16 @@ async function resolveScopeFilters(auth, conn = pool) {
     collectorUserId = auth.userId;
   }
 
-  return { collectorUserId, customerIdFilter };
+  return { collectorUserId, customerIdFilter, companyId };
 }
 
 function assertLoanPaymentScope(row, auth) {
   if (!auth) {
     throw new AppError('Authentication required.', 401);
+  }
+  if (auth.companyId !== undefined) {
+    const rowCompanyId = row.company_id !== undefined ? row.company_id : row.companyId;
+    assertSameCompany(rowCompanyId, auth.companyId, 'Record not found.');
   }
   if (auth.role === 'Admin') return;
 
@@ -142,7 +156,7 @@ async function getOverview({ query = {}, auth }) {
       periodEnd,
       frequency,
     }),
-    collectionModel.getCollectionMetadata(),
+    collectionModel.getCollectionMetadata(pool, scope.companyId),
     collectionModel.listDailyCollections({
       search: String(query.search || '').trim(),
       dueDate: String(query.dueDate || '').trim(),
@@ -214,12 +228,14 @@ async function getPaymentHistory({ query = {}, auth }) {
 
 async function getReceipt({ receiptId, auth }) {
   const parsedId = parsePositiveId(receiptId, 'Receipt ID');
-  const found = await collectionModel.findReceiptById(parsedId);
+  const cid = normalizeCompanyId(auth?.companyId);
+  const found = await collectionModel.findReceiptById(parsedId, pool, cid);
   if (!found) {
     throw new AppError('Payment receipt not found.', 404);
   }
   assertLoanPaymentScope(
     {
+      company_id: found.scope.companyId,
       customer_user_id: found.scope.customerUserId,
       loan_collector_id: found.scope.loanCollectorId,
     },
@@ -263,14 +279,17 @@ async function recordPayment({
   const allowAdvanceAllocation = Boolean(payload?.allowAdvanceAllocation);
   const today = getTodayYmd();
 
+  const cid = normalizeCompanyId(auth?.companyId);
+  const idempCompanyScope = buildCompanyWhereClause('company_id', cid);
+
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
 
     if (idempotencyKey) {
       const [existingKeyRows] = await conn.query(
-        'SELECT id, receipt_number FROM collections WHERE idempotency_key = ? LIMIT 1',
-        [idempotencyKey]
+        `SELECT id, receipt_number FROM collections WHERE ${idempCompanyScope.clause} AND idempotency_key = ? LIMIT 1`,
+        [...idempCompanyScope.params, idempotencyKey]
       );
       if (existingKeyRows.length > 0) {
         throw new AppError(
@@ -282,13 +301,16 @@ async function recordPayment({
 
     const row = await collectionModel.lockScheduleAndLoanForPayment(
       scheduleId,
-      conn
+      conn,
+      cid
     );
     if (!row) {
       throw new AppError('Repayment installment not found.', 404);
     }
 
     assertLoanPaymentScope(row, auth);
+    const effectiveCompanyId = row.company_id ?? cid;
+    const pmScope = buildCompanyWhereClause('company_id', effectiveCompanyId);
 
     if (row.loan_status !== 'Active') {
       throw new AppError(
@@ -300,9 +322,9 @@ async function recordPayment({
     const [[pmRow]] = await conn.query(
       `SELECT id, name
        FROM master_payment_methods
-       WHERE id = ? AND is_active = 1
+       WHERE id = ? AND is_active = 1 AND ${pmScope.clause}
        LIMIT 1`,
-      [paymentMethodId]
+      [paymentMethodId, ...pmScope.params]
     );
     if (!pmRow) {
       throw new AppError('Selected Payment Method is invalid or inactive.', 400);
@@ -368,7 +390,9 @@ async function recordPayment({
       }
     }
 
-    const company = await companyModel.findPrimaryCompany();
+    const company = effectiveCompanyId
+      ? await companyModel.findCompanyById(effectiveCompanyId, conn)
+      : await companyModel.findPrimaryCompany(conn);
     const companyName = company?.company_name || 'Loan Pro Management';
     const effectiveCollectorId = row.loan_collector_id || null;
 
@@ -429,15 +453,16 @@ async function recordPayment({
       const tempReceipt = `TMP-${crypto.randomUUID()}`.slice(0, 40);
       const [insertRes] = await conn.query(
         `INSERT INTO collections (
-          receipt_number, loan_id, schedule_id, customer_id, payment_method_id,
+          receipt_number, company_id, loan_id, schedule_id, customer_id, payment_method_id,
           loan_code, payment_method_name, installment_number, payment_date,
           principal_paid, interest_paid, penalty_paid, amount_paid, total_paid,
           remaining_installment_balance, remaining_loan_balance,
           transaction_reference, idempotency_key, recorded_by,
           collector_id_snapshot, company_name_snapshot
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?, 0.00, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?, 0.00, ?, ?, ?, ?, ?)`,
         [
           tempReceipt,
+          effectiveCompanyId,
           row.loan_id,
           sched.schedule_id,
           row.customer_id,
@@ -617,7 +642,7 @@ async function recordPayment({
     );
 
     const ledgerAccount = await accountModel.resolveFinancialAccount(
-      { paymentMethodId: pmRow.id },
+      { paymentMethodId: pmRow.id, companyId: effectiveCompanyId },
       conn
     );
     if (ledgerAccount) {
@@ -625,6 +650,7 @@ async function recordPayment({
         if (rec.principalPaidPaise > 0n) {
           await accountModel.insertLedgerEntry(
             {
+              companyId: effectiveCompanyId,
               transactionDate: paymentDate,
               transactionType: 'Principal Repayment',
               category: 'Principal Repayment',
@@ -646,6 +672,7 @@ async function recordPayment({
         if (rec.interestPaidPaise > 0n) {
           await accountModel.insertLedgerEntry(
             {
+              companyId: effectiveCompanyId,
               transactionDate: paymentDate,
               transactionType: 'Income',
               category: 'Loan Interest Received',
@@ -748,7 +775,12 @@ async function assignLoanCollector({
     auth.role === 'Admin' ||
     (auth.role !== 'Collector' &&
       auth.role !== 'Customer' &&
-      (await rolePermissionModel.hasRolePermission(auth.role, 'collections.edit')));
+      (await rolePermissionModel.hasRolePermission(
+        auth.role,
+        'collections.edit',
+        undefined,
+        normalizeCompanyId(auth?.companyId)
+      )));
   if (!canEditCollections) {
     throw new AppError(
       'Only authorized Admin or permitted Manager users can assign collection responsibility.',

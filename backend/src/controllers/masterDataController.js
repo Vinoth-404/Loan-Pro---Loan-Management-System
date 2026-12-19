@@ -1,14 +1,15 @@
 const masterDataService = require('../services/masterDataService');
 
-async function getCategories(_req, res) {
-  const categories = await masterDataService.getCategories();
+async function getCategories(req, res) {
+  const categories = await masterDataService.getCategories(req.auth?.companyId);
   res.status(200).json({ categories });
 }
 
 async function listRecords(req, res) {
   const result = await masterDataService.listCategoryRecords(
     req.params.category,
-    req.query
+    req.query,
+    req.auth?.companyId
   );
   res.status(200).json(result);
 }
@@ -17,7 +18,8 @@ async function createRecord(req, res) {
   const item = await masterDataService.createCategoryRecord(
     req.params.category,
     req.body,
-    req.auth.userId
+    req.auth.userId,
+    req.auth.companyId
   );
   res.status(201).json({
     message: 'Master data record created successfully.',
@@ -30,7 +32,8 @@ async function updateRecord(req, res) {
     req.params.category,
     req.params.id,
     req.body,
-    req.auth.userId
+    req.auth.userId,
+    req.auth.companyId
   );
   res.status(200).json({
     message: 'Master data record updated successfully.',
@@ -43,7 +46,8 @@ async function updateRecordStatus(req, res) {
     req.params.category,
     req.params.id,
     req.body,
-    req.auth.userId
+    req.auth.userId,
+    req.auth.companyId
   );
   res.status(200).json({
     message: item.isActive

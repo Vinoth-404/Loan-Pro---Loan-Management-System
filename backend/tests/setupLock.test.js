@@ -142,6 +142,12 @@ test('first setup allowed, then permanently locked against repeated setup and mi
   // 4. Delete Admin & Company in test DB -> setup MUST remain permanently locked
   await dbConn.query('DELETE FROM refresh_tokens');
   await dbConn.query('DELETE FROM users');
+  await dbConn.query('DELETE FROM financial_accounts');
+  await dbConn.query('DELETE FROM master_payment_methods');
+  await dbConn.query('DELETE FROM master_repayment_frequencies');
+  await dbConn.query('DELETE FROM master_interest_types');
+  await dbConn.query('DELETE FROM company_role_permissions');
+  await dbConn.query('DELETE FROM company_settings');
   await dbConn.query('DELETE FROM companies');
 
   const statusWithoutAdmin = await fetch(`${baseUrl}/setup/status`).then((r) =>

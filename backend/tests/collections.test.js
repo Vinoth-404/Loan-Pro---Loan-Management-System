@@ -567,6 +567,7 @@ test('2. Rolls back entire transaction atomically if DB update fails mid-payment
   });
 
   const targetSchedule = schedule[0];
+  const [[compRow]] = await dbConn.query('SELECT id FROM companies ORDER BY id ASC LIMIT 1');
   await assert.rejects(
     () =>
       collectionService.recordPayment({
@@ -577,7 +578,7 @@ test('2. Rolls back entire transaction atomically if DB update fails mid-payment
           paymentMethodId: cashMethodId,
           idempotencyKey: 'rollback-check-1',
         },
-        auth: { userId: adminUserId, role: 'Admin' },
+        auth: { userId: adminUserId, role: 'Admin', companyId: compRow.id },
         _afterInsertHook: async () => {
           throw new Error('Simulated mid-transaction failure');
         },
@@ -1335,15 +1336,20 @@ test('7. Enforces Manager collections.edit RBAC for collector assignment and sup
     assert.equal(deniedHttpRes.status, 403);
 
     const [[mgrUserRow]] = await dbConn.query(
-      `SELECT id FROM users WHERE username = 'col_manager' LIMIT 1`
+      `SELECT id, company_id FROM users WHERE username = 'col_manager' LIMIT 1`
     );
+    const [[compRow]] = await dbConn.query('SELECT id FROM companies ORDER BY id ASC LIMIT 1');
     await assert.rejects(
       () =>
         collectionService.assignLoanCollector({
           loanId: loan.id,
           collectorId: collectorAId,
           reason: 'Direct service bypass attempt',
-          auth: { userId: mgrUserRow.id, role: 'Manager' },
+          auth: {
+            userId: mgrUserRow.id,
+            role: 'Manager',
+            companyId: mgrUserRow.company_id || compRow.id,
+          },
         }),
       (err) => err && err.statusCode === 403
     );

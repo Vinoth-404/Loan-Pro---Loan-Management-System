@@ -13,6 +13,7 @@ async function listCustomers(req, res) {
 async function getOwnProfile(req, res) {
   const data = await customerService.getCustomerOwnProfile({
     userId: req.auth.userId,
+    auth: req.auth,
   });
   res.status(200).json(data);
 }
@@ -193,6 +194,7 @@ async function generateLoginCredentials(req, res) {
   const data = await customerService.generateCustomerLoginCredentials({
     customerId: req.params.id,
     actorUserId: req.auth.userId,
+    auth: req.auth,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
@@ -208,6 +210,7 @@ async function resetCustomerPassword(req, res) {
   const data = await customerService.resetCustomerPassword({
     customerId: req.params.id,
     actorUserId: req.auth.userId,
+    auth: req.auth,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });

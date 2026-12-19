@@ -33,6 +33,7 @@ const SAMPLE_PNG_BASE64 =
 let server;
 let baseUrl;
 let dbConn;
+let primaryCompanyId;
 
 let adminToken;
 let managerToken;
@@ -45,6 +46,40 @@ let docTypeId;
 let panDocTypeId;
 
 const uploadedCustomerIds = [];
+
+async function insertStagedCustomer({
+  companyId = primaryCompanyId,
+  fullName,
+  username,
+  mobile,
+  password = 'Strong@123',
+}) {
+  const passwordHash = await bcrypt.hash(password, 10);
+  const [userRes] = await dbConn.query(
+    `INSERT INTO users (company_id, full_name, username, mobile_number, password_hash, role, status)
+     VALUES (?, ?, ?, ?, ?, 'Customer', 'Active')`,
+    [companyId, fullName, username, mobile, passwordHash]
+  );
+  const userId = userRes.insertId;
+  const [[maxRow]] = await dbConn.query(
+    `SELECT COALESCE(MAX(CAST(SUBSTRING(customer_code, 6) AS UNSIGNED)), 0) AS max_num
+     FROM customers WHERE customer_code LIKE 'CUST-%'`
+  );
+  const nextNum = Number(maxRow?.max_num || 0) + 1;
+  const customerCode = `CUST-${String(nextNum).padStart(5, '0')}`;
+  const [custRes] = await dbConn.query(
+    `INSERT INTO customers (company_id, user_id, customer_code, kyc_status, created_at)
+     VALUES (?, ?, ?, 'Not Submitted', NOW())`,
+    [companyId, userId, customerCode]
+  );
+  return {
+    id: custRes.insertId,
+    userId,
+    customerCode,
+    kycStatus: 'Not Submitted',
+    accountStatus: 'Active',
+  };
+}
 
 async function loginAs(identifier, password = 'Strong@123') {
   const res = await fetch(`${baseUrl}/auth/login`, {
@@ -101,38 +136,42 @@ test.before(async () => {
     }),
   });
   assert.equal(initRes.status, 201);
+  const [[companyRow]] = await dbConn.query(
+    'SELECT id FROM companies ORDER BY id ASC LIMIT 1'
+  );
+  primaryCompanyId = companyRow.id;
 
   adminToken = (await loginAs('cust_admin')).token;
 
   const hash = await bcrypt.hash('Strong@123', 10);
   const [mgrInsert] = await dbConn.query(
-    `INSERT INTO users (full_name, username, mobile_number, password_hash, role, status)
-     VALUES ('Branch Manager', 'cust_mgr', '9876543212', ?, 'Manager', 'Active')`,
-    [hash]
+    `INSERT INTO users (company_id, full_name, username, mobile_number, password_hash, role, status)
+     VALUES (?, 'Branch Manager', 'cust_mgr', '9876543212', ?, 'Manager', 'Active')`,
+    [primaryCompanyId, hash]
   );
   assert.ok(mgrInsert.insertId);
   managerToken = (await loginAs('cust_mgr')).token;
 
   const [colAInsert] = await dbConn.query(
-    `INSERT INTO users (full_name, username, mobile_number, password_hash, role, status)
-     VALUES ('Ramesh Collector', 'col_alpha', '9876543213', ?, 'Collector', 'Active')`,
-    [hash]
+    `INSERT INTO users (company_id, full_name, username, mobile_number, password_hash, role, status)
+     VALUES (?, 'Ramesh Collector', 'col_alpha', '9876543213', ?, 'Collector', 'Active')`,
+    [primaryCompanyId, hash]
   );
   collectorAId = colAInsert.insertId;
   collectorAToken = (await loginAs('col_alpha')).token;
 
   const [colBInsert] = await dbConn.query(
-    `INSERT INTO users (full_name, username, mobile_number, password_hash, role, status)
-     VALUES ('Suresh Collector', 'col_beta', '9876543214', ?, 'Collector', 'Active')`,
-    [hash]
+    `INSERT INTO users (company_id, full_name, username, mobile_number, password_hash, role, status)
+     VALUES (?, 'Suresh Collector', 'col_beta', '9876543214', ?, 'Collector', 'Active')`,
+    [primaryCompanyId, hash]
   );
   collectorBId = colBInsert.insertId;
   collectorBToken = (await loginAs('col_beta')).token;
 
   const [inactInsert] = await dbConn.query(
-    `INSERT INTO users (full_name, username, mobile_number, password_hash, role, status)
-     VALUES ('Inactive Collector', 'col_inactive', '9876543215', ?, 'Collector', 'Inactive')`,
-    [hash]
+    `INSERT INTO users (company_id, full_name, username, mobile_number, password_hash, role, status)
+     VALUES (?, 'Inactive Collector', 'col_inactive', '9876543215', ?, 'Collector', 'Inactive')`,
+    [primaryCompanyId, hash]
   );
   inactiveCollectorId = inactInsert.insertId;
 
@@ -180,11 +219,13 @@ test.after(async () => {
     else resolve();
   });
   if (dbConn) {
-    if (panDocTypeId) {
+    const typeIds = [docTypeId, panDocTypeId].filter(Boolean);
+    if (typeIds.length > 0) {
       await dbConn
-        .query('UPDATE master_document_types SET is_mandatory = 0 WHERE id = ?', [
-          panDocTypeId,
-        ])
+        .query(
+          `UPDATE master_document_types SET is_mandatory = 0 WHERE id IN (${typeIds.map(() => '?').join(', ')})`,
+          typeIds
+        )
         .catch(() => {});
     }
     await dbConn.end();
@@ -196,44 +237,57 @@ let publicCustomerId;
 let publicCustomerUserId;
 let adminCustomerId;
 
-test('1. Public customer registration validates fields, avoids duplicate accounts, integrates with Customer list, and allows login', async () => {
+test('1. Public company registration creates isolated Admin workspace, while primary company customers integrate with Customer list and login', async () => {
   const regRes = await fetch(`${baseUrl}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      fullName: 'Public Borrower',
-      username: 'pub_borrower',
-      mobile: '9876501111',
+      companyName: 'Public Tenant Finance',
+      fullName: 'Public Tenant Admin',
+      username: 'pub_tenant_admin',
+      mobile: '9876501119',
       password: 'Strong@123',
+      confirmPassword: 'Strong@123',
     }),
   });
   assert.equal(regRes.status, 201);
   const regBody = await regRes.json();
-  assert.ok(regBody.customer.customerCode.startsWith('CUST-'));
-  assert.equal(regBody.customer.kycStatus, 'Not Submitted');
-  assert.equal(regBody.customer.accountStatus, 'Active');
-  publicCustomerId = regBody.customer.id;
-  publicCustomerUserId = regBody.customer.userId;
+  assert.equal(regBody.company.companyName, 'Public Tenant Finance');
+  assert.equal(regBody.user.role, 'Admin');
+  assert.notEqual(regBody.company.id, primaryCompanyId);
 
   // Duplicate mobile or username must fail cleanly with 409
   const dupMobile = await fetch(`${baseUrl}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      companyName: 'Dup Mobile Finance',
       fullName: 'Another User',
       username: 'other_user',
-      mobile: '9876501111',
+      mobile: '9876501119',
       password: 'Strong@123',
+      confirmPassword: 'Strong@123',
     }),
   });
   assert.equal(dupMobile.status, 409);
 
-  // Registered customer can sign in via existing auth/login
+  // Seed a Not Submitted customer in primary company for Customer portal/list tests
+  const stagedCust = await insertStagedCustomer({
+    companyId: primaryCompanyId,
+    fullName: 'Public Borrower',
+    username: 'pub_borrower',
+    mobile: '9876501111',
+    password: 'Strong@123',
+  });
+  publicCustomerId = stagedCust.id;
+  publicCustomerUserId = stagedCust.userId;
+
+  // Customer can sign in via existing auth/login
   const custAuth = await loginAs('pub_borrower');
   assert.equal(custAuth.user.role, 'Customer');
   assert.equal(custAuth.user.id, publicCustomerUserId);
 
-  // Appears in Customer Management list
+  // Appears in Customer Management list of primary company only
   const listRes = await fetch(`${baseUrl}/customers`, {
     headers: { Authorization: `Bearer ${adminToken}` },
   });
@@ -241,6 +295,14 @@ test('1. Public customer registration validates fields, avoids duplicate account
   const listBody = await listRes.json();
   assert.equal(listBody.summary.totalCustomers, 1);
   assert.equal(listBody.items[0].id, publicCustomerId);
+
+  // Newly registered external company must NOT see primary company customer
+  const extAuth = await loginAs('pub_tenant_admin');
+  const extListRes = await fetch(`${baseUrl}/customers`, {
+    headers: { Authorization: `Bearer ${extAuth.token}` },
+  });
+  assert.equal(extListRes.status, 200);
+  assert.equal((await extListRes.json()).summary.totalCustomers, 0);
 
   // Dashboard overview stays in sync
   const dashRes = await fetch(`${baseUrl}/dashboard/overview`, {
@@ -934,16 +996,18 @@ test('6. Assignment via Add/Edit Customer, removal (unassign), monitoring counts
   );
 });
 
-test('7. Direct customer registration enforces validation, duplicate checks, password hashing, and Customer role', async () => {
+test('7. Public company registration enforces validation, duplicate checks, password hashing, and forced Admin role', async () => {
   // Invalid mobile rejected (400)
   const badMobileRes = await fetch(`${baseUrl}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      companyName: 'Bad Mobile Co',
       fullName: 'Bad Mobile User',
       username: 'bad_mobile_user',
       mobile: '12345',
       password: 'Customer@123',
+      confirmPassword: 'Customer@123',
     }),
   });
   assert.equal(badMobileRes.status, 400);
@@ -953,49 +1017,57 @@ test('7. Direct customer registration enforces validation, duplicate checks, pas
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      companyName: 'Weak Pass Co',
       fullName: 'Weak Pass Test',
       username: 'weak_test_1',
       mobile: '9876500113',
       password: 'weak',
+      confirmPassword: 'weak',
     }),
   });
   assert.equal(weakPassRes.status, 400);
 
-  // Direct registration succeeds (201) and cannot escalate role
+  // Direct company registration succeeds (201) and forces role = 'Admin' regardless of client payload
   const directRegRes = await fetch(`${baseUrl}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      fullName: 'Direct Registration Customer',
+      companyName: 'Direct Reg Finance',
+      fullName: 'Direct Registration Admin',
       username: 'direct_reg_user',
       mobile: '9876500114',
       password: 'Customer@123',
-      role: 'Admin',
+      confirmPassword: 'Customer@123',
+      role: 'Customer',
     }),
   });
   assert.equal(directRegRes.status, 201);
   const directRegBody = await directRegRes.json();
-  assert.equal(directRegBody.customer.fullName, 'Direct Registration Customer');
-  assert.equal(directRegBody.customer.accountStatus, 'Active');
-  assert.equal(directRegBody.customer.kycStatus, 'Not Submitted');
+  assert.equal(directRegBody.company.companyName, 'Direct Reg Finance');
+  assert.equal(directRegBody.user.fullName, 'Direct Registration Admin');
+  assert.equal(directRegBody.user.status, 'Active');
+  assert.equal(directRegBody.user.role, 'Admin');
 
   // Duplicate username rejected (409)
   const dupUserRes = await fetch(`${baseUrl}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      companyName: 'Duplicate Username Co',
       fullName: 'Duplicate Username Test',
       username: 'direct_reg_user',
       mobile: '9876500115',
       password: 'Customer@123',
+      confirmPassword: 'Customer@123',
     }),
   });
   assert.equal(dupUserRes.status, 409);
 
-  // Registered customer can sign in and always has Customer role
+  // Registered owner can sign in and has Admin role in their own company workspace
   const loginTestUser = await loginAs('direct_reg_user', 'Customer@123');
-  assert.equal(loginTestUser.user.role, 'Customer');
+  assert.equal(loginTestUser.user.role, 'Admin');
   assert.equal(loginTestUser.user.username, 'direct_reg_user');
+  assert.equal(loginTestUser.user.companyId, directRegBody.company.id);
 });
 
 let stagedKycCustomerId;
@@ -1009,21 +1081,16 @@ test('8. Existing Not Submitted customer supports staged KYC upload, preview, ma
     [docTypeId, panDocTypeId]
   );
 
-  const regRes = await fetch(`${baseUrl}/auth/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      fullName: 'Edit KYC Customer',
-      username: 'edit_kyc_cust',
-      mobile: '9876509901',
-      password: 'Customer@123',
-    }),
+  const staged = await insertStagedCustomer({
+    companyId: primaryCompanyId,
+    fullName: 'Edit KYC Customer',
+    username: 'edit_kyc_cust',
+    mobile: '9876509901',
+    password: 'Customer@123',
   });
-  assert.equal(regRes.status, 201);
-  const regBody = await regRes.json();
-  stagedKycCustomerId = regBody.customer.id;
+  stagedKycCustomerId = staged.id;
   uploadedCustomerIds.push(stagedKycCustomerId);
-  assert.equal(regBody.customer.kycStatus, 'Not Submitted');
+  assert.equal(staged.kycStatus, 'Not Submitted');
 
   // Upload 1st mandatory doc (Aadhaar) with submitForVerification: false -> remains Not Submitted
   const aadhaarUpRes = await fetch(
@@ -1262,18 +1329,14 @@ test('10. Authorized Manager can upload, replace, preview, and submit KYC docume
   );
 
   // Manager CAN upload missing KYC document for another Not Submitted customer
-  const reg2Res = await fetch(`${baseUrl}/auth/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      fullName: 'Manager KYC Customer',
-      username: 'mgr_kyc_cust',
-      mobile: '9876509902',
-      password: 'Customer@123',
-    }),
+  const mgrStaged = await insertStagedCustomer({
+    companyId: primaryCompanyId,
+    fullName: 'Manager KYC Customer',
+    username: 'mgr_kyc_cust',
+    mobile: '9876509902',
+    password: 'Customer@123',
   });
-  assert.equal(reg2Res.status, 201);
-  const mgrCustId = (await reg2Res.json()).customer.id;
+  const mgrCustId = mgrStaged.id;
   uploadedCustomerIds.push(mgrCustId);
 
   const mgrUploadAadhaar = await fetch(`${baseUrl}/customers/${mgrCustId}/kyc`, {
@@ -1338,10 +1401,13 @@ test('10. Authorized Manager can upload, replace, preview, and submit KYC docume
 
   // Manager WITHOUT customers.create / customers.edit must be rejected (403)
   await dbConn.query(
-    `UPDATE role_permissions rp
-     JOIN permissions p ON p.id = rp.permission_id
-     SET rp.is_granted = 0
-     WHERE rp.role_name = 'Manager' AND p.permission_key IN ('customers.create', 'customers.edit')`
+    `UPDATE company_role_permissions crp
+     JOIN permissions p ON p.id = crp.permission_id
+     SET crp.is_granted = 0
+     WHERE crp.company_id = ?
+       AND crp.role_name = 'Manager'
+       AND p.permission_key IN ('customers.create', 'customers.edit')`,
+    [primaryCompanyId]
   );
   const noPermSubmit = await fetch(
     `${baseUrl}/customers/${mgrCustId}/kyc/submit`,
@@ -1354,10 +1420,13 @@ test('10. Authorized Manager can upload, replace, preview, and submit KYC docume
 
   // Restore Manager create/edit permissions
   await dbConn.query(
-    `UPDATE role_permissions rp
-     JOIN permissions p ON p.id = rp.permission_id
-     SET rp.is_granted = 1
-     WHERE rp.role_name = 'Manager' AND p.permission_key IN ('customers.create', 'customers.edit')`
+    `UPDATE company_role_permissions crp
+     JOIN permissions p ON p.id = crp.permission_id
+     SET crp.is_granted = 1
+     WHERE crp.company_id = ?
+       AND crp.role_name = 'Manager'
+       AND p.permission_key IN ('customers.create', 'customers.edit')`,
+    [primaryCompanyId]
   );
 });
 
@@ -1690,9 +1759,9 @@ test('13. Existing customers without passwords, atomic concurrent generation sha
     [compRow.id]
   );
   const [custInsert] = await dbConn.query(
-    `INSERT INTO customers (user_id, customer_code, kyc_status)
-     VALUES (?, 'CUST-88801', 'Not Submitted')`,
-    [userInsert.insertId]
+    `INSERT INTO customers (company_id, user_id, customer_code, kyc_status)
+     VALUES (?, ?, 'CUST-88801', 'Not Submitted')`,
+    [compRow.id, userInsert.insertId]
   );
   const legacyCustId = custInsert.insertId;
 
@@ -2033,8 +2102,8 @@ test('14. Own password change clears pending credentials, Manager staff endpoint
     "SELECT id FROM permissions WHERE permission_key = 'customers.edit' LIMIT 1"
   );
   await dbConn.query(
-    "UPDATE role_permissions SET is_granted = 0 WHERE role_name = 'Manager' AND permission_id = ?",
-    [editPermRow.id]
+    "UPDATE company_role_permissions SET is_granted = 0 WHERE company_id = ? AND role_name = 'Manager' AND permission_id = ?",
+    [primaryCompanyId, editPermRow.id]
   );
   try {
     const noEditReset = await fetch(
@@ -2055,8 +2124,8 @@ test('14. Own password change clears pending credentials, Manager staff endpoint
     assert.equal(noEditDetail.actorPermissions.canViewCredentials, true);
   } finally {
     await dbConn.query(
-      "UPDATE role_permissions SET is_granted = 1 WHERE role_name = 'Manager' AND permission_id = ?",
-      [editPermRow.id]
+      "UPDATE company_role_permissions SET is_granted = 1 WHERE company_id = ? AND role_name = 'Manager' AND permission_id = ?",
+      [primaryCompanyId, editPermRow.id]
     );
   }
 });
@@ -2105,20 +2174,31 @@ test('15. Loan-level collector assignment grants Collector My Customers & profil
   assert.equal(preAccessA.status, 403);
 
   // Create 2 loans for that customer assigned ONLY via loans.assigned_collector_id = collectorAId
-  const [[loanTypeRow]] = await dbConn.query(
-    'SELECT id FROM master_loan_types ORDER BY id ASC LIMIT 1'
+  let [[loanTypeRow]] = await dbConn.query(
+    'SELECT id FROM master_loan_types WHERE company_id = ? ORDER BY id ASC LIMIT 1',
+    [primaryCompanyId]
   );
+  if (!loanTypeRow) {
+    const [ltInsert] = await dbConn.query(
+      `INSERT INTO master_loan_types (company_id, name, code, description, is_active)
+       VALUES (?, 'Gold Loan', 'GOLD', 'Test Gold Loan', 1)`,
+      [primaryCompanyId]
+    );
+    loanTypeRow = { id: ltInsert.insertId };
+  }
   const [[freqRow]] = await dbConn.query(
-    'SELECT id, code FROM master_repayment_frequencies ORDER BY id ASC LIMIT 1'
+    'SELECT id, code FROM master_repayment_frequencies WHERE company_id = ? ORDER BY id ASC LIMIT 1',
+    [primaryCompanyId]
   );
   const [[adminRow]] = await dbConn.query(
-    "SELECT id FROM users WHERE role = 'Admin' LIMIT 1"
+    "SELECT id FROM users WHERE company_id = ? AND role = 'Admin' LIMIT 1",
+    [primaryCompanyId]
   );
 
   for (const codeSuffix of ['90001', '90002']) {
     await dbConn.query(
       `INSERT INTO loans (
-         loan_code, customer_id, loan_type_id, repayment_frequency_id,
+         company_id, loan_code, customer_id, loan_type_id, repayment_frequency_id,
          repayment_frequency_code, assigned_collector_id, principal_amount,
          interest_calculation_type, interest_rate, interest_rate_period,
          loan_tenure, number_of_installments, loan_start_date, first_repayment_date,
@@ -2126,8 +2206,9 @@ test('15. Loan-level collector assignment grants Collector My Customers & profil
          late_fee_type, late_fee_value, guarantor_mode_snapshot, installment_amount,
          total_interest, total_payable, total_paid, outstanding_amount, overdue_amount,
          penalty_amount, status, created_by
-       ) VALUES (?, ?, ?, ?, ?, ?, 25000, 'Flat', 12, 'Yearly', 6, 6, '2026-12-01', '2026-12-01', '2027-05-01', 'percentage', 0, 0, 'none', 0, 'optional', 4500, 2000, 27000, 0, 27000, 0, 0, 'Active', ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 25000, 'Flat', 12, 'Yearly', 6, 6, '2026-12-01', '2026-12-01', '2027-05-01', 'percentage', 0, 0, 'none', 0, 'optional', 4500, 2000, 27000, 0, 27000, 0, 0, 'Active', ?)`,
       [
+        primaryCompanyId,
         `LN-${codeSuffix}`,
         loanScopedCust.id,
         loanTypeRow.id,

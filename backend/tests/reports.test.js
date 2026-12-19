@@ -86,6 +86,7 @@ test.before(async () => {
   );
 
   await safeResetTestDatabase(dbConn, TEST_DB);
+  await dbConn.query('DELETE FROM master_document_types');
   await dbConn.query('DELETE FROM security_audit_logs');
   await dbConn.query('DELETE FROM role_permissions');
   await dbConn.query('DELETE FROM permissions');
@@ -113,29 +114,34 @@ test.before(async () => {
     }),
   });
 
+  const [[companyRow]] = await dbConn.query(
+    'SELECT id FROM companies ORDER BY id ASC LIMIT 1'
+  );
+  const companyId = companyRow.id;
+
   adminToken = (await loginAs('rep_admin')).accessToken;
 
   const hash = await bcrypt.hash('Strong@123', 10);
   const [mgrRes] = await dbConn.query(
-    `INSERT INTO users (full_name, username, mobile_number, password_hash, role, status)
-     VALUES ('Reports Manager', 'rep_mgr', '9876540002', ?, 'Manager', 'Active')`,
-    [hash]
+    `INSERT INTO users (company_id, full_name, username, mobile_number, password_hash, role, status)
+     VALUES (?, 'Reports Manager', 'rep_mgr', '9876540002', ?, 'Manager', 'Active')`,
+    [companyId, hash]
   );
   assert.ok(mgrRes.insertId);
   managerToken = (await loginAs('rep_mgr')).accessToken;
 
   const [colARes] = await dbConn.query(
-    `INSERT INTO users (full_name, username, mobile_number, password_hash, role, status)
-     VALUES ('Collector Alpha', 'rep_col_a', '9876540003', ?, 'Collector', 'Active')`,
-    [hash]
+    `INSERT INTO users (company_id, full_name, username, mobile_number, password_hash, role, status)
+     VALUES (?, 'Collector Alpha', 'rep_col_a', '9876540003', ?, 'Collector', 'Active')`,
+    [companyId, hash]
   );
   collectorAId = colARes.insertId;
   collectorAToken = (await loginAs('rep_col_a')).accessToken;
 
   const [colBRes] = await dbConn.query(
-    `INSERT INTO users (full_name, username, mobile_number, password_hash, role, status)
-     VALUES ('Collector Beta', 'rep_col_b', '9876540004', ?, 'Collector', 'Active')`,
-    [hash]
+    `INSERT INTO users (company_id, full_name, username, mobile_number, password_hash, role, status)
+     VALUES (?, 'Collector Beta', 'rep_col_b', '9876540004', ?, 'Collector', 'Active')`,
+    [companyId, hash]
   );
   collectorBId = colBRes.insertId;
   collectorBToken = (await loginAs('rep_col_b')).accessToken;
@@ -148,23 +154,28 @@ test.before(async () => {
       lateFeeType: 'none',
       lateFeeValue: '0.00',
     },
-    dbConn
+    dbConn,
+    companyId
   );
 
   // Master data lookups
   const [[flatInt]] = await dbConn.query(
-    "SELECT id FROM master_interest_types WHERE code = 'FLAT' LIMIT 1"
+    "SELECT id FROM master_interest_types WHERE company_id = ? AND code = 'FLAT' LIMIT 1",
+    [companyId]
   );
   const [[monthlyFreq]] = await dbConn.query(
-    "SELECT id FROM master_repayment_frequencies WHERE code = 'MONTHLY' LIMIT 1"
+    "SELECT id FROM master_repayment_frequencies WHERE company_id = ? AND code = 'MONTHLY' LIMIT 1",
+    [companyId]
   );
   flatInterestId = flatInt.id;
   monthlyFreqId = monthlyFreq.id;
   const [[cashRow]] = await dbConn.query(
-    "SELECT id FROM master_payment_methods WHERE code = 'CASH' LIMIT 1"
+    "SELECT id FROM master_payment_methods WHERE company_id = ? AND code = 'CASH' LIMIT 1",
+    [companyId]
   );
   const [[bankRow]] = await dbConn.query(
-    "SELECT id FROM master_payment_methods WHERE code = 'BANK' LIMIT 1"
+    "SELECT id FROM master_payment_methods WHERE company_id = ? AND code = 'BANK' LIMIT 1",
+    [companyId]
   );
   const ltCreate = await (
     await fetch(`${baseUrl}/master-data/loan-types`, {

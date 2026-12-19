@@ -1,5 +1,6 @@
 const { pool } = require('../config/db');
 const { formatDateOnly } = require('./loanModel');
+const { buildCompanyWhereClause } = require('../utils/tenantScope');
 
 const EFFECTIVE_COLLECTOR_EXPR = 'l.assigned_collector_id';
 const LOAN_FREQUENCY_EXPR =
@@ -43,7 +44,13 @@ function appendScopeConditions({
   params,
   collectorUserId = null,
   customerIdFilter = null,
+  companyId = undefined,
 }) {
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('l.company_id', companyId);
+    conditions.push(scope.clause);
+    params.push(...scope.params);
+  }
   if (collectorUserId) {
     conditions.push(`${EFFECTIVE_COLLECTOR_EXPR} = ?`);
     params.push(collectorUserId);
@@ -58,6 +65,7 @@ async function getCollectionsSummary(
   {
     collectorUserId = null,
     customerIdFilter = null,
+    companyId = undefined,
     today,
     periodStart = today,
     periodEnd = today,
@@ -81,6 +89,7 @@ async function getCollectionsSummary(
     params: schedParams,
     collectorUserId,
     customerIdFilter,
+    companyId,
   });
   appendFrequencyCondition({ conditions: schedConditions, params: schedParams, frequency });
 
@@ -131,6 +140,7 @@ async function getCollectionsSummary(
     params: colParams,
     collectorUserId,
     customerIdFilter,
+    companyId,
   });
   appendFrequencyCondition({ conditions: colConditions, params: colParams, frequency });
 
@@ -172,19 +182,25 @@ async function getCollectionsSummary(
   };
 }
 
-async function getCollectionMetadata(conn = pool) {
+async function getCollectionMetadata(conn = pool, companyId = undefined) {
+  const scope =
+    companyId !== undefined
+      ? buildCompanyWhereClause('company_id', companyId)
+      : { clause: '1=1', params: [] };
   const [[paymentMethodRows], [staffRows]] = await Promise.all([
     conn.query(
       `SELECT id, name, code
        FROM master_payment_methods
-       WHERE is_active = 1
-       ORDER BY name ASC`
+       WHERE is_active = 1 AND ${scope.clause}
+       ORDER BY name ASC`,
+      scope.params
     ),
     conn.query(
       `SELECT id, full_name, username, mobile_number, role
        FROM users
-       WHERE role = 'Collector' AND status = 'Active'
-       ORDER BY full_name ASC`
+       WHERE role = 'Collector' AND status = 'Active' AND ${scope.clause}
+       ORDER BY full_name ASC`,
+      scope.params
     ),
   ]);
 
@@ -218,6 +234,7 @@ async function listDailyCollections(
     limit = 15,
     collectorUserId = null,
     customerIdFilter = null,
+    companyId = undefined,
   },
   conn = pool
 ) {
@@ -229,6 +246,7 @@ async function listDailyCollections(
     params,
     collectorUserId,
     customerIdFilter,
+    companyId,
   });
   appendFrequencyCondition({ conditions, params, frequency });
 
@@ -424,6 +442,7 @@ async function listOverdueInstallments(
     limit = 15,
     collectorUserId = null,
     customerIdFilter = null,
+    companyId = undefined,
   },
   conn = pool
 ) {
@@ -439,6 +458,7 @@ async function listOverdueInstallments(
     params,
     collectorUserId,
     customerIdFilter,
+    companyId,
   });
 
   if (search) {
@@ -570,6 +590,7 @@ async function listPaymentHistory(
     limit = 15,
     collectorUserId = null,
     customerIdFilter = null,
+    companyId = undefined,
   },
   conn = pool
 ) {
@@ -581,6 +602,7 @@ async function listPaymentHistory(
     params,
     collectorUserId,
     customerIdFilter,
+    companyId,
   });
   appendFrequencyCondition({ conditions, params, frequency });
 
@@ -656,7 +678,14 @@ async function listPaymentHistory(
   };
 }
 
-async function findReceiptById(collectionId, conn = pool) {
+async function findReceiptById(collectionId, conn = pool, companyId = undefined) {
+  const params = [collectionId];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('col.company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [rows] = await conn.query(
     `SELECT
        col.*,
@@ -672,21 +701,29 @@ async function findReceiptById(collectionId, conn = pool) {
      INNER JOIN customers c ON col.customer_id = c.id
      INNER JOIN users cu ON c.user_id = cu.id
      LEFT JOIN users rec ON col.recorded_by = rec.id
-     WHERE col.id = ?
+     WHERE col.id = ?${companyClause}
      LIMIT 1`,
-    [collectionId]
+    params
   );
   if (!rows[0]) return null;
   return {
     receipt: mapReceiptRow(rows[0]),
     scope: {
+      companyId: rows[0].company_id || null,
       customerUserId: rows[0].customer_user_id,
       loanCollectorId: rows[0].loan_collector_id || null,
     },
   };
 }
 
-async function lockScheduleAndLoanForPayment(scheduleId, conn) {
+async function lockScheduleAndLoanForPayment(scheduleId, conn, companyId = undefined) {
+  const params = [scheduleId];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('l.company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [rows] = await conn.query(
     `SELECT
        s.id AS schedule_id,
@@ -699,6 +736,7 @@ async function lockScheduleAndLoanForPayment(scheduleId, conn) {
        s.amount_paid,
        s.remaining_amount,
        s.status AS schedule_status,
+       l.company_id,
        l.loan_code,
        l.customer_id,
        l.status AS loan_status,
@@ -713,10 +751,10 @@ async function lockScheduleAndLoanForPayment(scheduleId, conn) {
      INNER JOIN loans l ON s.loan_id = l.id
      INNER JOIN customers c ON l.customer_id = c.id
      INNER JOIN users cu ON c.user_id = cu.id
-     WHERE s.id = ?
+     WHERE s.id = ?${companyClause}
      LIMIT 1
      FOR UPDATE`,
-    [scheduleId]
+    params
   );
   return rows[0] || null;
 }

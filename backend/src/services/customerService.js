@@ -23,6 +23,7 @@ const {
   validateStrongPassword,
   validateUsername,
 } = require('../utils/validation');
+const { assertSameCompany, normalizeCompanyId } = require('../utils/tenantScope');
 
 const BCRYPT_SALT_ROUNDS = 12;
 const TEMP_PWD_UPPER = 'ABCDEFGHIJKLMNPQRSTUVWXYZ';
@@ -114,15 +115,16 @@ async function getActorCustomerPermissions(auth) {
     };
   }
   if (auth.role === 'Customer' || auth.role === 'Collector') {
+    const cid = normalizeCompanyId(auth?.companyId);
     const [canCreate, canEdit, canToggleStatus] = await Promise.all([
       auth.role === 'Collector'
-        ? rolePermissionModel.hasRolePermission(auth.role, 'customers.create')
+        ? rolePermissionModel.hasRolePermission(auth.role, 'customers.create', undefined, cid)
         : false,
       auth.role === 'Collector'
-        ? rolePermissionModel.hasRolePermission(auth.role, 'customers.edit')
+        ? rolePermissionModel.hasRolePermission(auth.role, 'customers.edit', undefined, cid)
         : false,
       auth.role === 'Collector'
-        ? rolePermissionModel.hasRolePermission(auth.role, 'customers.toggle_status')
+        ? rolePermissionModel.hasRolePermission(auth.role, 'customers.toggle_status', undefined, cid)
         : false,
     ]);
     return {
@@ -139,14 +141,15 @@ async function getActorCustomerPermissions(auth) {
     };
   }
 
+  const cid = normalizeCompanyId(auth?.companyId);
   const isManager = auth.role === 'Manager';
   const [canView, canCreate, canEdit, canToggleStatus] = await Promise.all([
     isManager
-      ? rolePermissionModel.hasRolePermission(auth.role, 'customers.view')
+      ? rolePermissionModel.hasRolePermission(auth.role, 'customers.view', undefined, cid)
       : false,
-    rolePermissionModel.hasRolePermission(auth.role, 'customers.create'),
-    rolePermissionModel.hasRolePermission(auth.role, 'customers.edit'),
-    rolePermissionModel.hasRolePermission(auth.role, 'customers.toggle_status'),
+    rolePermissionModel.hasRolePermission(auth.role, 'customers.create', undefined, cid),
+    rolePermissionModel.hasRolePermission(auth.role, 'customers.edit', undefined, cid),
+    rolePermissionModel.hasRolePermission(auth.role, 'customers.toggle_status', undefined, cid),
   ]);
   return {
     canCreate,
@@ -162,9 +165,13 @@ async function getActorCustomerPermissions(auth) {
   };
 }
 
-async function validateActiveCollector(collectorId, conn = pool) {
+async function validateActiveCollector(collectorId, conn = pool, companyId = undefined) {
   const parsedCollectorId = parsePositiveId(collectorId, 'Collector ID');
-  const collector = await customerModel.findCollectorById(parsedCollectorId, conn);
+  const collector = await customerModel.findCollectorById(
+    parsedCollectorId,
+    conn,
+    companyId
+  );
   if (!collector || collector.role !== 'Collector') {
     throw new AppError('Selected user is not a Collector account.', 400);
   }
@@ -416,6 +423,9 @@ async function assertCustomerAccessScope(customer, auth, conn = pool) {
   if (!auth) {
     throw new AppError('Authentication required.', 401);
   }
+  if (auth.companyId !== undefined) {
+    assertSameCompany(customer.companyId, auth.companyId, 'Customer not found.');
+  }
   if (auth.role === 'Admin') return;
 
   if (auth.role === 'Customer') {
@@ -559,12 +569,13 @@ async function registerPublicCustomer({
 }
 
 async function getCustomerList({ query, auth }) {
+  const cid = normalizeCompanyId(auth?.companyId);
   const collectorScopeUserId =
     auth.role === 'Collector' ? auth.userId : null;
 
   const [summary, listData, collectors, documentTypes, actorPermissions] =
     await Promise.all([
-      customerModel.getCustomerSummary({ collectorScopeUserId }),
+      customerModel.getCustomerSummary({ collectorScopeUserId, companyId: cid }),
       customerModel.listCustomers({
         search: query.search || '',
         kycStatus: query.kycStatus || 'all',
@@ -572,11 +583,12 @@ async function getCustomerList({ query, auth }) {
         assignedCollectorId: query.assignedCollectorId || 'all',
         assignmentStatus: query.assignmentStatus || 'all',
         collectorScopeUserId,
+        companyId: cid,
         page: query.page || 1,
         limit: query.limit || 15,
       }),
-      collectorScopeUserId ? [] : customerModel.listActiveCollectors(),
-      customerModel.listActiveDocumentTypes(),
+      collectorScopeUserId ? [] : customerModel.listActiveCollectors(pool, cid),
+      customerModel.listActiveDocumentTypes(pool, cid),
       getActorCustomerPermissions(auth),
     ]);
 
@@ -590,6 +602,7 @@ async function getCustomerList({ query, auth }) {
 }
 
 async function buildFullProfileResponse(customer, auth = null) {
+  const cid = normalizeCompanyId(auth?.companyId ?? customer?.companyId);
   const [
     kycDocuments,
     kycHistory,
@@ -610,8 +623,8 @@ async function buildFullProfileResponse(customer, auth = null) {
     customerModel.listCustomerAuditLogs(customer.id),
     auth?.role === 'Collector' || auth?.role === 'Customer'
       ? []
-      : customerModel.listActiveCollectors(),
-    customerModel.listActiveDocumentTypes(),
+      : customerModel.listActiveCollectors(pool, cid),
+    customerModel.listActiveDocumentTypes(pool, cid),
     customerModel.listFutureModulePlaceholders(customer.id),
     getActorCustomerPermissions(auth),
   ]);
@@ -635,7 +648,10 @@ async function buildFullProfileResponse(customer, auth = null) {
 
 async function getCustomerProfile({ customerId, auth }) {
   const parsedId = parsePositiveId(customerId, 'Customer ID');
-  const customer = await customerModel.findCustomerById(parsedId);
+  const cid = normalizeCompanyId(auth?.companyId);
+  const customer = await customerModel.findCustomerById(parsedId, pool, {
+    companyId: cid,
+  });
   if (!customer) {
     throw new AppError('Customer not found.', 404);
   }
@@ -643,12 +659,18 @@ async function getCustomerProfile({ customerId, auth }) {
   return buildFullProfileResponse(customer, auth);
 }
 
-async function getCustomerOwnProfile({ userId }) {
-  const customer = await customerModel.findCustomerByUserId(userId);
+async function getCustomerOwnProfile({ userId, auth = null }) {
+  const cid = normalizeCompanyId(auth?.companyId);
+  const customer = await customerModel.findCustomerByUserId(userId, pool, {
+    companyId: cid,
+  });
   if (!customer) {
     throw new AppError('Customer profile not found.', 404);
   }
-  return buildFullProfileResponse(customer, { role: 'Customer', userId });
+  return buildFullProfileResponse(
+    customer,
+    auth || { role: 'Customer', userId, companyId: customer.companyId }
+  );
 }
 
 function validateKycSubmissionList(rawDocs, activeDocTypes) {
@@ -776,7 +798,11 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
       400
     );
   }
-  const company = await companyModel.findPrimaryCompany();
+  let resolvedCompanyId = normalizeCompanyId(auth?.companyId);
+  if (!resolvedCompanyId) {
+    const company = await companyModel.findPrimaryCompany();
+    resolvedCompanyId = company?.id || null;
+  }
 
   // Admin/staff-created customer accounts get a cryptographically random temporary password
   // with mandatory password change on first login.
@@ -792,7 +818,10 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
   try {
     await conn.beginTransaction();
 
-    const activeDocTypes = await customerModel.listActiveDocumentTypes(conn);
+    const activeDocTypes = await customerModel.listActiveDocumentTypes(
+      conn,
+      resolvedCompanyId
+    );
     const kycSubmissions = validateKycSubmissionList(
       payload?.kycDocuments,
       activeDocTypes
@@ -826,14 +855,15 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
     ) {
       const selectedCollector = await validateActiveCollector(
         payload.assignedCollectorId,
-        conn
+        conn,
+        resolvedCompanyId
       );
       assignedCollectorId = selectedCollector.id;
     }
 
     const userId = await userModel.createUser(
       {
-        companyId: company?.id || null,
+        companyId: resolvedCompanyId,
         fullName: validated.personal.fullName,
         username: resolvedUsername,
         mobileNumber: validated.personal.mobileNumber,
@@ -848,6 +878,7 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
     const createdProfile = await customerModel.createCustomerProfile(
       {
         userId,
+        companyId: resolvedCompanyId,
         personal: { ...validated.personal, username: resolvedUsername },
         address: validated.address,
         additional: validated.additional,
@@ -1006,12 +1037,15 @@ async function updateCustomer({
 }) {
   const parsedId = parsePositiveId(customerId, 'Customer ID');
   const validated = validateCustomerInput(payload, { requireUsername: false });
+  const cid = normalizeCompanyId(auth?.companyId);
 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
 
-    const existing = await customerModel.findCustomerById(parsedId, conn);
+    const existing = await customerModel.findCustomerById(parsedId, conn, {
+      companyId: cid,
+    });
     if (!existing) {
       throw new AppError('Customer not found.', 404);
     }
@@ -1070,7 +1104,7 @@ async function updateCustomer({
       if (Number(nextCollectorId || 0) !== Number(existing.assignedCollectorId || 0)) {
         let nextCollector = null;
         if (nextCollectorId !== null) {
-          nextCollector = await validateActiveCollector(nextCollectorId, conn);
+          nextCollector = await validateActiveCollector(nextCollectorId, conn, cid);
         }
 
         const isUnassign = nextCollectorId === null;
@@ -1157,12 +1191,15 @@ async function updateCustomerStatus({
   }
   const parsedId = parsePositiveId(customerId, 'Customer ID');
   const nextStatus = isActive ? 'Active' : 'Inactive';
+  const cid = normalizeCompanyId(auth?.companyId);
 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
 
-    const existing = await customerModel.findCustomerById(parsedId, conn);
+    const existing = await customerModel.findCustomerById(parsedId, conn, {
+      companyId: cid,
+    });
     if (!existing) {
       throw new AppError('Customer not found.', 404);
     }
@@ -1289,6 +1326,7 @@ async function uploadKycDocument({
   const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
   const docTypeId = parsePositiveId(payload?.documentTypeId, 'Document Type');
   const submitForVerification = payload?.submitForVerification !== false;
+  const cid = normalizeCompanyId(auth?.companyId);
 
   const conn = await pool.getConnection();
   const writtenPaths = [];
@@ -1296,7 +1334,9 @@ async function uploadKycDocument({
   try {
     await conn.beginTransaction();
 
-    const customer = await customerModel.findCustomerById(parsedCustomerId, conn);
+    const customer = await customerModel.findCustomerById(parsedCustomerId, conn, {
+      companyId: cid,
+    });
     if (!customer) {
       throw new AppError('Customer not found.', 404);
     }
@@ -1309,7 +1349,11 @@ async function uploadKycDocument({
       );
     }
 
-    const docType = await customerModel.findDocumentTypeById(docTypeId, conn);
+    const docType = await customerModel.findDocumentTypeById(
+      docTypeId,
+      conn,
+      customer.companyId
+    );
     if (!docType || !docType.is_active) {
       throw new AppError(
         'Selected Document Type does not exist or is inactive in Master Data.',
@@ -1433,6 +1477,7 @@ async function replaceKycDocument({
   const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
   const parsedDocId = parsePositiveId(docId, 'Document ID');
   const submitForVerification = payload?.submitForVerification !== false;
+  const cid = normalizeCompanyId(auth?.companyId);
 
   const conn = await pool.getConnection();
   const writtenPaths = [];
@@ -1440,7 +1485,9 @@ async function replaceKycDocument({
   try {
     await conn.beginTransaction();
 
-    const customer = await customerModel.findCustomerById(parsedCustomerId, conn);
+    const customer = await customerModel.findCustomerById(parsedCustomerId, conn, {
+      companyId: cid,
+    });
     if (!customer) {
       throw new AppError('Customer not found.', 404);
     }
@@ -1580,12 +1627,15 @@ async function submitKycForVerification({
   userAgent,
 }) {
   const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
+  const cid = normalizeCompanyId(auth?.companyId);
 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
 
-    const customer = await customerModel.findCustomerById(parsedCustomerId, conn);
+    const customer = await customerModel.findCustomerById(parsedCustomerId, conn, {
+      companyId: cid,
+    });
     if (!customer) {
       throw new AppError('Customer not found.', 404);
     }
@@ -1596,7 +1646,7 @@ async function submitKycForVerification({
     }
 
     const [activeDocTypes, existingDocs] = await Promise.all([
-      customerModel.listActiveDocumentTypes(conn),
+      customerModel.listActiveDocumentTypes(conn, customer.companyId),
       customerModel.listKycDocuments(parsedCustomerId, {}, conn),
     ]);
 
@@ -1694,8 +1744,11 @@ async function getKycDocumentBinary({
 }) {
   const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
   const parsedDocId = parsePositiveId(docId, 'Document ID');
+  const cid = normalizeCompanyId(auth?.companyId);
 
-  const customer = await customerModel.findCustomerById(parsedCustomerId);
+  const customer = await customerModel.findCustomerById(parsedCustomerId, pool, {
+    companyId: cid,
+  });
   if (!customer) {
     throw new AppError('Customer not found.', 404);
   }
@@ -1759,12 +1812,15 @@ async function reviewKycDocument({
   }
 
   const nextDocStatus = action === 'verify' ? 'Verified' : 'Rejected';
+  const cid = normalizeCompanyId(auth?.companyId);
 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
 
-    const customer = await customerModel.findCustomerById(parsedCustomerId, conn);
+    const customer = await customerModel.findCustomerById(parsedCustomerId, conn, {
+      companyId: cid,
+    });
     if (!customer) {
       throw new AppError('Customer not found.', 404);
     }
@@ -1873,11 +1929,14 @@ async function assignCollector({
     trimOptional(reason, 255) ||
     (isUnassign ? 'Collector assignment removed' : 'Collector assignment updated');
 
+  const cid = normalizeCompanyId(auth?.companyId);
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
 
-    const customer = await customerModel.findCustomerById(parsedCustomerId, conn);
+    const customer = await customerModel.findCustomerById(parsedCustomerId, conn, {
+      companyId: cid,
+    });
     if (!customer) {
       throw new AppError('Customer not found.', 404);
     }
@@ -1914,7 +1973,7 @@ async function assignCollector({
         );
       }
     } else {
-      const collector = await validateActiveCollector(parsedCollectorId, conn);
+      const collector = await validateActiveCollector(parsedCollectorId, conn, cid);
       const isReassignment = Boolean(customer.assignedCollectorId);
 
       await customerModel.assignCollectorToCustomer(
@@ -1964,11 +2023,13 @@ async function assignCollector({
 async function issueCustomerLoginCredentials({
   customerId,
   actorUserId,
+  auth = null,
   ipAddress,
   userAgent,
   onlyIfMissing = false,
 }) {
   const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
+  const cid = auth ? normalizeCompanyId(auth.companyId) : undefined;
 
   const conn = await pool.getConnection();
   try {
@@ -1976,7 +2037,8 @@ async function issueCustomerLoginCredentials({
 
     const existing = await customerModel.findCustomerForCredentialLock(
       parsedCustomerId,
-      conn
+      conn,
+      cid
     );
     if (!existing) {
       throw new AppError('Customer not found.', 404);
@@ -2124,15 +2186,18 @@ async function getCustomerPendingCredentials({ customerId, auth }) {
   }
 
   const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
+  const cid = normalizeCompanyId(auth?.companyId);
   const row = await customerModel.findPendingCredentialByCustomerId(
-    parsedCustomerId
+    parsedCustomerId,
+    pool,
+    cid
   );
   if (!row) {
     throw new AppError('Customer not found.', 404);
   }
 
   const [customer, actorPermissions] = await Promise.all([
-    customerModel.findCustomerById(parsedCustomerId),
+    customerModel.findCustomerById(parsedCustomerId, pool, { companyId: cid }),
     getActorCustomerPermissions(auth),
   ]);
 

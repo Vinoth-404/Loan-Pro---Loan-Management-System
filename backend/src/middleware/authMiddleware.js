@@ -1,3 +1,4 @@
+const companyModel = require('../models/companyModel');
 const userModel = require('../models/userModel');
 const { verifyAccessToken } = require('../utils/tokens');
 const { AppError } = require('../utils/validation');
@@ -45,6 +46,21 @@ async function authenticate(req, _res, next) {
       return next(new AppError('Invalid or expired access token.', 401));
     }
 
+    let resolvedCompanyId = user.company_id ? Number(user.company_id) : null;
+    if (!resolvedCompanyId) {
+      const companies = await companyModel.listCompanies();
+      if (companies.length === 1) {
+        resolvedCompanyId = Number(companies[0].id);
+      } else if (companies.length > 1) {
+        return next(
+          new AppError(
+            'Account is not assigned to a company workspace.',
+            403
+          )
+        );
+      }
+    }
+
     if (Boolean(user.force_password_change)) {
       const isAllowedAuthFlow =
         req.baseUrl === '/api/auth' &&
@@ -63,7 +79,7 @@ async function authenticate(req, _res, next) {
       userId: user.id,
       role: user.role,
       status: user.status,
-      companyId: user.company_id || null,
+      companyId: resolvedCompanyId,
       forcePasswordChange: Boolean(user.force_password_change),
     };
     return next();

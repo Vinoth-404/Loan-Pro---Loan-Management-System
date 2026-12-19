@@ -1,5 +1,6 @@
 const { pool } = require('../config/db');
 const { decryptDocumentNumber } = require('../utils/kycCrypto');
+const { buildCompanyWhereClause, normalizeCompanyId } = require('../utils/tenantScope');
 const systemSettingsModel = require('./systemSettingsModel');
 
 function formatDateOnly(val) {
@@ -51,6 +52,7 @@ function mapLoanSummaryRow(row) {
   const balances = computeLoanBalances(row);
   return {
     id: row.id,
+    companyId: row.company_id || null,
     loanCode: row.loan_code,
     customerId: row.customer_id,
     customerCode: row.customer_code,
@@ -193,11 +195,18 @@ async function listLoans(
     limit = 15,
     collectorUserId = null,
     customerIdFilter = null,
+    companyId = undefined,
   },
   conn = pool
 ) {
   const conditions = [];
   const params = [];
+
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('l.company_id', companyId);
+    conditions.push(scope.clause);
+    params.push(...scope.params);
+  }
 
   if (collectorUserId) {
     conditions.push('l.assigned_collector_id = ?');
@@ -275,13 +284,20 @@ async function listLoans(
 
 async function findLoanById(
   loanId,
-  { forUpdate = false, includeDecryptedGuarantor = false } = {},
+  { forUpdate = false, includeDecryptedGuarantor = false, companyId = undefined } = {},
   conn = pool
 ) {
   const lockSql = forUpdate ? ' FOR UPDATE' : '';
+  const params = [loanId];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('l.company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [rows] = await conn.query(
-    `${LOAN_SELECT_SQL} WHERE l.id = ? LIMIT 1${lockSql}`,
-    [loanId]
+    `${LOAN_SELECT_SQL} WHERE l.id = ?${companyClause} LIMIT 1${lockSql}`,
+    params
   );
   if (rows.length === 0) return null;
 
@@ -465,11 +481,17 @@ async function findLoanById(
 }
 
 async function searchCustomersForLoan(
-  { search = '', limit = 20, collectorUserId = null },
+  { search = '', limit = 20, collectorUserId = null, companyId = undefined },
   conn = pool
 ) {
   const conditions = [`u.status = 'Active'`];
   const params = [];
+
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('c.company_id', companyId);
+    conditions.push(scope.clause);
+    params.push(...scope.params);
+  }
 
   if (collectorUserId) {
     conditions.push(
@@ -512,7 +534,16 @@ async function searchCustomersForLoan(
   }));
 }
 
-async function getLoanMetadata(conn = pool) {
+async function getLoanMetadata(conn = pool, companyId = undefined) {
+  const masterScope =
+    companyId !== undefined
+      ? buildCompanyWhereClause('company_id', companyId)
+      : { clause: '1=1', params: [] };
+  const userScope =
+    companyId !== undefined
+      ? buildCompanyWhereClause('company_id', companyId)
+      : { clause: '1=1', params: [] };
+
   const [
     [loanTypes],
     [interestTypes],
@@ -525,40 +556,49 @@ async function getLoanMetadata(conn = pool) {
     conn.query(
       `SELECT id, name, code, default_interest_type_id, default_repayment_frequency_id
        FROM master_loan_types
-       WHERE is_active = 1
-       ORDER BY name ASC`
+       WHERE is_active = 1 AND ${masterScope.clause}
+       ORDER BY name ASC`,
+      masterScope.params
     ),
     conn.query(
       `SELECT id, name, code
        FROM master_interest_types
-       WHERE is_active = 1
-       ORDER BY id ASC`
+       WHERE is_active = 1 AND ${masterScope.clause}
+       ORDER BY id ASC`,
+      masterScope.params
     ),
     conn.query(
       `SELECT id, name, code, interval_days
        FROM master_repayment_frequencies
-       WHERE is_active = 1
-       ORDER BY COALESCE(interval_days, 999) ASC, id ASC`
+       WHERE is_active = 1 AND ${masterScope.clause}
+       ORDER BY COALESCE(interval_days, 999) ASC, id ASC`,
+      masterScope.params
     ),
     conn.query(
       `SELECT id, name, code
        FROM master_payment_methods
-       WHERE is_active = 1
-       ORDER BY id ASC`
+       WHERE is_active = 1 AND ${masterScope.clause}
+       ORDER BY id ASC`,
+      masterScope.params
     ),
     conn.query(
       `SELECT id, name, code, is_mandatory
        FROM master_document_types
-       WHERE is_active = 1
-       ORDER BY name ASC`
+       WHERE is_active = 1 AND ${masterScope.clause}
+       ORDER BY name ASC`,
+      masterScope.params
     ),
     conn.query(
       `SELECT id, full_name, username, mobile_number
        FROM users
-       WHERE role = 'Collector' AND status = 'Active'
-       ORDER BY full_name ASC`
+       WHERE role = 'Collector' AND status = 'Active' AND ${userScope.clause}
+       ORDER BY full_name ASC`,
+      userScope.params
     ),
-    systemSettingsModel.getLoanConfiguration(conn),
+    systemSettingsModel.getLoanConfiguration(
+      conn,
+      companyId !== undefined ? normalizeCompanyId(companyId) : null
+    ),
   ]);
 
   return {
@@ -605,7 +645,7 @@ async function createLoanRecord(data, conn) {
   const tempCode = `TMP_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
   const [result] = await conn.query(
     `INSERT INTO loans (
-      loan_code, customer_id, loan_type_id, interest_type_id, repayment_frequency_id,
+      loan_code, customer_id, company_id, loan_type_id, interest_type_id, repayment_frequency_id,
       assigned_collector_id, preferred_disbursement_method_id,
       principal_amount, interest_calculation_type, interest_rate, interest_rate_period,
       repayment_frequency_code, loan_tenure, number_of_installments,
@@ -615,10 +655,11 @@ async function createLoanRecord(data, conn) {
       total_interest, total_payable, installment_amount,
       total_paid, outstanding_amount, overdue_amount, penalty_amount,
       status, remarks, submitted_by, submitted_at, created_by, updated_by
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, 0.00, 0.00, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, 0.00, 0.00, ?, ?, ?, ?, ?, ?)`,
     [
       tempCode,
       data.customerId,
+      normalizeCompanyId(data.companyId),
       data.loanTypeId,
       data.interestTypeId,
       data.repaymentFrequencyId,

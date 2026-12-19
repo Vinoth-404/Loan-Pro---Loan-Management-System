@@ -19,10 +19,12 @@ export async function login({ identifier, password, rememberMe = false }) {
   return data
 }
 
-export async function registerCustomerAccount(payload) {
+export async function registerCompanyAccount(payload) {
   const { data } = await api.post('/auth/register', payload)
   return data
 }
+
+export const registerCustomerAccount = registerCompanyAccount
 
 export function refreshSession() {
   return performTokenRefresh()

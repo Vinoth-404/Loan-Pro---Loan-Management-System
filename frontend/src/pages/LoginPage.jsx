@@ -217,7 +217,7 @@ export default function LoginPage() {
 
         <div className="border-t border-[#E5E7EB] pt-4">
           <p className="mb-2.5 text-center text-xs text-[#6B7280]">
-            New customer?
+            Register a new company?
           </p>
           <Link
             to="/register"

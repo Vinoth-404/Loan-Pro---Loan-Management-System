@@ -20,6 +20,7 @@ const {
   normalizeIndianMobile,
   validateStrongPassword,
 } = require('../utils/validation');
+const { normalizeCompanyId } = require('../utils/tenantScope');
 
 const BCRYPT_SALT_ROUNDS = 12;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -175,10 +176,13 @@ async function getSchemaMetadata(conn) {
   return { tableNames, columnsByTable };
 }
 
-async function getRuntimePreferences() {
+async function getRuntimePreferences(auth = null) {
+  const companyId = normalizeCompanyId(auth?.companyId);
   const [company, businessSettings] = await Promise.all([
-    companyModel.findPrimaryCompany(),
-    systemSettingsModel.getBusinessSettings(),
+    companyId
+      ? companyModel.findCompanyById(companyId)
+      : companyModel.findPrimaryCompany(),
+    systemSettingsModel.getBusinessSettings(pool, companyId),
   ]);
 
   return {
@@ -191,15 +195,23 @@ async function getRuntimePreferences() {
 }
 
 async function getAdminSettings(auth = null) {
+  const companyId = normalizeCompanyId(auth?.companyId);
   const [company, businessSettings] = await Promise.all([
-    companyModel.findPrimaryCompany(),
-    systemSettingsModel.getBusinessSettings(),
+    companyId
+      ? companyModel.findCompanyById(companyId)
+      : companyModel.findPrimaryCompany(),
+    systemSettingsModel.getBusinessSettings(pool, companyId),
   ]);
 
   const canEdit =
     !auth ||
     auth.role === 'Admin' ||
-    (await rolePermissionModel.hasRolePermission(auth.role, 'settings.edit'));
+    (await rolePermissionModel.hasRolePermission(
+      auth.role,
+      'settings.edit',
+      pool,
+      companyId
+    ));
 
   return {
     companyProfile: formatCompanyProfile(company),
@@ -218,7 +230,8 @@ async function getAdminSettings(auth = null) {
   };
 }
 
-async function updateCompanyProfile(payload) {
+async function updateCompanyProfile(payload, auth = null) {
+  const companyId = normalizeCompanyId(auth?.companyId);
   const companyName = String(payload?.companyName || '').trim();
   const address = String(payload?.address || '').trim();
   const mobileNumber = normalizeIndianMobile(payload?.mobileNumber);
@@ -251,12 +264,19 @@ async function updateCompanyProfile(payload) {
     email = rawEmail;
   }
 
-  const updated = await companyModel.updatePrimaryCompany({
-    companyName,
-    address,
-    mobileNumber,
-    email,
-  });
+  const updated = companyId
+    ? await companyModel.updateCompanyById(companyId, {
+        companyName,
+        address,
+        mobileNumber,
+        email,
+      })
+    : await companyModel.updatePrimaryCompany({
+        companyName,
+        address,
+        mobileNumber,
+        email,
+      });
 
   if (!updated) {
     throw new AppError('Company profile record was not found.', 404);
@@ -265,7 +285,8 @@ async function updateCompanyProfile(payload) {
   return formatCompanyProfile(updated);
 }
 
-async function updateBusinessSettings(payload) {
+async function updateBusinessSettings(payload, auth = null) {
+  const companyId = normalizeCompanyId(auth?.companyId);
   const currency = String(payload?.currency || '').trim().toUpperCase();
   const dateFormat = String(payload?.dateFormat || '').trim();
   const financialYear = String(payload?.financialYear || '').trim();
@@ -289,11 +310,15 @@ async function updateBusinessSettings(payload) {
     );
   }
 
-  return systemSettingsModel.updateBusinessSettings({
-    currency,
-    dateFormat,
-    financialYear,
-  });
+  return systemSettingsModel.updateBusinessSettings(
+    {
+      currency,
+      dateFormat,
+      financialYear,
+    },
+    pool,
+    companyId
+  );
 }
 
 async function changeOwnPassword({
@@ -404,13 +429,185 @@ async function changeOwnPassword({
   };
 }
 
-async function createDatabaseBackup({ actorUsername = '' } = {}) {
+function buildScopedTableQuery(tableName, companyId) {
+  if (!companyId) {
+    return { sql: 'SELECT * FROM ??', params: [tableName] };
+  }
+  const directCompanyTables = new Set([
+    'company_settings',
+    'company_role_permissions',
+    'users',
+    'customers',
+    'loans',
+    'loan_disbursements',
+    'collections',
+    'financial_accounts',
+    'account_transactions',
+    'account_audit_logs',
+    'security_audit_logs',
+    'master_interest_types',
+    'master_repayment_frequencies',
+    'master_loan_types',
+    'master_payment_methods',
+    'master_document_types',
+    'master_expense_categories',
+  ]);
+  if (tableName === 'companies') {
+    return { sql: 'SELECT * FROM ?? WHERE id = ?', params: [tableName, companyId] };
+  }
+  if (directCompanyTables.has(tableName)) {
+    return {
+      sql: 'SELECT * FROM ?? WHERE company_id = ?',
+      params: [tableName, companyId],
+    };
+  }
+  if (tableName === 'roles') {
+    return {
+      sql: 'SELECT * FROM ?? WHERE is_system = 1 OR company_id = ?',
+      params: [tableName, companyId],
+    };
+  }
+  if (tableName === 'refresh_tokens') {
+    return {
+      sql: 'SELECT t.* FROM ?? t INNER JOIN users u ON t.user_id = u.id WHERE u.company_id = ?',
+      params: [tableName, companyId],
+    };
+  }
+  if (
+    [
+      'customer_pending_credentials',
+      'customer_kyc_documents',
+      'customer_kyc_history',
+      'customer_collector_assignments',
+      'customer_audit_logs',
+      'aadhaar_kyc_verifications',
+    ].includes(tableName)
+  ) {
+    return {
+      sql: 'SELECT t.* FROM ?? t INNER JOIN customers c ON t.customer_id = c.id WHERE c.company_id = ?',
+      params: [tableName, companyId],
+    };
+  }
+  if (
+    [
+      'loan_repayment_schedules',
+      'loan_guarantors',
+      'loan_collaterals',
+      'loan_audit_logs',
+    ].includes(tableName)
+  ) {
+    return {
+      sql: 'SELECT t.* FROM ?? t INNER JOIN loans l ON t.loan_id = l.id WHERE l.company_id = ?',
+      params: [tableName, companyId],
+    };
+  }
+  if (tableName === 'system_settings') {
+    return {
+      sql: `SELECT * FROM ?? WHERE setting_key = ?`,
+      params: [tableName, systemSettingsModel.INITIALIZED_SETTING_KEY],
+    };
+  }
+  return { sql: 'SELECT * FROM ??', params: [tableName] };
+}
+
+async function deleteScopedCompanyRows(conn, schemaTables, companyId) {
+  const schemaSet = new Set(schemaTables);
+  const childByCustomer = [
+    'customer_pending_credentials',
+    'customer_kyc_history',
+    'customer_kyc_documents',
+    'customer_collector_assignments',
+    'customer_audit_logs',
+    'aadhaar_kyc_verifications',
+  ];
+  const childByLoan = [
+    'loan_audit_logs',
+    'loan_disbursements',
+    'loan_collaterals',
+    'loan_guarantors',
+    'loan_repayment_schedules',
+  ];
+  if (schemaSet.has('account_audit_logs')) {
+    await conn.query('DELETE FROM account_audit_logs WHERE company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('account_transactions')) {
+    await conn.query('DELETE FROM account_transactions WHERE company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('financial_accounts')) {
+    await conn.query('DELETE FROM financial_accounts WHERE company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('collections')) {
+    await conn.query('DELETE FROM collections WHERE company_id = ?', [companyId]);
+  }
+  for (const t of childByLoan) {
+    if (schemaSet.has(t)) {
+      await conn.query(
+        'DELETE t FROM ?? t INNER JOIN loans l ON t.loan_id = l.id WHERE l.company_id = ?',
+        [t, companyId]
+      );
+    }
+  }
+  if (schemaSet.has('loans')) {
+    await conn.query('DELETE FROM loans WHERE company_id = ?', [companyId]);
+  }
+  for (const t of childByCustomer) {
+    if (schemaSet.has(t)) {
+      await conn.query(
+        'DELETE t FROM ?? t INNER JOIN customers c ON t.customer_id = c.id WHERE c.company_id = ?',
+        [t, companyId]
+      );
+    }
+  }
+  if (schemaSet.has('customers')) {
+    await conn.query('DELETE FROM customers WHERE company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('refresh_tokens')) {
+    await conn.query(
+      'DELETE t FROM refresh_tokens t INNER JOIN users u ON t.user_id = u.id WHERE u.company_id = ?',
+      [companyId]
+    );
+  }
+  if (schemaSet.has('security_audit_logs')) {
+    await conn.query('DELETE FROM security_audit_logs WHERE company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('company_role_permissions')) {
+    await conn.query('DELETE FROM company_role_permissions WHERE company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('company_settings')) {
+    await conn.query('DELETE FROM company_settings WHERE company_id = ?', [companyId]);
+  }
+  for (const t of [
+    'master_loan_types',
+    'master_document_types',
+    'master_expense_categories',
+    'master_interest_types',
+    'master_repayment_frequencies',
+    'master_payment_methods',
+  ]) {
+    if (schemaSet.has(t)) {
+      await conn.query('DELETE FROM ?? WHERE company_id = ?', [t, companyId]);
+    }
+  }
+  if (schemaSet.has('users')) {
+    await conn.query('DELETE FROM users WHERE company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('roles')) {
+    await conn.query('DELETE FROM roles WHERE is_system = 0 AND company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('companies')) {
+    await conn.query('DELETE FROM companies WHERE id = ?', [companyId]);
+  }
+}
+
+async function createDatabaseBackup({ actorUsername = '', companyId = null } = {}) {
+  const scopedCompanyId = normalizeCompanyId(companyId);
   const { tableNames, columnsByTable } = await getSchemaMetadata(pool);
   const tables = {};
   let totalRows = 0;
 
   for (const tableName of tableNames) {
-    const [rows] = await pool.query('SELECT * FROM ??', [tableName]);
+    const querySpec = buildScopedTableQuery(tableName, scopedCompanyId);
+    const [rows] = await pool.query(querySpec.sql, querySpec.params);
     const colTypes = columnsByTable.get(tableName) || new Map();
     tables[tableName] = rows.map((row) => {
       const serialized = {};
@@ -429,6 +626,7 @@ async function createDatabaseBackup({ actorUsername = '' } = {}) {
   const payload = {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
+    companyId: scopedCompanyId,
     createdAt: now.toISOString(),
     createdBy: actorUsername || 'Admin',
     tableCount: tableNames.length,
@@ -450,7 +648,8 @@ async function createDatabaseBackup({ actorUsername = '' } = {}) {
   };
 }
 
-async function restoreDatabaseBackup({ backupInput, confirmRestore }) {
+async function restoreDatabaseBackup({ backupInput, confirmRestore, companyId = null }) {
+  const scopedCompanyId = normalizeCompanyId(companyId);
   if (confirmRestore !== true) {
     throw new AppError(
       'Explicit confirmation is required before replacing database records.',
@@ -490,6 +689,27 @@ async function restoreDatabaseBackup({ backupInput, confirmRestore }) {
       'Backup integrity check failed. File may be corrupted or modified.',
       400
     );
+  }
+
+  if (scopedCompanyId) {
+    if (
+      parsed.companyId &&
+      Number(parsed.companyId) !== Number(scopedCompanyId)
+    ) {
+      throw new AppError(
+        'Backup file belongs to a different company and cannot be restored here.',
+        403
+      );
+    }
+    const invalidCompanyRow = (parsed.tables.companies || []).some(
+      (c) => Number(c?.id) !== Number(scopedCompanyId)
+    );
+    if (invalidCompanyRow) {
+      throw new AppError(
+        'Backup contains records from another company and cannot be restored here.',
+        403
+      );
+    }
   }
 
   const { tableNames: schemaTables, columnsByTable } =
@@ -570,32 +790,53 @@ async function restoreDatabaseBackup({ backupInput, confirmRestore }) {
   const conn = await pool.getConnection();
   let tablesRestored = 0;
   let totalRowsRestored = 0;
+  const globalMetadataTables = new Set([
+    'system_settings',
+    'permissions',
+    'role_permissions',
+  ]);
 
   try {
     await conn.beginTransaction();
     await conn.query('SET FOREIGN_KEY_CHECKS = 0');
 
-    // Clear existing rows with transactional DELETE (never TRUNCATE, which commits implicitly)
-    for (const tableName of schemaTables) {
-      await conn.query('DELETE FROM ??', [tableName]);
+    if (scopedCompanyId) {
+      await deleteScopedCompanyRows(conn, schemaTables, scopedCompanyId);
+    } else {
+      for (const tableName of schemaTables) {
+        await conn.query('DELETE FROM ??', [tableName]);
+      }
     }
 
     for (const tableName of backupTableNames) {
       const rows = parsed.tables[tableName];
+      if (scopedCompanyId && globalMetadataTables.has(tableName)) {
+        tablesRestored += 1;
+        continue;
+      }
       if (rows.length === 0) {
+        tablesRestored += 1;
+        continue;
+      }
+
+      const effectiveRows =
+        scopedCompanyId && tableName === 'roles'
+          ? rows.filter((r) => Number(r.company_id) === scopedCompanyId)
+          : rows;
+      if (effectiveRows.length === 0) {
         tablesRestored += 1;
         continue;
       }
 
       const colTypes = columnsByTable.get(tableName) || new Map();
       const columns = Array.from(colTypes.keys()).filter((c) =>
-        Object.prototype.hasOwnProperty.call(rows[0], c)
+        Object.prototype.hasOwnProperty.call(effectiveRows[0], c)
       );
       if (columns.length === 0) continue;
 
       const chunkSize = 200;
-      for (let i = 0; i < rows.length; i += chunkSize) {
-        const chunk = rows.slice(i, i + chunkSize);
+      for (let i = 0; i < effectiveRows.length; i += chunkSize) {
+        const chunk = effectiveRows.slice(i, i + chunkSize);
         const valuesMatrix = chunk.map((row) =>
           columns.map((colName) =>
             deserializeBackupValue(row[colName], colTypes.get(colName) || '')
@@ -609,7 +850,7 @@ async function restoreDatabaseBackup({ backupInput, confirmRestore }) {
       }
 
       tablesRestored += 1;
-      totalRowsRestored += rows.length;
+      totalRowsRestored += effectiveRows.length;
     }
 
     await conn.commit();

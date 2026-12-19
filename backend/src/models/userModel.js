@@ -115,11 +115,19 @@ async function updateLastLogin(userId, conn = pool) {
   ]);
 }
 
-async function listUsers(conn = pool) {
+async function listUsers(conn = pool, companyId = null) {
+  const params = [];
+  let whereSql = '';
+  if (companyId) {
+    whereSql = 'WHERE company_id = ?';
+    params.push(Number(companyId));
+  }
   const [rows] = await conn.query(
     `SELECT id, company_id, full_name, username, mobile_number, role, status, created_at
      FROM users
-     ORDER BY id ASC`
+     ${whereSql}
+     ORDER BY id ASC`,
+    params
   );
   return rows.map((row) => ({
     id: row.id,
@@ -133,9 +141,16 @@ async function listUsers(conn = pool) {
   }));
 }
 
-async function countActiveAdmins(conn = pool) {
+async function countActiveAdmins(conn = pool, companyId = null) {
+  const params = [];
+  let whereSql = `role = 'Admin' AND status = 'Active'`;
+  if (companyId) {
+    whereSql += ' AND company_id = ?';
+    params.push(Number(companyId));
+  }
   const [[row]] = await conn.query(
-    `SELECT COUNT(*) AS cnt FROM users WHERE role = 'Admin' AND status = 'Active'`
+    `SELECT COUNT(*) AS cnt FROM users WHERE ${whereSql}`,
+    params
   );
   return Number(row?.cnt || 0);
 }

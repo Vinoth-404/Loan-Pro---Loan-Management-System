@@ -1,4 +1,5 @@
 const { pool } = require('../config/db');
+const { buildCompanyWhereClause, normalizeCompanyId } = require('../utils/tenantScope');
 
 const BCRYPT_HASH_REGEX = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
 
@@ -41,15 +42,21 @@ function mapStaffRow(row) {
   };
 }
 
-async function listStaffRoles(conn = pool) {
+async function listStaffRoles(conn = pool, companyId = null) {
+  const cid = normalizeCompanyId(companyId);
+  const roleScope =
+    cid === null ? '1=1' : '(is_system = 1 OR company_id = ?)';
+  const params = cid === null ? [] : [cid];
+
   const [rows] = await conn.query(
     `SELECT role_name, role_code, is_system, is_configurable, is_active
      FROM roles
-     WHERE role_name <> 'Customer'
+     WHERE role_name <> 'Customer' AND ${roleScope}
      ORDER BY
        CASE WHEN is_system = 1 THEN 0 ELSE 1 END ASC,
        FIELD(role_name, 'Admin', 'Manager', 'Collector'),
-       role_name ASC`
+       role_name ASC`,
+    params
   );
 
   return rows.map((row) => ({
@@ -63,15 +70,16 @@ async function listStaffRoles(conn = pool) {
 }
 
 async function listStaff(
-  { search = '', role = 'all', status = 'all', page = 1, limit = 15 },
+  { search = '', role = 'all', status = 'all', page = 1, limit = 15, companyId = null },
   conn = pool
 ) {
   const safeLimit = Math.min(Math.max(Number(limit) || 15, 1), 100);
   const safePage = Math.max(Number(page) || 1, 1);
   const offset = (safePage - 1) * safeLimit;
 
-  const whereParts = ["u.role <> 'Customer'"];
-  const params = [];
+  const companyScope = buildCompanyWhereClause('u.company_id', companyId);
+  const whereParts = ["u.role <> 'Customer'", companyScope.clause];
+  const params = [...companyScope.params];
 
   const trimmedSearch = String(search || '').trim();
   if (trimmedSearch) {
@@ -136,8 +144,15 @@ async function listStaff(
   };
 }
 
-async function findStaffById(id, conn = pool, { forUpdate = false } = {}) {
+async function findStaffById(id, conn = pool, { forUpdate = false, companyId = undefined } = {}) {
   const lockClause = forUpdate ? ' FOR UPDATE' : '';
+  const params = [id];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [rows] = await conn.query(
     `SELECT
        id,
@@ -156,9 +171,9 @@ async function findStaffById(id, conn = pool, { forUpdate = false } = {}) {
        created_at,
        updated_at
      FROM users
-     WHERE id = ? AND role <> 'Customer'
+     WHERE id = ? AND role <> 'Customer'${companyClause}
      LIMIT 1${lockClause}`,
-    [id]
+    params
   );
   return rows[0] ? mapStaffRow(rows[0]) : null;
 }

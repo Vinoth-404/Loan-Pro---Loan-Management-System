@@ -129,14 +129,17 @@ test.before(async () => {
   });
   assert.equal(initRes.status, 201);
 
+  const initBody = await initRes.json();
+  const primaryCompanyId = initBody.company.id;
+
   const hash = await bcrypt.hash('Strong@123', 10);
   await dbConn.query(
-    `INSERT INTO users (full_name, username, mobile_number, password_hash, role, status)
+    `INSERT INTO users (company_id, full_name, username, mobile_number, password_hash, role, status)
      VALUES
-       ('RBAC Manager', 'rbac_manager', '9876500002', ?, 'Manager', 'Active'),
-       ('RBAC Collector', 'rbac_collector', '9876500003', ?, 'Collector', 'Active'),
-       ('RBAC Customer', 'rbac_customer', '9876500004', ?, 'Customer', 'Active')`,
-    [hash, hash, hash]
+       (?, 'RBAC Manager', 'rbac_manager', '9876500002', ?, 'Manager', 'Active'),
+       (?, 'RBAC Collector', 'rbac_collector', '9876500003', ?, 'Collector', 'Active'),
+       (?, 'RBAC Customer', 'rbac_customer', '9876500004', ?, 'Customer', 'Active')`,
+    [primaryCompanyId, hash, primaryCompanyId, hash, primaryCompanyId, hash]
   );
 
   adminToken = await loginAs('rbac_admin');
@@ -694,11 +697,12 @@ test('9. Custom roles support auto-generated codes, zero default permissions, ed
 
 test('10. Custom role permissions enforce middleware, support user-role assignment, and block deactivation/deletion when users are assigned', async () => {
   // Create a staff user assigned to Manager first, then assign Senior Auditor
+  const [[compRow]] = await dbConn.query('SELECT id FROM companies ORDER BY id ASC LIMIT 1');
   const staffHash = await bcrypt.hash('Strong@123', 10);
   const [insertRes] = await dbConn.query(
-    `INSERT INTO users (full_name, username, mobile_number, password_hash, role, status)
-     VALUES ('Auditor Staff', 'auditor_staff', '9876500099', ?, 'Manager', 'Active')`,
-    [staffHash]
+    `INSERT INTO users (company_id, full_name, username, mobile_number, password_hash, role, status)
+     VALUES (?, 'Auditor Staff', 'auditor_staff', '9876500099', ?, 'Manager', 'Active')`,
+    [compRow.id, staffHash]
   );
   const staffUserId = insertRes.insertId;
 

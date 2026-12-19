@@ -37,9 +37,20 @@ const SCHEMA_STATEMENTS = [
     PRIMARY KEY (id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  `CREATE TABLE IF NOT EXISTS company_settings (
+    company_id BIGINT UNSIGNED NOT NULL,
+    setting_key VARCHAR(100) NOT NULL,
+    setting_value VARCHAR(255) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (company_id, setting_key),
+    CONSTRAINT fk_company_settings_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS roles (
     role_name VARCHAR(80) NOT NULL,
     role_code VARCHAR(80) NOT NULL,
+    company_id BIGINT UNSIGNED NULL,
     description VARCHAR(255) NOT NULL DEFAULT '',
     is_system TINYINT(1) NOT NULL DEFAULT 0,
     is_configurable TINYINT(1) NOT NULL DEFAULT 1,
@@ -48,7 +59,9 @@ const SCHEMA_STATEMENTS = [
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (role_name),
     UNIQUE KEY uq_roles_code (role_code),
-    KEY idx_roles_system_active (is_system, is_active)
+    KEY idx_roles_company_id (company_id),
+    KEY idx_roles_system_active (is_system, is_active),
+    CONSTRAINT fk_roles_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
   `CREATE TABLE IF NOT EXISTS users (
@@ -104,6 +117,7 @@ const SCHEMA_STATEMENTS = [
 
   `CREATE TABLE IF NOT EXISTS master_interest_types (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NULL,
     name VARCHAR(100) NOT NULL,
     code VARCHAR(50) NOT NULL,
     description VARCHAR(255) NULL,
@@ -113,15 +127,18 @@ const SCHEMA_STATEMENTS = [
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_master_interest_types_name (name),
-    UNIQUE KEY uq_master_interest_types_code (code),
+    UNIQUE KEY uq_master_interest_types_company_name (company_id, name),
+    UNIQUE KEY uq_master_interest_types_company_code (company_id, code),
+    KEY idx_master_interest_types_company (company_id),
     KEY idx_master_interest_types_active_name (is_active, name),
+    CONSTRAINT fk_master_interest_types_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE SET NULL,
     CONSTRAINT fk_interest_types_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT fk_interest_types_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
   `CREATE TABLE IF NOT EXISTS master_repayment_frequencies (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NULL,
     name VARCHAR(100) NOT NULL,
     code VARCHAR(50) NOT NULL,
     interval_days INT UNSIGNED NULL,
@@ -132,15 +149,18 @@ const SCHEMA_STATEMENTS = [
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_master_repayment_frequencies_name (name),
-    UNIQUE KEY uq_master_repayment_frequencies_code (code),
+    UNIQUE KEY uq_master_repayment_frequencies_company_name (company_id, name),
+    UNIQUE KEY uq_master_repayment_frequencies_company_code (company_id, code),
+    KEY idx_master_repayment_frequencies_company (company_id),
     KEY idx_master_repayment_frequencies_active_name (is_active, name),
+    CONSTRAINT fk_master_repayment_frequencies_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE SET NULL,
     CONSTRAINT fk_repayment_freq_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT fk_repayment_freq_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
   `CREATE TABLE IF NOT EXISTS master_loan_types (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NULL,
     name VARCHAR(100) NOT NULL,
     code VARCHAR(50) NOT NULL,
     default_interest_type_id BIGINT UNSIGNED NULL,
@@ -152,11 +172,13 @@ const SCHEMA_STATEMENTS = [
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_master_loan_types_name (name),
-    UNIQUE KEY uq_master_loan_types_code (code),
+    UNIQUE KEY uq_master_loan_types_company_name (company_id, name),
+    UNIQUE KEY uq_master_loan_types_company_code (company_id, code),
+    KEY idx_master_loan_types_company (company_id),
     KEY idx_master_loan_types_active_name (is_active, name),
     KEY idx_master_loan_types_interest (default_interest_type_id),
     KEY idx_master_loan_types_frequency (default_repayment_frequency_id),
+    CONSTRAINT fk_master_loan_types_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE SET NULL,
     CONSTRAINT fk_loan_types_interest FOREIGN KEY (default_interest_type_id) REFERENCES master_interest_types (id) ON DELETE RESTRICT,
     CONSTRAINT fk_loan_types_frequency FOREIGN KEY (default_repayment_frequency_id) REFERENCES master_repayment_frequencies (id) ON DELETE RESTRICT,
     CONSTRAINT fk_loan_types_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
@@ -165,6 +187,7 @@ const SCHEMA_STATEMENTS = [
 
   `CREATE TABLE IF NOT EXISTS master_payment_methods (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NULL,
     name VARCHAR(100) NOT NULL,
     code VARCHAR(50) NOT NULL,
     description VARCHAR(255) NULL,
@@ -174,15 +197,18 @@ const SCHEMA_STATEMENTS = [
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_master_payment_methods_name (name),
-    UNIQUE KEY uq_master_payment_methods_code (code),
+    UNIQUE KEY uq_master_payment_methods_company_name (company_id, name),
+    UNIQUE KEY uq_master_payment_methods_company_code (company_id, code),
+    KEY idx_master_payment_methods_company (company_id),
     KEY idx_master_payment_methods_active_name (is_active, name),
+    CONSTRAINT fk_master_payment_methods_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE SET NULL,
     CONSTRAINT fk_payment_methods_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT fk_payment_methods_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
   `CREATE TABLE IF NOT EXISTS master_document_types (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NULL,
     name VARCHAR(100) NOT NULL,
     code VARCHAR(50) NOT NULL,
     is_mandatory TINYINT(1) NOT NULL DEFAULT 0,
@@ -193,15 +219,18 @@ const SCHEMA_STATEMENTS = [
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_master_document_types_name (name),
-    UNIQUE KEY uq_master_document_types_code (code),
+    UNIQUE KEY uq_master_document_types_company_name (company_id, name),
+    UNIQUE KEY uq_master_document_types_company_code (company_id, code),
+    KEY idx_master_document_types_company (company_id),
     KEY idx_master_document_types_active_name (is_active, name),
+    CONSTRAINT fk_master_document_types_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE SET NULL,
     CONSTRAINT fk_document_types_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT fk_document_types_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
   `CREATE TABLE IF NOT EXISTS master_expense_categories (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NULL,
     name VARCHAR(100) NOT NULL,
     code VARCHAR(50) NOT NULL,
     description VARCHAR(255) NULL,
@@ -211,9 +240,11 @@ const SCHEMA_STATEMENTS = [
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_master_expense_categories_name (name),
-    UNIQUE KEY uq_master_expense_categories_code (code),
+    UNIQUE KEY uq_master_expense_categories_company_name (company_id, name),
+    UNIQUE KEY uq_master_expense_categories_company_code (company_id, code),
+    KEY idx_master_expense_categories_company (company_id),
     KEY idx_master_expense_categories_active_name (is_active, name),
+    CONSTRAINT fk_master_expense_categories_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE SET NULL,
     CONSTRAINT fk_expense_categories_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT fk_expense_categories_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
@@ -250,8 +281,26 @@ const SCHEMA_STATEMENTS = [
     CONSTRAINT fk_role_permissions_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  `CREATE TABLE IF NOT EXISTS company_role_permissions (
+    company_id BIGINT UNSIGNED NOT NULL,
+    role_name VARCHAR(80) NOT NULL,
+    permission_id BIGINT UNSIGNED NOT NULL,
+    is_granted TINYINT(1) NOT NULL DEFAULT 0,
+    is_default TINYINT(1) NOT NULL DEFAULT 0,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (company_id, role_name, permission_id),
+    KEY idx_crp_company_role_granted (company_id, role_name, is_granted),
+    CONSTRAINT fk_crp_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE CASCADE,
+    CONSTRAINT fk_crp_role FOREIGN KEY (role_name) REFERENCES roles (role_name) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_crp_permission FOREIGN KEY (permission_id) REFERENCES permissions (id) ON DELETE CASCADE,
+    CONSTRAINT fk_crp_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS security_audit_logs (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NULL,
     actor_user_id BIGINT UNSIGNED NULL,
     event_type VARCHAR(60) NOT NULL,
     target_role VARCHAR(80) NULL,
@@ -261,14 +310,17 @@ const SCHEMA_STATEMENTS = [
     user_agent VARCHAR(255) NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
+    KEY idx_security_audit_company (company_id, created_at),
     KEY idx_audit_logs_event_time (event_type, created_at),
     KEY idx_audit_logs_actor (actor_user_id, created_at),
+    CONSTRAINT fk_security_audit_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE SET NULL,
     CONSTRAINT fk_audit_logs_actor FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE SET NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
   `CREATE TABLE IF NOT EXISTS customers (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     user_id BIGINT UNSIGNED NOT NULL,
+    company_id BIGINT UNSIGNED NULL,
     customer_code VARCHAR(30) NOT NULL,
     email VARCHAR(150) NULL,
     date_of_birth DATE NULL,
@@ -292,11 +344,13 @@ const SCHEMA_STATEMENTS = [
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uq_customers_user_id (user_id),
-    UNIQUE KEY uq_customers_code (customer_code),
+    UNIQUE KEY uq_customers_company_code (company_id, customer_code),
+    KEY idx_customers_company_id (company_id),
     KEY idx_customers_kyc_status (kyc_status),
     KEY idx_customers_collector (assigned_collector_id),
     KEY idx_customers_created_at (created_at),
     CONSTRAINT fk_customers_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE CASCADE,
+    CONSTRAINT fk_customers_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE RESTRICT,
     CONSTRAINT fk_customers_collector FOREIGN KEY (assigned_collector_id) REFERENCES users (id) ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT fk_customers_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT fk_customers_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
@@ -407,6 +461,7 @@ const SCHEMA_STATEMENTS = [
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     loan_code VARCHAR(30) NOT NULL,
     customer_id BIGINT UNSIGNED NOT NULL,
+    company_id BIGINT UNSIGNED NULL,
     loan_type_id BIGINT UNSIGNED NOT NULL,
     interest_type_id BIGINT UNSIGNED NULL,
     repayment_frequency_id BIGINT UNSIGNED NOT NULL,
@@ -465,13 +520,15 @@ const SCHEMA_STATEMENTS = [
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_loans_code (loan_code),
+    UNIQUE KEY uq_loans_company_code (company_id, loan_code),
+    KEY idx_loans_company_id (company_id),
     KEY idx_loans_customer (customer_id, status),
     KEY idx_loans_type (loan_type_id),
     KEY idx_loans_status (status, created_at),
     KEY idx_loans_collector (assigned_collector_id),
     KEY idx_loans_start_date (loan_start_date),
     CONSTRAINT fk_loans_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loans_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE RESTRICT,
     CONSTRAINT fk_loans_loan_type FOREIGN KEY (loan_type_id) REFERENCES master_loan_types (id) ON DELETE RESTRICT,
     CONSTRAINT fk_loans_interest_type FOREIGN KEY (interest_type_id) REFERENCES master_interest_types (id) ON DELETE RESTRICT,
     CONSTRAINT fk_loans_repay_freq FOREIGN KEY (repayment_frequency_id) REFERENCES master_repayment_frequencies (id) ON DELETE RESTRICT,
@@ -557,6 +614,7 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS loan_disbursements (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     loan_id BIGINT UNSIGNED NOT NULL,
+    company_id BIGINT UNSIGNED NULL,
     payment_method_id BIGINT UNSIGNED NOT NULL,
     disbursed_amount DECIMAL(14, 2) NOT NULL,
     processing_fee_deducted DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
@@ -573,10 +631,12 @@ const SCHEMA_STATEMENTS = [
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uq_loan_disbursements_loan (loan_id),
-    UNIQUE KEY uq_loan_disbursements_tx_ref (transaction_reference),
+    UNIQUE KEY uq_loan_disb_company_tx_ref (company_id, transaction_reference),
+    KEY idx_loan_disb_company_id (company_id),
     KEY idx_loan_disb_method (payment_method_id),
     KEY idx_loan_disb_date (disbursement_date),
     CONSTRAINT fk_loan_disb_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_loan_disb_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE RESTRICT,
     CONSTRAINT fk_loan_disb_method FOREIGN KEY (payment_method_id) REFERENCES master_payment_methods (id) ON DELETE RESTRICT,
     CONSTRAINT fk_loan_disb_actor FOREIGN KEY (disbursed_by) REFERENCES users (id) ON DELETE SET NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
@@ -603,6 +663,7 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS collections (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     receipt_number VARCHAR(40) NOT NULL,
+    company_id BIGINT UNSIGNED NULL,
     loan_id BIGINT UNSIGNED NOT NULL,
     schedule_id BIGINT UNSIGNED NOT NULL,
     customer_id BIGINT UNSIGNED NOT NULL,
@@ -625,13 +686,15 @@ const SCHEMA_STATEMENTS = [
     company_name_snapshot VARCHAR(150) NOT NULL DEFAULT 'Loan Pro Management',
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_collections_receipt (receipt_number),
-    UNIQUE KEY uq_collections_idempotency (idempotency_key),
+    UNIQUE KEY uq_collections_company_receipt (company_id, receipt_number),
+    UNIQUE KEY uq_collections_company_idemp (company_id, idempotency_key),
+    KEY idx_collections_company_id (company_id),
     KEY idx_collections_customer_time (customer_id, created_at),
     KEY idx_collections_loan_inst (loan_id, installment_number),
     KEY idx_collections_schedule (schedule_id),
     KEY idx_collections_payment_date (payment_date, created_at),
     KEY idx_collections_recorded_by (recorded_by, payment_date),
+    CONSTRAINT fk_collections_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE RESTRICT,
     CONSTRAINT fk_collections_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE RESTRICT,
     CONSTRAINT fk_collections_schedule FOREIGN KEY (schedule_id) REFERENCES loan_repayment_schedules (id) ON DELETE RESTRICT,
     CONSTRAINT fk_collections_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE RESTRICT,
@@ -642,6 +705,7 @@ const SCHEMA_STATEMENTS = [
 
   `CREATE TABLE IF NOT EXISTS financial_accounts (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NULL,
     account_name VARCHAR(120) NOT NULL,
     account_code VARCHAR(40) NOT NULL,
     account_type ENUM('Cash', 'Bank') NOT NULL,
@@ -654,10 +718,12 @@ const SCHEMA_STATEMENTS = [
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_financial_accounts_name (account_name),
-    UNIQUE KEY uq_financial_accounts_code (account_code),
+    UNIQUE KEY uq_fin_acc_company_name (company_id, account_name),
+    UNIQUE KEY uq_fin_acc_company_code (company_id, account_code),
+    KEY idx_fin_acc_company_id (company_id),
     KEY idx_financial_accounts_type_active (account_type, is_active),
     KEY idx_financial_accounts_method (payment_method_id),
+    CONSTRAINT fk_fin_acc_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE RESTRICT,
     CONSTRAINT fk_fin_acc_method FOREIGN KEY (payment_method_id) REFERENCES master_payment_methods (id) ON DELETE SET NULL,
     CONSTRAINT fk_fin_acc_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT fk_fin_acc_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
@@ -666,6 +732,7 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS account_transactions (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     transaction_code VARCHAR(40) NOT NULL,
+    company_id BIGINT UNSIGNED NULL,
     transaction_date DATE NOT NULL,
     transaction_type ENUM(
       'Income',
@@ -697,13 +764,15 @@ const SCHEMA_STATEMENTS = [
     recorded_by BIGINT UNSIGNED NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_acc_txn_code (transaction_code),
-    UNIQUE KEY uq_acc_txn_source (source_type, source_id),
-    UNIQUE KEY uq_acc_txn_idempotency (idempotency_key),
+    UNIQUE KEY uq_acc_txn_company_code (company_id, transaction_code),
+    UNIQUE KEY uq_acc_txn_company_source (company_id, source_type, source_id),
+    UNIQUE KEY uq_acc_txn_company_idemp (company_id, idempotency_key),
+    KEY idx_acc_txn_company_date (company_id, transaction_date, id),
     KEY idx_acc_txn_date (transaction_date, id),
     KEY idx_acc_txn_type (transaction_type, transaction_date),
     KEY idx_acc_txn_account (account_id, transaction_date),
     KEY idx_acc_txn_related_acc (related_account_id),
+    CONSTRAINT fk_acc_txn_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE RESTRICT,
     CONSTRAINT fk_acc_txn_method FOREIGN KEY (payment_method_id) REFERENCES master_payment_methods (id) ON DELETE SET NULL,
     CONSTRAINT fk_acc_txn_account FOREIGN KEY (account_id) REFERENCES financial_accounts (id) ON DELETE RESTRICT,
     CONSTRAINT fk_acc_txn_related_acc FOREIGN KEY (related_account_id) REFERENCES financial_accounts (id) ON DELETE RESTRICT,
@@ -713,6 +782,7 @@ const SCHEMA_STATEMENTS = [
 
   `CREATE TABLE IF NOT EXISTS account_audit_logs (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NULL,
     transaction_id BIGINT UNSIGNED NULL,
     account_id BIGINT UNSIGNED NULL,
     actor_user_id BIGINT UNSIGNED NULL,
@@ -723,8 +793,10 @@ const SCHEMA_STATEMENTS = [
     user_agent VARCHAR(255) NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
+    KEY idx_acc_audit_company (company_id, created_at),
     KEY idx_acc_audit_txn (transaction_id, created_at),
     KEY idx_acc_audit_actor (actor_user_id, created_at),
+    CONSTRAINT fk_acc_audit_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE SET NULL,
     CONSTRAINT fk_acc_audit_txn FOREIGN KEY (transaction_id) REFERENCES account_transactions (id) ON DELETE SET NULL,
     CONSTRAINT fk_acc_audit_acc FOREIGN KEY (account_id) REFERENCES financial_accounts (id) ON DELETE SET NULL,
     CONSTRAINT fk_acc_audit_actor FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE SET NULL
@@ -802,21 +874,38 @@ const SCHEMA_STATEMENTS = [
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
+const DEFAULT_COMPANY_SETTINGS_ENTRIES = [
+  ['loan_guarantor_mode', 'optional'],
+  ['loan_processing_fee_type', 'percentage'],
+  ['loan_processing_fee_value', '0.00'],
+  ['loan_late_fee_type', 'none'],
+  ['loan_late_fee_value', '0.00'],
+  ['business_currency', 'INR'],
+  ['business_date_format', 'DD MMM YYYY'],
+  ['business_financial_year', 'April - March'],
+  ['kyc_photo_match_threshold', '0.55'],
+  ['kyc_photo_uncertain_low', '0.42'],
+  ['kyc_document_retention_days', '90'],
+];
+
+const MASTER_INTEREST_TYPE_DEFAULTS = [
+  ['Flat', 'FLAT', 'Interest calculated on the original principal amount for the full tenure.'],
+  ['Reducing Balance', 'REDUCING_BALANCE', 'Interest calculated on the remaining unpaid principal balance.'],
+];
+
+const MASTER_REPAYMENT_FREQUENCY_DEFAULTS = [
+  ['Daily', 'DAILY', 1, 'Daily installment collection schedule.'],
+  ['Weekly', 'WEEKLY', 7, 'Weekly installment collection schedule.'],
+  ['Monthly', 'MONTHLY', 30, 'Monthly installment collection schedule.'],
+];
+
+const MASTER_PAYMENT_METHOD_DEFAULTS = [
+  ['Cash', 'CASH', 'Physical cash disbursement or collection.'],
+  ['Bank', 'BANK', 'Bank transfer, NEFT, RTGS, IMPS, or cheque settlement.'],
+  ['UPI', 'UPI', 'Unified Payments Interface digital transfer.'],
+];
+
 const MASTER_SEED_STATEMENTS = [
-  `INSERT IGNORE INTO master_interest_types (name, code, description, is_active) VALUES
-    ('Flat', 'FLAT', 'Interest calculated on the original principal amount for the full tenure.', 1),
-    ('Reducing Balance', 'REDUCING_BALANCE', 'Interest calculated on the remaining unpaid principal balance.', 1)`,
-
-  `INSERT IGNORE INTO master_repayment_frequencies (name, code, interval_days, description, is_active) VALUES
-    ('Daily', 'DAILY', 1, 'Daily installment collection schedule.', 1),
-    ('Weekly', 'WEEKLY', 7, 'Weekly installment collection schedule.', 1),
-    ('Monthly', 'MONTHLY', 30, 'Monthly installment collection schedule.', 1)`,
-
-  `INSERT IGNORE INTO master_payment_methods (name, code, description, is_active) VALUES
-    ('Cash', 'CASH', 'Physical cash disbursement or collection.', 1),
-    ('Bank', 'BANK', 'Bank transfer, NEFT, RTGS, IMPS, or cheque settlement.', 1),
-    ('UPI', 'UPI', 'Unified Payments Interface digital transfer.', 1)`,
-
   `INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES
     ('loan_guarantor_mode', 'optional'),
     ('loan_processing_fee_type', 'percentage'),
@@ -831,9 +920,152 @@ const MASTER_SEED_STATEMENTS = [
     ('kyc_document_retention_days', '90')`,
 ];
 
-async function seedEssentialMasterData(targetPool = pool) {
+async function seedCompanyMasterDefaults(companyId = null, targetPool = pool) {
+  for (const [name, code, description] of MASTER_INTEREST_TYPE_DEFAULTS) {
+    if (companyId) {
+      await targetPool.query(
+        `INSERT IGNORE INTO master_interest_types (company_id, name, code, description, is_active)
+         VALUES (?, ?, ?, ?, 1)`,
+        [companyId, name, code, description]
+      );
+    } else {
+      const [[existing]] = await targetPool.query(
+        `SELECT id FROM master_interest_types WHERE company_id IS NULL AND code = ? LIMIT 1`,
+        [code]
+      );
+      if (!existing) {
+        await targetPool.query(
+          `INSERT INTO master_interest_types (company_id, name, code, description, is_active)
+           VALUES (NULL, ?, ?, ?, 1)`,
+          [name, code, description]
+        );
+      }
+    }
+  }
+
+  for (const [name, code, intervalDays, description] of MASTER_REPAYMENT_FREQUENCY_DEFAULTS) {
+    if (companyId) {
+      await targetPool.query(
+        `INSERT IGNORE INTO master_repayment_frequencies (company_id, name, code, interval_days, description, is_active)
+         VALUES (?, ?, ?, ?, ?, 1)`,
+        [companyId, name, code, intervalDays, description]
+      );
+    } else {
+      const [[existing]] = await targetPool.query(
+        `SELECT id FROM master_repayment_frequencies WHERE company_id IS NULL AND code = ? LIMIT 1`,
+        [code]
+      );
+      if (!existing) {
+        await targetPool.query(
+          `INSERT INTO master_repayment_frequencies (company_id, name, code, interval_days, description, is_active)
+           VALUES (NULL, ?, ?, ?, ?, 1)`,
+          [name, code, intervalDays, description]
+        );
+      }
+    }
+  }
+
+  for (const [name, code, description] of MASTER_PAYMENT_METHOD_DEFAULTS) {
+    if (companyId) {
+      await targetPool.query(
+        `INSERT IGNORE INTO master_payment_methods (company_id, name, code, description, is_active)
+         VALUES (?, ?, ?, ?, 1)`,
+        [companyId, name, code, description]
+      );
+    } else {
+      const [[existing]] = await targetPool.query(
+        `SELECT id FROM master_payment_methods WHERE company_id IS NULL AND code = ? LIMIT 1`,
+        [code]
+      );
+      if (!existing) {
+        await targetPool.query(
+          `INSERT INTO master_payment_methods (company_id, name, code, description, is_active)
+           VALUES (NULL, ?, ?, ?, 1)`,
+          [name, code, description]
+        );
+      }
+    }
+  }
+}
+
+async function seedEssentialMasterData(targetPool = pool, { onlyIfUnownedEmpty = false } = {}) {
   for (const sql of MASTER_SEED_STATEMENTS) {
     await targetPool.query(sql);
+  }
+  if (onlyIfUnownedEmpty) {
+    const [[row]] = await targetPool.query(
+      'SELECT COUNT(*) AS cnt FROM master_interest_types'
+    );
+    if (Number(row?.cnt || 0) > 0) {
+      return;
+    }
+  }
+  await seedCompanyMasterDefaults(null, targetPool);
+}
+
+async function seedCompanyDefaults(companyId, conn = pool, { claimUnownedMasterRows = false } = {}) {
+  if (!companyId) return;
+
+  if (claimUnownedMasterRows) {
+    const masterTables = [
+      'master_interest_types',
+      'master_repayment_frequencies',
+      'master_loan_types',
+      'master_payment_methods',
+      'master_document_types',
+      'master_expense_categories',
+    ];
+    for (const table of masterTables) {
+      await conn.query(
+        `UPDATE IGNORE \`${table}\` SET company_id = ? WHERE company_id IS NULL`,
+        [companyId]
+      );
+    }
+  }
+
+  await seedCompanyMasterDefaults(companyId, conn);
+
+  for (const [key, val] of DEFAULT_COMPANY_SETTINGS_ENTRIES) {
+    await conn.query(
+      `INSERT IGNORE INTO company_settings (company_id, setting_key, setting_value)
+       VALUES (?, ?, ?)`,
+      [companyId, key, val]
+    );
+  }
+
+  // Ensure permissions & roles exist, then copy role grants for this company
+  await conn.query(
+    `INSERT IGNORE INTO company_role_permissions (
+      company_id, role_name, permission_id, is_granted, is_default
+    )
+    SELECT ?, rp.role_name, rp.permission_id, rp.is_granted, rp.is_default
+    FROM role_permissions rp
+    INNER JOIN roles r ON r.role_name = rp.role_name
+    WHERE r.is_system = 1`,
+    [companyId]
+  );
+
+  // Seed company's default Cash, Bank, and UPI financial accounts
+  const [pmRows] = await conn.query(
+    `SELECT id, code FROM master_payment_methods WHERE company_id = ? AND is_active = 1`,
+    [companyId]
+  );
+  const byCode = new Map(
+    pmRows.map((row) => [String(row.code || '').toUpperCase(), row])
+  );
+  const defaultAccounts = [
+    ['Cash', 'CASH', 'Cash', byCode.get('CASH')?.id || null],
+    ['Bank Account', 'BANK', 'Bank', byCode.get('BANK')?.id || null],
+    ['UPI Account', 'UPI', 'Bank', byCode.get('UPI')?.id || null],
+  ];
+  for (const [accName, accCode, accType, pmId] of defaultAccounts) {
+    await conn.query(
+      `INSERT IGNORE INTO financial_accounts (
+        company_id, account_name, account_code, account_type, payment_method_id,
+        opening_balance, current_balance, is_active
+      ) VALUES (?, ?, ?, ?, ?, 0.00, 0.00, 1)`,
+      [companyId, accName, accCode, accType, pmId]
+    );
   }
 }
 
@@ -1201,7 +1433,7 @@ async function migrateCustomerKycSchema(targetPool, dbName) {
 
 async function backfillExistingCustomers(targetPool = pool) {
   const [orphans] = await targetPool.query(
-    `SELECT u.id
+    `SELECT u.id, u.company_id
      FROM users u
      LEFT JOIN customers c ON c.user_id = u.id
      WHERE u.role = 'Customer' AND c.id IS NULL
@@ -1210,9 +1442,9 @@ async function backfillExistingCustomers(targetPool = pool) {
 
   for (const userRow of orphans) {
     const [result] = await targetPool.query(
-      `INSERT IGNORE INTO customers (user_id, customer_code, kyc_status)
-       VALUES (?, ?, 'Not Submitted')`,
-      [userRow.id, `TMP_${userRow.id}`]
+      `INSERT IGNORE INTO customers (user_id, company_id, customer_code, kyc_status)
+       VALUES (?, ?, ?, 'Not Submitted')`,
+      [userRow.id, userRow.company_id || null, `TMP_${userRow.id}`]
     );
     if (result.insertId) {
       await targetPool.query(
@@ -1321,6 +1553,297 @@ async function migrateCompanyProfileSchema(targetPool, dbName) {
   }
 }
 
+async function ensureCompanyColumnAndIndex(
+  targetPool,
+  dbName,
+  { table, afterCol, idxName, fkName, onDelete = 'RESTRICT' }
+) {
+  const col = await getColumnType(targetPool, dbName, table, 'company_id');
+  if (!col) {
+    await targetPool.query(
+      `ALTER TABLE \`${table}\` ADD COLUMN company_id BIGINT UNSIGNED NULL AFTER \`${afterCol}\``
+    );
+  }
+  if (!(await hasIndex(targetPool, dbName, table, idxName))) {
+    await targetPool.query(
+      `ALTER TABLE \`${table}\` ADD KEY \`${idxName}\` (company_id)`
+    );
+  }
+  if (!(await hasForeignKey(targetPool, dbName, table, fkName))) {
+    await targetPool.query(
+      `ALTER TABLE \`${table}\`
+       ADD CONSTRAINT \`${fkName}\`
+       FOREIGN KEY (company_id) REFERENCES companies (id)
+       ON DELETE ${onDelete}`
+    );
+  }
+}
+
+async function replaceUniqueIndex(
+  targetPool,
+  dbName,
+  table,
+  oldIndexName,
+  newIndexName,
+  columnsSql
+) {
+  if (await hasIndex(targetPool, dbName, table, oldIndexName)) {
+    await targetPool.query(
+      `ALTER TABLE \`${table}\` DROP INDEX \`${oldIndexName}\``
+    );
+  }
+  if (!(await hasIndex(targetPool, dbName, table, newIndexName))) {
+    await targetPool.query(
+      `ALTER TABLE \`${table}\` ADD UNIQUE KEY \`${newIndexName}\` (${columnsSql})`
+    );
+  }
+}
+
+async function migrateMultiTenantSchema(targetPool, dbName) {
+  const tenantColumns = [
+    {
+      table: 'roles',
+      afterCol: 'role_code',
+      idxName: 'idx_roles_company_id',
+      fkName: 'fk_roles_company',
+      onDelete: 'CASCADE',
+    },
+    {
+      table: 'master_interest_types',
+      afterCol: 'id',
+      idxName: 'idx_master_interest_types_company',
+      fkName: 'fk_master_interest_types_company',
+      onDelete: 'SET NULL',
+    },
+    {
+      table: 'master_repayment_frequencies',
+      afterCol: 'id',
+      idxName: 'idx_master_repayment_frequencies_company',
+      fkName: 'fk_master_repayment_frequencies_company',
+      onDelete: 'SET NULL',
+    },
+    {
+      table: 'master_loan_types',
+      afterCol: 'id',
+      idxName: 'idx_master_loan_types_company',
+      fkName: 'fk_master_loan_types_company',
+      onDelete: 'SET NULL',
+    },
+    {
+      table: 'master_payment_methods',
+      afterCol: 'id',
+      idxName: 'idx_master_payment_methods_company',
+      fkName: 'fk_master_payment_methods_company',
+      onDelete: 'SET NULL',
+    },
+    {
+      table: 'master_document_types',
+      afterCol: 'id',
+      idxName: 'idx_master_document_types_company',
+      fkName: 'fk_master_document_types_company',
+      onDelete: 'SET NULL',
+    },
+    {
+      table: 'master_expense_categories',
+      afterCol: 'id',
+      idxName: 'idx_master_expense_categories_company',
+      fkName: 'fk_master_expense_categories_company',
+      onDelete: 'SET NULL',
+    },
+    {
+      table: 'security_audit_logs',
+      afterCol: 'id',
+      idxName: 'idx_security_audit_company',
+      fkName: 'fk_security_audit_company',
+      onDelete: 'SET NULL',
+    },
+    {
+      table: 'customers',
+      afterCol: 'user_id',
+      idxName: 'idx_customers_company_id',
+      fkName: 'fk_customers_company',
+      onDelete: 'RESTRICT',
+    },
+    {
+      table: 'loans',
+      afterCol: 'customer_id',
+      idxName: 'idx_loans_company_id',
+      fkName: 'fk_loans_company',
+      onDelete: 'RESTRICT',
+    },
+    {
+      table: 'loan_disbursements',
+      afterCol: 'loan_id',
+      idxName: 'idx_loan_disb_company_id',
+      fkName: 'fk_loan_disb_company',
+      onDelete: 'RESTRICT',
+    },
+    {
+      table: 'collections',
+      afterCol: 'receipt_number',
+      idxName: 'idx_collections_company_id',
+      fkName: 'fk_collections_company',
+      onDelete: 'RESTRICT',
+    },
+    {
+      table: 'financial_accounts',
+      afterCol: 'id',
+      idxName: 'idx_fin_acc_company_id',
+      fkName: 'fk_fin_acc_company',
+      onDelete: 'RESTRICT',
+    },
+    {
+      table: 'account_transactions',
+      afterCol: 'transaction_code',
+      idxName: 'idx_acc_txn_company_date',
+      fkName: 'fk_acc_txn_company',
+      onDelete: 'RESTRICT',
+    },
+    {
+      table: 'account_audit_logs',
+      afterCol: 'id',
+      idxName: 'idx_acc_audit_company',
+      fkName: 'fk_acc_audit_company',
+      onDelete: 'SET NULL',
+    },
+  ];
+
+  for (const cfg of tenantColumns) {
+    await ensureCompanyColumnAndIndex(targetPool, dbName, cfg);
+  }
+
+  const indexReplacements = [
+    ['master_interest_types', 'uq_master_interest_types_name', 'uq_master_interest_types_company_name', 'company_id, name'],
+    ['master_interest_types', 'uq_master_interest_types_code', 'uq_master_interest_types_company_code', 'company_id, code'],
+    ['master_repayment_frequencies', 'uq_master_repayment_frequencies_name', 'uq_master_repayment_frequencies_company_name', 'company_id, name'],
+    ['master_repayment_frequencies', 'uq_master_repayment_frequencies_code', 'uq_master_repayment_frequencies_company_code', 'company_id, code'],
+    ['master_loan_types', 'uq_master_loan_types_name', 'uq_master_loan_types_company_name', 'company_id, name'],
+    ['master_loan_types', 'uq_master_loan_types_code', 'uq_master_loan_types_company_code', 'company_id, code'],
+    ['master_payment_methods', 'uq_master_payment_methods_name', 'uq_master_payment_methods_company_name', 'company_id, name'],
+    ['master_payment_methods', 'uq_master_payment_methods_code', 'uq_master_payment_methods_company_code', 'company_id, code'],
+    ['master_document_types', 'uq_master_document_types_name', 'uq_master_document_types_company_name', 'company_id, name'],
+    ['master_document_types', 'uq_master_document_types_code', 'uq_master_document_types_company_code', 'company_id, code'],
+    ['master_expense_categories', 'uq_master_expense_categories_name', 'uq_master_expense_categories_company_name', 'company_id, name'],
+    ['master_expense_categories', 'uq_master_expense_categories_code', 'uq_master_expense_categories_company_code', 'company_id, code'],
+    ['customers', 'uq_customers_code', 'uq_customers_company_code', 'company_id, customer_code'],
+    ['loans', 'uq_loans_code', 'uq_loans_company_code', 'company_id, loan_code'],
+    ['loan_disbursements', 'uq_loan_disbursements_tx_ref', 'uq_loan_disb_company_tx_ref', 'company_id, transaction_reference'],
+    ['collections', 'uq_collections_receipt', 'uq_collections_company_receipt', 'company_id, receipt_number'],
+    ['collections', 'uq_collections_idempotency', 'uq_collections_company_idemp', 'company_id, idempotency_key'],
+    ['financial_accounts', 'uq_financial_accounts_name', 'uq_fin_acc_company_name', 'company_id, account_name'],
+    ['financial_accounts', 'uq_financial_accounts_code', 'uq_fin_acc_company_code', 'company_id, account_code'],
+    ['account_transactions', 'uq_acc_txn_code', 'uq_acc_txn_company_code', 'company_id, transaction_code'],
+    ['account_transactions', 'uq_acc_txn_source', 'uq_acc_txn_company_source', 'company_id, source_type, source_id'],
+    ['account_transactions', 'uq_acc_txn_idempotency', 'uq_acc_txn_company_idemp', 'company_id, idempotency_key'],
+  ];
+
+  for (const [table, oldIdx, newIdx, cols] of indexReplacements) {
+    await replaceUniqueIndex(targetPool, dbName, table, oldIdx, newIdx, cols);
+  }
+
+  // Non-destructive backfill for pre-existing single-company databases
+  const [companies] = await targetPool.query(
+    'SELECT id FROM companies ORDER BY id ASC'
+  );
+  const primaryCompanyId = companies[0]?.id || null;
+
+  if (primaryCompanyId) {
+    await targetPool.query(
+      'UPDATE users SET company_id = ? WHERE company_id IS NULL',
+      [primaryCompanyId]
+    );
+    await targetPool.query(
+      `UPDATE customers c
+       INNER JOIN users u ON c.user_id = u.id
+       SET c.company_id = COALESCE(u.company_id, ?)
+       WHERE c.company_id IS NULL`,
+      [primaryCompanyId]
+    );
+    await targetPool.query(
+      `UPDATE loans l
+       INNER JOIN customers c ON l.customer_id = c.id
+       SET l.company_id = COALESCE(c.company_id, ?)
+       WHERE l.company_id IS NULL`,
+      [primaryCompanyId]
+    );
+    await targetPool.query(
+      `UPDATE loan_disbursements ld
+       INNER JOIN loans l ON ld.loan_id = l.id
+       SET ld.company_id = COALESCE(l.company_id, ?)
+       WHERE ld.company_id IS NULL`,
+      [primaryCompanyId]
+    );
+    await targetPool.query(
+      `UPDATE collections col
+       INNER JOIN loans l ON col.loan_id = l.id
+       SET col.company_id = COALESCE(l.company_id, ?)
+       WHERE col.company_id IS NULL`,
+      [primaryCompanyId]
+    );
+    await targetPool.query(
+      'UPDATE IGNORE financial_accounts SET company_id = ? WHERE company_id IS NULL',
+      [primaryCompanyId]
+    );
+    await targetPool.query(
+      `UPDATE account_transactions atx
+       LEFT JOIN financial_accounts fa ON atx.account_id = fa.id
+       SET atx.company_id = COALESCE(fa.company_id, ?)
+       WHERE atx.company_id IS NULL`,
+      [primaryCompanyId]
+    );
+    await targetPool.query(
+      `UPDATE account_audit_logs aal
+       LEFT JOIN users u ON aal.actor_user_id = u.id
+       SET aal.company_id = COALESCE(u.company_id, ?)
+       WHERE aal.company_id IS NULL`,
+      [primaryCompanyId]
+    );
+    await targetPool.query(
+      `UPDATE security_audit_logs sal
+       LEFT JOIN users u ON sal.actor_user_id = u.id
+       SET sal.company_id = COALESCE(u.company_id, ?)
+       WHERE sal.company_id IS NULL`,
+      [primaryCompanyId]
+    );
+    await targetPool.query(
+      `UPDATE roles
+       SET company_id = ?
+       WHERE is_system = 0 AND company_id IS NULL`,
+      [primaryCompanyId]
+    );
+
+    const masterTables = [
+      'master_interest_types',
+      'master_repayment_frequencies',
+      'master_loan_types',
+      'master_payment_methods',
+      'master_document_types',
+      'master_expense_categories',
+    ];
+    for (const table of masterTables) {
+      await targetPool.query(
+        `UPDATE IGNORE \`${table}\` SET company_id = ? WHERE company_id IS NULL`,
+        [primaryCompanyId]
+      );
+    }
+
+    // Preserve pre-existing global settings on the primary company before seeding per-company defaults
+    await targetPool.query(
+      `INSERT IGNORE INTO company_settings (company_id, setting_key, setting_value)
+       SELECT ?, setting_key, setting_value
+       FROM system_settings
+       WHERE setting_key LIKE 'loan\\_%'
+          OR setting_key LIKE 'business\\_%'
+          OR setting_key LIKE 'kyc\\_%'`,
+      [primaryCompanyId]
+    );
+
+    for (const comp of companies) {
+      await seedCompanyDefaults(comp.id, targetPool);
+    }
+  }
+}
+
 /**
  * Ensure the configured MySQL database, auth/setup/master tables,
  * permanent initialization marker, and essential master defaults exist.
@@ -1368,9 +1891,10 @@ async function initializeDatabaseSchema(targetPool = pool, dbConfig = env.db) {
     await migrateStaffUsersSchema(targetPool, dbConfig.name);
     await migrateCustomerAssignmentSchema(targetPool, dbConfig.name);
     await migrateCustomerKycSchema(targetPool, dbConfig.name);
-    await seedEssentialMasterData(targetPool);
     await seedRolesAndPermissions(targetPool);
     await ensureRoleForeignKeys(targetPool, dbConfig.name);
+    await migrateMultiTenantSchema(targetPool, dbConfig.name);
+    await seedEssentialMasterData(targetPool, { onlyIfUnownedEmpty: true });
     await backfillExistingCustomers(targetPool);
     await syncHistoricalLoansAndCollections(targetPool);
 
@@ -1409,5 +1933,6 @@ module.exports = {
   initializeDatabaseSchema,
   seedEssentialMasterData,
   seedRolesAndPermissions,
+  seedCompanyDefaults,
   SCHEMA_STATEMENTS,
 };

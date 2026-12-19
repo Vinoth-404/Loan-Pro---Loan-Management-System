@@ -1,5 +1,6 @@
 const bcrypt = require('bcrypt');
 const { pool } = require('../config/db');
+const { seedCompanyDefaults } = require('../config/schema');
 const companyModel = require('../models/companyModel');
 const systemSettingsModel = require('../models/systemSettingsModel');
 const userModel = require('../models/userModel');
@@ -144,6 +145,10 @@ async function initializeSystem(payload) {
       },
       conn
     );
+
+    await seedCompanyDefaults(companyId, conn, {
+      claimUnownedMasterRows: true,
+    });
 
     // Permanently mark installation initialized inside the same atomic transaction
     await systemSettingsModel.markSystemInitialized(conn);

@@ -1,8 +1,11 @@
 const bcrypt = require('bcrypt');
 const env = require('../config/env');
 const { pool } = require('../config/db');
+const { seedCompanyDefaults } = require('../config/schema');
+const companyModel = require('../models/companyModel');
 const refreshTokenModel = require('../models/refreshTokenModel');
 const rolePermissionModel = require('../models/rolePermissionModel');
+const systemSettingsModel = require('../models/systemSettingsModel');
 const userModel = require('../models/userModel');
 const {
   hashToken,
@@ -15,6 +18,7 @@ const {
   AppError,
   normalizeIndianMobile,
   validateStrongPassword,
+  validateUsername,
 } = require('../utils/validation');
 
 // Constant dummy hash used to equalize response timing when user lookup fails
@@ -40,7 +44,18 @@ function sanitizeUser(user, permissions = []) {
 }
 
 async function buildUserResponse(user, conn = pool) {
-  const perms = await rolePermissionModel.getRolePermissions(user.role, conn);
+  let effectiveCompanyId = user.company_id ? Number(user.company_id) : null;
+  if (!effectiveCompanyId) {
+    const companies = await companyModel.listCompanies(conn);
+    if (companies.length === 1) {
+      effectiveCompanyId = Number(companies[0].id);
+    }
+  }
+  const perms = await rolePermissionModel.getRolePermissions(
+    user.role,
+    conn,
+    effectiveCompanyId
+  );
   const rawPermissions = perms
     .filter((p) => p.isGranted)
     .map((p) => p.permissionKey);
@@ -48,7 +63,166 @@ async function buildUserResponse(user, conn = pool) {
     user.role === 'Manager'
       ? rawPermissions.filter((key) => !key.startsWith('master_data.'))
       : rawPermissions;
-  return sanitizeUser(user, permissions);
+  return sanitizeUser({ ...user, company_id: effectiveCompanyId }, permissions);
+}
+
+async function registerCompany({
+  companyName,
+  fullName,
+  username,
+  mobile,
+  password,
+  confirmPassword,
+  ipAddress,
+  userAgent,
+}) {
+  const trimmedCompanyName = String(companyName || '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  const trimmedAdminName = String(fullName || '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  const usernameCheck = validateUsername(username);
+  const normalizedMobile = normalizeIndianMobile(mobile);
+  const rawPassword = String(password || '');
+  const passwordError = validateStrongPassword(rawPassword);
+
+  if (trimmedCompanyName.length < 2 || trimmedCompanyName.length > 150) {
+    throw new AppError(
+      'Company name must be between 2 and 150 characters.',
+      400
+    );
+  }
+  if (trimmedAdminName.length < 2 || trimmedAdminName.length > 120) {
+    throw new AppError(
+      'Admin full name must be between 2 and 120 characters.',
+      400
+    );
+  }
+  if (!usernameCheck.valid) {
+    throw new AppError(usernameCheck.message, 400);
+  }
+  if (!normalizedMobile) {
+    throw new AppError(
+      'Enter a valid 10-digit Indian mobile number.',
+      400
+    );
+  }
+  if (passwordError) {
+    throw new AppError(passwordError, 400);
+  }
+  if (
+    confirmPassword !== undefined &&
+    String(confirmPassword) !== rawPassword
+  ) {
+    throw new AppError('Passwords do not match.', 400);
+  }
+
+  const passwordHash = await bcrypt.hash(rawPassword, BCRYPT_SALT_ROUNDS);
+  const conn = await pool.getConnection();
+  let companyId;
+  let adminUserId;
+
+  try {
+    await conn.beginTransaction();
+
+    const [conflictRows] = await conn.query(
+      `SELECT id, username, mobile_number
+       FROM users
+       WHERE LOWER(username) = LOWER(?) OR mobile_number = ?
+       LIMIT 1`,
+      [usernameCheck.value, normalizedMobile]
+    );
+    if (conflictRows[0]) {
+      const conflict = conflictRows[0];
+      if (
+        String(conflict.username || '').toLowerCase() ===
+        usernameCheck.value.toLowerCase()
+      ) {
+        throw new AppError('Username is already registered.', 409);
+      }
+      throw new AppError('Mobile number is already registered.', 409);
+    }
+
+    companyId = await companyModel.createCompany(
+      {
+        companyName: trimmedCompanyName,
+        branchName: '',
+        mobileNumber: normalizedMobile,
+        address: '',
+      },
+      conn
+    );
+
+    // Always force role = 'Admin' server-side regardless of any client payload
+    adminUserId = await userModel.createUser(
+      {
+        companyId,
+        fullName: trimmedAdminName,
+        username: usernameCheck.value,
+        mobileNumber: normalizedMobile,
+        passwordHash,
+        role: 'Admin',
+        status: 'Active',
+        forcePasswordChange: false,
+      },
+      conn
+    );
+
+    await conn.query(
+      `UPDATE users
+       SET staff_code = CONCAT('STF-', LPAD(id, 5, '0'))
+       WHERE id = ?`,
+      [adminUserId]
+    );
+
+    await seedCompanyDefaults(companyId, conn);
+    await systemSettingsModel.markSystemInitialized(conn);
+
+    await rolePermissionModel.createSecurityAuditLog(
+      {
+        companyId,
+        actorUserId: adminUserId,
+        eventType: 'COMPANY_REGISTERED',
+        targetRole: 'Admin',
+        summary: `Registered company "${trimmedCompanyName}" with owner Admin "${usernameCheck.value}".`,
+        details: {
+          companyId,
+          companyName: trimmedCompanyName,
+          adminUserId,
+          username: usernameCheck.value,
+        },
+        ipAddress,
+        userAgent,
+      },
+      conn
+    );
+
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    if (error && error.code === 'ER_DUP_ENTRY') {
+      throw new AppError(
+        'Username or mobile number is already registered.',
+        409
+      );
+    }
+    throw error;
+  } finally {
+    conn.release();
+  }
+
+  const createdUser = await userModel.findUserById(adminUserId);
+  const safeUser = await buildUserResponse(createdUser);
+
+  return {
+    company: {
+      id: companyId,
+      companyName: trimmedCompanyName,
+      mobileNumber: normalizedMobile,
+    },
+    user: safeUser,
+  };
 }
 
 function resolveSafeTargetPath(user, rawPath) {
@@ -300,6 +474,12 @@ async function changeMandatoryPassword({
       { userId: user.id, passwordHash: nextHash },
       conn
     );
+    if (user.role === 'Customer') {
+      await conn.query(
+        'DELETE FROM customer_pending_credentials WHERE user_id = ?',
+        [user.id]
+      );
+    }
     await refreshTokenModel.revokeAllUserRefreshTokens(user.id, conn);
     const updatedUser = await userModel.findUserById(user.id, conn);
     const tokens = await issueSessionTokens(
@@ -324,6 +504,7 @@ async function changeMandatoryPassword({
 
 module.exports = {
   buildUserResponse,
+  registerCompany,
   loginUser,
   refreshSession,
   logoutSession,

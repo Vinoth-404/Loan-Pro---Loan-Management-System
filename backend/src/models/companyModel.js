@@ -10,23 +10,57 @@ async function findPrimaryCompany(conn = pool) {
   return rows[0] || null;
 }
 
-async function updatePrimaryCompany(
+async function findCompanyById(companyId, conn = pool) {
+  if (!companyId) return null;
+  const [rows] = await conn.query(
+    `SELECT id, company_name, branch_name, mobile_number, email, address, logo_mime_type, is_setup_completed
+     FROM companies
+     WHERE id = ?
+     LIMIT 1`,
+    [companyId]
+  );
+  return rows[0] || null;
+}
+
+async function listCompanies(conn = pool) {
+  const [rows] = await conn.query(
+    `SELECT id, company_name, branch_name, mobile_number, email, address, is_setup_completed, created_at
+     FROM companies
+     ORDER BY id ASC`
+  );
+  return rows;
+}
+
+async function updateCompanyById(
+  companyId,
   { companyName, address, mobileNumber, email },
   conn = pool
 ) {
-  const primary = await findPrimaryCompany(conn);
-  if (!primary) return null;
-
-  await conn.query(
+  if (!companyId) return null;
+  const [result] = await conn.query(
     `UPDATE companies
      SET company_name = ?,
          address = ?,
          mobile_number = ?,
          email = ?
      WHERE id = ?`,
-    [companyName, address, mobileNumber, email || null, primary.id]
+    [companyName, address, mobileNumber, email || null, companyId]
   );
-  return findPrimaryCompany(conn);
+  if (result.affectedRows === 0) return null;
+  return findCompanyById(companyId, conn);
+}
+
+async function updatePrimaryCompany(
+  { companyName, address, mobileNumber, email },
+  conn = pool
+) {
+  const primary = await findPrimaryCompany(conn);
+  if (!primary) return null;
+  return updateCompanyById(
+    primary.id,
+    { companyName, address, mobileNumber, email },
+    conn
+  );
 }
 
 async function createCompany(
@@ -41,7 +75,7 @@ async function createCompany(
       companyName,
       branchName || null,
       mobileNumber,
-      address,
+      address ?? '',
       logoData || null,
       logoMimeType || null,
     ]
@@ -51,6 +85,9 @@ async function createCompany(
 
 module.exports = {
   findPrimaryCompany,
+  findCompanyById,
+  listCompanies,
   createCompany,
+  updateCompanyById,
   updatePrimaryCompany,
 };

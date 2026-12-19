@@ -8,6 +8,7 @@ const {
   decryptBinaryBuffer,
   encryptBinaryBuffer,
 } = require('../utils/kycCrypto');
+const { assertSameCompany, normalizeCompanyId } = require('../utils/tenantScope');
 const { AppError } = require('../utils/validation');
 
 const AADHAAR_STORAGE_ROOT = path.resolve(
@@ -47,6 +48,9 @@ function formatDateOnlyForStorage(rawDob) {
 
 async function assertCustomerKycScope(customer, auth, conn = pool) {
   if (!auth) throw new AppError('Authentication required.', 401);
+  if (auth.companyId !== undefined) {
+    assertSameCompany(customer.companyId, auth.companyId, 'Customer not found.');
+  }
   if (auth.role === 'Admin' || auth.role === 'Manager') return;
   if (auth.role === 'Collector') {
     if (Number(customer.assignedCollectorId) === Number(auth.userId)) {
@@ -235,7 +239,10 @@ async function executeVerificationPipeline({
   userAgent,
   recordUploadHistory = true,
 }) {
-  const kycSettings = await systemSettingsModel.getAadhaarKycSettings();
+  const kycSettings = await systemSettingsModel.getAadhaarKycSettings(
+    pool,
+    normalizeCompanyId(auth?.companyId)
+  );
   const normalizedCustomerDob = formatDateOnlyForStorage(customerDob);
   const writtenPaths = [];
   let verificationId;
@@ -385,7 +392,10 @@ async function submitAndVerifyAadhaarKyc({
     payload?.customerPhoto
   );
 
-  const customer = await customerModel.findCustomerById(parsedCustomerId);
+  const cid = normalizeCompanyId(auth?.companyId);
+  const customer = await customerModel.findCustomerById(parsedCustomerId, pool, {
+    companyId: cid,
+  });
   if (!customer) {
     throw new AppError('Customer not found.', 404);
   }
@@ -413,7 +423,10 @@ async function getAadhaarKycFileBinary({
   const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
   const parsedVerId = parsePositiveId(verificationId, 'Verification ID');
 
-  const customer = await customerModel.findCustomerById(parsedCustomerId);
+  const cid = normalizeCompanyId(auth?.companyId);
+  const customer = await customerModel.findCustomerById(parsedCustomerId, pool, {
+    companyId: cid,
+  });
   if (!customer) throw new AppError('Customer not found.', 404);
   await assertCustomerKycScope(customer, auth);
 
@@ -496,7 +509,10 @@ async function reviewAadhaarKycVerification({
   try {
     await conn.beginTransaction();
 
-    const customer = await customerModel.findCustomerById(parsedCustomerId, conn);
+    const cid = normalizeCompanyId(auth?.companyId);
+    const customer = await customerModel.findCustomerById(parsedCustomerId, conn, {
+      companyId: cid,
+    });
     if (!customer) throw new AppError('Customer not found.', 404);
 
     const row = await customerModel.findAadhaarKycVerificationById(
@@ -646,6 +662,14 @@ async function purgeAadhaarKycDocuments({
 
   const parsedCustomerId = parsePositiveId(customerId, 'Customer ID');
   const parsedVerId = parsePositiveId(verificationId, 'Verification ID');
+  const cid = normalizeCompanyId(auth?.companyId);
+
+  const customer = await customerModel.findCustomerById(parsedCustomerId, pool, {
+    companyId: cid,
+  });
+  if (!customer) {
+    throw new AppError('Aadhaar KYC verification record not found.', 404);
+  }
 
   const row = await customerModel.findAadhaarKycVerificationById(
     parsedCustomerId,

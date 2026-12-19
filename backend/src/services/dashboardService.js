@@ -2,6 +2,7 @@ const env = require('../config/env');
 const { pool } = require('../config/db');
 const companyModel = require('../models/companyModel');
 const rolePermissionModel = require('../models/rolePermissionModel');
+const { buildCompanyWhereClause, normalizeCompanyId } = require('../utils/tenantScope');
 
 async function getExistingTableSet() {
   const [rows] = await pool.query(
@@ -15,17 +16,27 @@ async function getExistingTableSet() {
 }
 
 async function getAdminDashboardSummary({ auth = null } = {}) {
+  const companyId = normalizeCompanyId(auth?.companyId);
   const canViewStaffActivity =
     !auth ||
     auth.role === 'Admin' ||
-    (await rolePermissionModel.hasRolePermission(auth.role, 'staff.view'));
+    (await rolePermissionModel.hasRolePermission(
+      auth.role,
+      'staff.view',
+      pool,
+      companyId
+    ));
 
+  const userScope = buildCompanyWhereClause('company_id', companyId);
   const [company, [customerRows], existingTables] = await Promise.all([
-    companyModel.findPrimaryCompany(),
+    companyId
+      ? companyModel.findCompanyById(companyId)
+      : companyModel.findPrimaryCompany(),
     pool.query(
       `SELECT COUNT(*) AS totalCustomers
        FROM users
-       WHERE role = 'Customer'`
+       WHERE role = 'Customer' AND ${userScope.clause}`,
+      userScope.params
     ),
     getExistingTableSet(),
   ]);
@@ -35,10 +46,13 @@ async function getAdminDashboardSummary({ auth = null } = {}) {
   let activeLoans = 0;
   let totalOutstanding = 0;
   let todaysCollection = 0;
-  let upcomingCollections = [];
 
   const now = new Date();
   const todayYmd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+  const loanScope = buildCompanyWhereClause('l.company_id', companyId);
+  const loanPlainScope = buildCompanyWhereClause('company_id', companyId);
+  const colScope = buildCompanyWhereClause('company_id', companyId);
 
   if (existingTables.has('loans')) {
     try {
@@ -59,9 +73,11 @@ async function getAdminDashboardSummary({ auth = null } = {}) {
          LEFT JOIN (
            SELECT loan_id, COALESCE(SUM(amount_paid), 0) AS collected_paid_amount
            FROM collections
+           WHERE ${colScope.clause}
            GROUP BY loan_id
          ) col_paid ON l.id = col_paid.loan_id
-         WHERE l.status = 'Active'`
+         WHERE l.status = 'Active' AND ${loanScope.clause}`,
+        [...colScope.params, ...loanScope.params]
       );
 
       activeLoans = Number(loanAggRows[0]?.activeLoans || 0);
@@ -73,7 +89,8 @@ async function getAdminDashboardSummary({ auth = null } = {}) {
              COUNT(DISTINCT id) AS activeLoans,
              COALESCE(SUM(outstanding_amount), 0) AS totalOutstanding
            FROM loans
-           WHERE status = 'Active'`
+           WHERE status = 'Active' AND ${loanPlainScope.clause}`,
+          loanPlainScope.params
         );
 
         activeLoans = Number(fallbackLoanRows[0]?.activeLoans || 0);
@@ -82,51 +99,14 @@ async function getAdminDashboardSummary({ auth = null } = {}) {
         throw error;
       }
     }
-
-    try {
-      const [upcomingRows] = await pool.query(
-        `SELECT
-           s.id,
-           cu.full_name AS customer_name,
-           l.loan_code AS loan_number,
-           s.due_date,
-           s.remaining_amount AS amount_due,
-           CASE
-             WHEN s.amount_paid > 0 THEN 'Partial'
-             WHEN s.due_date = ? THEN 'Due Today'
-             ELSE 'Upcoming'
-           END AS status
-         FROM loan_repayment_schedules s
-         INNER JOIN loans l ON s.loan_id = l.id
-         INNER JOIN customers c ON l.customer_id = c.id
-         INNER JOIN users cu ON c.user_id = cu.id
-         WHERE l.status = 'Active'
-           AND s.remaining_amount > 0
-           AND s.due_date >= ?
-         ORDER BY s.due_date ASC, s.id ASC
-         LIMIT 10`,
-        [todayYmd, todayYmd]
-      );
-
-      upcomingCollections = upcomingRows.map((row) => ({
-        id: row.id,
-        customerName: row.customer_name,
-        loanReference: row.loan_number,
-        dueDate: row.due_date,
-        amountDue: Number(row.amount_due || 0),
-        status: row.status,
-      }));
-    } catch (error) {
-      if (error?.code !== 'ER_NO_SUCH_TABLE') throw error;
-    }
   }
 
   if (existingTables.has('collections')) {
     const [todayRows] = await pool.query(
       `SELECT COALESCE(SUM(amount_paid), 0) AS todaysCollection
        FROM collections
-       WHERE payment_date = ?`,
-      [todayYmd]
+       WHERE payment_date = ? AND ${colScope.clause}`,
+      [todayYmd, ...colScope.params]
     );
 
     todaysCollection = Number(todayRows[0]?.todaysCollection || 0);
@@ -142,6 +122,7 @@ async function getAdminDashboardSummary({ auth = null } = {}) {
          created_at,
          last_login_at
        FROM users
+       WHERE ${userScope.clause}
        ORDER BY COALESCE(last_login_at, created_at) DESC
        LIMIT 10`
     : `SELECT
@@ -153,13 +134,13 @@ async function getAdminDashboardSummary({ auth = null } = {}) {
          created_at,
          last_login_at
        FROM users
-       WHERE role = 'Customer' OR id = ?
+       WHERE ${userScope.clause} AND (role = 'Customer' OR id = ?)
        ORDER BY COALESCE(last_login_at, created_at) DESC
        LIMIT 10`;
 
   const [activityRows] = canViewStaffActivity
-    ? await pool.query(activitySql)
-    : await pool.query(activitySql, [auth.userId]);
+    ? await pool.query(activitySql, userScope.params)
+    : await pool.query(activitySql, [...userScope.params, auth.userId]);
 
   const recentActivity = activityRows.map((row) => {
     const hasLoggedIn = Boolean(row.last_login_at);
@@ -190,7 +171,6 @@ async function getAdminDashboardSummary({ auth = null } = {}) {
       todaysCollection,
     },
     recentActivity,
-    upcomingCollections,
   };
 }
 

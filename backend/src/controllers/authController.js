@@ -1,25 +1,27 @@
 const authService = require('../services/authService');
-const customerService = require('../services/customerService');
 const {
   REFRESH_COOKIE_NAME,
   getRefreshCookieOptions,
   parseCookies,
 } = require('../utils/tokens');
 
-async function registerCustomer(req, res) {
-  const data = await customerService.registerPublicCustomer({
-    fullName: req.body?.fullName,
+async function registerCompany(req, res) {
+  const data = await authService.registerCompany({
+    companyName: req.body?.companyName ?? req.body?.company?.name,
+    fullName: req.body?.fullName ?? req.body?.adminFullName,
     username: req.body?.username,
-    mobile: req.body?.mobile,
+    mobile: req.body?.mobile ?? req.body?.mobileNumber,
     password: req.body?.password,
+    confirmPassword: req.body?.confirmPassword,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   });
 
   res.status(201).json({
     message:
-      'Customer account created successfully. You can now sign in with your username or mobile number.',
-    customer: data.customer,
+      'Company and administrator account created successfully. You can now sign in with your username or mobile number.',
+    company: data.company,
+    user: data.user,
   });
 }
 
@@ -121,7 +123,7 @@ async function changePassword(req, res) {
 }
 
 module.exports = {
-  registerCustomer,
+  registerCompany,
   login,
   refresh,
   logout,

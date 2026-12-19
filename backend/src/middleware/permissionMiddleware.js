@@ -40,7 +40,9 @@ function requirePermission(permissionKey, { allowCustomerOwnData = false } = {})
     try {
       const granted = await rolePermissionModel.hasRolePermission(
         role,
-        permissionKey
+        permissionKey,
+        undefined,
+        req.auth.companyId || null
       );
       if (!granted) {
         return next(

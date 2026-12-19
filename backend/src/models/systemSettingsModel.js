@@ -107,17 +107,78 @@ async function markSystemInitialized(conn = pool) {
   );
 }
 
-async function getLoanConfiguration(conn = pool) {
-  const keys = Object.values(LOAN_SETTING_KEYS);
+async function resolveEffectiveCompanyId(companyId, conn = pool) {
+  const num = Number(companyId);
+  if (Number.isInteger(num) && num > 0) {
+    return num;
+  }
+  const [companies] = await conn.query(
+    'SELECT id FROM companies ORDER BY id ASC LIMIT 2'
+  );
+  if (companies.length === 1) {
+    return companies[0].id;
+  }
+  return null;
+}
+
+async function readScopedSettingsMap(keys, companyId = null, conn = pool) {
   const placeholders = keys.map(() => '?').join(', ');
-  const [rows] = await conn.query(
+  const resolvedCompanyId = await resolveEffectiveCompanyId(companyId, conn);
+
+  const [globalRows] = await conn.query(
     `SELECT setting_key, setting_value
      FROM system_settings
      WHERE setting_key IN (${placeholders})`,
     keys
   );
+  const map = new Map(globalRows.map((r) => [r.setting_key, r.setting_value]));
 
-  const map = new Map(rows.map((r) => [r.setting_key, r.setting_value]));
+  if (resolvedCompanyId) {
+    const [companyRows] = await conn.query(
+      `SELECT setting_key, setting_value
+       FROM company_settings
+       WHERE company_id = ? AND setting_key IN (${placeholders})`,
+      [resolvedCompanyId, ...keys]
+    );
+    for (const row of companyRows) {
+      map.set(row.setting_key, row.setting_value);
+    }
+  }
+  return map;
+}
+
+async function writeScopedSettingsEntries(entries, companyId = null, conn = pool) {
+  const resolvedCompanyId = await resolveEffectiveCompanyId(companyId, conn);
+  if (resolvedCompanyId) {
+    for (const [key, value] of entries) {
+      await conn.query(
+        `INSERT INTO company_settings (company_id, setting_key, setting_value)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+        [resolvedCompanyId, key, value]
+      );
+    }
+  }
+
+  // Keep global fallback in sync only when installation has <= 1 company (for legacy tests)
+  const [companies] = await conn.query(
+    'SELECT id FROM companies ORDER BY id ASC LIMIT 2'
+  );
+  if (companies.length <= 1) {
+    for (const [key, value] of entries) {
+      await conn.query(
+        `INSERT INTO system_settings (setting_key, setting_value)
+         VALUES (?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+        [key, value]
+      );
+    }
+  }
+}
+
+async function getLoanConfiguration(conn = pool, companyId = null) {
+  const keys = Object.values(LOAN_SETTING_KEYS);
+  const map = await readScopedSettingsMap(keys, companyId, conn);
   const rawGuarantor = map.get(LOAN_SETTING_KEYS.guarantorMode);
   const guarantorMode = ['mandatory', 'optional', 'not_required'].includes(
     rawGuarantor
@@ -148,7 +209,7 @@ async function getLoanConfiguration(conn = pool) {
   };
 }
 
-async function updateLoanConfiguration(config, conn = pool) {
+async function updateLoanConfiguration(config, conn = pool, companyId = null) {
   const entries = [
     [LOAN_SETTING_KEYS.guarantorMode, config.guarantorMode],
     [LOAN_SETTING_KEYS.processingFeeType, config.processingFeeType],
@@ -157,28 +218,13 @@ async function updateLoanConfiguration(config, conn = pool) {
     [LOAN_SETTING_KEYS.lateFeeValue, String(config.lateFeeValue)],
   ];
 
-  for (const [key, value] of entries) {
-    await conn.query(
-      `INSERT INTO system_settings (setting_key, setting_value)
-       VALUES (?, ?)
-       ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
-      [key, value]
-    );
-  }
-  return getLoanConfiguration(conn);
+  await writeScopedSettingsEntries(entries, companyId, conn);
+  return getLoanConfiguration(conn, companyId);
 }
 
-async function getBusinessSettings(conn = pool) {
+async function getBusinessSettings(conn = pool, companyId = null) {
   const keys = Object.values(BUSINESS_SETTING_KEYS);
-  const placeholders = keys.map(() => '?').join(', ');
-  const [rows] = await conn.query(
-    `SELECT setting_key, setting_value
-     FROM system_settings
-     WHERE setting_key IN (${placeholders})`,
-    keys
-  );
-
-  const map = new Map(rows.map((r) => [r.setting_key, r.setting_value]));
+  const map = await readScopedSettingsMap(keys, companyId, conn);
   const rawCurrency = map.get(BUSINESS_SETTING_KEYS.currency);
   const rawDateFormat = map.get(BUSINESS_SETTING_KEYS.dateFormat);
   const rawFinancialYear = map.get(BUSINESS_SETTING_KEYS.financialYear);
@@ -196,34 +242,20 @@ async function getBusinessSettings(conn = pool) {
   };
 }
 
-async function updateBusinessSettings(settings, conn = pool) {
+async function updateBusinessSettings(settings, conn = pool, companyId = null) {
   const entries = [
     [BUSINESS_SETTING_KEYS.currency, settings.currency],
     [BUSINESS_SETTING_KEYS.dateFormat, settings.dateFormat],
     [BUSINESS_SETTING_KEYS.financialYear, settings.financialYear],
   ];
 
-  for (const [key, value] of entries) {
-    await conn.query(
-      `INSERT INTO system_settings (setting_key, setting_value)
-       VALUES (?, ?)
-       ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
-      [key, value]
-    );
-  }
-  return getBusinessSettings(conn);
+  await writeScopedSettingsEntries(entries, companyId, conn);
+  return getBusinessSettings(conn, companyId);
 }
 
-async function getAadhaarKycSettings(conn = pool) {
+async function getAadhaarKycSettings(conn = pool, companyId = null) {
   const keys = Object.values(KYC_SETTING_KEYS);
-  const placeholders = keys.map(() => '?').join(', ');
-  const [rows] = await conn.query(
-    `SELECT setting_key, setting_value
-     FROM system_settings
-     WHERE setting_key IN (${placeholders})`,
-    keys
-  );
-  const map = new Map(rows.map((r) => [r.setting_key, r.setting_value]));
+  const map = await readScopedSettingsMap(keys, companyId, conn);
   const rawThresh = Number(map.get(KYC_SETTING_KEYS.photoMatchThreshold));
   const rawUncertain = Number(map.get(KYC_SETTING_KEYS.photoUncertainLow));
   const rawRetention = Number(map.get(KYC_SETTING_KEYS.retentionDays));

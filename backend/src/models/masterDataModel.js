@@ -1,5 +1,6 @@
 const { pool } = require('../config/db');
 const { MASTER_DATA_CATEGORY_LIST } = require('../config/masterDataCatalog');
+const { buildCompanyWhereClause, normalizeCompanyId } = require('../utils/tenantScope');
 
 const SORT_COLUMN_MAP = {
   name: 't.name',
@@ -98,13 +99,16 @@ function mapRow(categoryKey, row) {
   return mapped;
 }
 
-async function getCategorySummaries() {
+async function getCategorySummaries(companyId = null) {
+  const scope = buildCompanyWhereClause('company_id', companyId);
   const queries = MASTER_DATA_CATEGORY_LIST.map(async (cat) => {
     const [rows] = await pool.query(
       `SELECT
          COUNT(*) AS totalCount,
          COALESCE(SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END), 0) AS activeCount
-       FROM \`${cat.table}\``
+       FROM \`${cat.table}\`
+       WHERE ${scope.clause}`,
+      scope.params
     );
     return {
       key: cat.key,
@@ -121,15 +125,16 @@ async function getCategorySummaries() {
 
 async function listRecords(
   categoryConfig,
-  { search = '', status = 'all', page = 1, limit = 25, sortBy = 'name', sortOrder = 'asc' }
+  { search = '', status = 'all', page = 1, limit = 25, sortBy = 'name', sortOrder = 'asc', companyId = null }
 ) {
   const { selectSql, fromSql } = buildSelectParts(
     categoryConfig.key,
     categoryConfig.table
   );
 
-  const conditions = [];
-  const params = [];
+  const scope = buildCompanyWhereClause('t.company_id', companyId);
+  const conditions = [scope.clause];
+  const params = [...scope.params];
 
   if (status === 'active') {
     conditions.push('t.is_active = 1');
@@ -181,17 +186,28 @@ async function listRecords(
   };
 }
 
-async function findById(categoryConfig, id) {
+async function findById(categoryConfig, id, companyId = undefined) {
   const { selectSql } = buildSelectParts(
     categoryConfig.key,
     categoryConfig.table
   );
-  const [rows] = await pool.query(`${selectSql} WHERE t.id = ? LIMIT 1`, [id]);
+  const params = [id];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('t.company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
+  const [rows] = await pool.query(
+    `${selectSql} WHERE t.id = ?${companyClause} LIMIT 1`,
+    params
+  );
   return rows[0] ? mapRow(categoryConfig.key, rows[0]) : null;
 }
 
-async function findDuplicate(categoryConfig, { name, code, excludeId = null }) {
-  const params = [name, code];
+async function findDuplicate(categoryConfig, { name, code, excludeId = null, companyId = null }) {
+  const scope = buildCompanyWhereClause('company_id', companyId);
+  const params = [...scope.params, name, code];
   let excludeClause = '';
   if (excludeId !== null && excludeId !== undefined) {
     excludeClause = 'AND id <> ?';
@@ -201,24 +217,32 @@ async function findDuplicate(categoryConfig, { name, code, excludeId = null }) {
   const [rows] = await pool.query(
     `SELECT id, name, code
      FROM \`${categoryConfig.table}\`
-     WHERE (name = ? OR code = ?) ${excludeClause}
+     WHERE ${scope.clause} AND (name = ? OR code = ?) ${excludeClause}
      LIMIT 1`,
     params
   );
   return rows[0] || null;
 }
 
-async function referenceExists(tableName, id) {
+async function referenceExists(tableName, id, companyId = undefined) {
+  const params = [id];
+  let companyClause = '';
+  if (companyId !== undefined) {
+    const scope = buildCompanyWhereClause('company_id', companyId);
+    companyClause = ` AND ${scope.clause}`;
+    params.push(...scope.params);
+  }
   const [rows] = await pool.query(
-    `SELECT id FROM \`${tableName}\` WHERE id = ? LIMIT 1`,
-    [id]
+    `SELECT id FROM \`${tableName}\` WHERE id = ?${companyClause} LIMIT 1`,
+    params
   );
   return rows.length > 0;
 }
 
 async function createRecord(categoryConfig, data) {
-  const columns = ['name', 'code', 'description', 'is_active', 'created_by', 'updated_by'];
+  const columns = ['company_id', 'name', 'code', 'description', 'is_active', 'created_by', 'updated_by'];
   const values = [
+    normalizeCompanyId(data.companyId),
     data.name,
     data.code,
     data.description || null,
@@ -276,22 +300,26 @@ async function updateRecord(categoryConfig, id, data) {
     values.push(data.isMandatory ? 1 : 0);
   }
 
-  values.push(id);
+  const scope = data.companyId !== undefined ? buildCompanyWhereClause('company_id', data.companyId) : null;
+  const companyClause = scope ? ` AND ${scope.clause}` : '';
+  values.push(id, ...(scope ? scope.params : []));
   const [result] = await pool.query(
     `UPDATE \`${categoryConfig.table}\`
      SET ${assignments.join(', ')}
-     WHERE id = ?`,
+     WHERE id = ?${companyClause}`,
     values
   );
   return result.affectedRows;
 }
 
-async function updateStatus(categoryConfig, id, { isActive, actorId }) {
+async function updateStatus(categoryConfig, id, { isActive, actorId, companyId = undefined }) {
+  const scope = companyId !== undefined ? buildCompanyWhereClause('company_id', companyId) : null;
+  const companyClause = scope ? ` AND ${scope.clause}` : '';
   const [result] = await pool.query(
     `UPDATE \`${categoryConfig.table}\`
      SET is_active = ?, updated_by = ?
-     WHERE id = ?`,
-    [isActive ? 1 : 0, actorId, id]
+     WHERE id = ?${companyClause}`,
+    [isActive ? 1 : 0, actorId, id, ...(scope ? scope.params : [])]
   );
   return result.affectedRows;
 }
