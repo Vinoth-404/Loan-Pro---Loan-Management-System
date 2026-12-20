@@ -8,7 +8,7 @@ const {
 
 async function login(req, res) {
   const result = await superAdminAuthService.loginSuperAdmin({
-    username: req.body?.username,
+    identifier: req.body?.identifier ?? req.body?.username,
     password: req.body?.password,
     rememberMe: Boolean(req.body?.rememberMe),
     userAgent: req.headers['user-agent'],
@@ -121,31 +121,29 @@ async function updateCompanyStatus(req, res) {
   });
 }
 
-async function archiveCompany(req, res) {
-  const data = await superAdminService.archiveCompany({
-    companyId: req.params.id,
-    reason: req.body?.reason,
-    superAdmin: req.superAdmin,
-    ipAddress: req.ip,
-    userAgent: req.headers['user-agent'],
-  });
-  res.status(200).json({
-    message: `Company "${data.company.companyName}" has been archived.`,
-    ...data,
-  });
+async function getSettingsProfile(req, res) {
+  const data = await superAdminService.getProfile(req.superAdmin.id);
+  res.status(200).json(data);
 }
 
-async function restoreCompany(req, res) {
-  const data = await superAdminService.restoreCompany({
-    companyId: req.params.id,
-    superAdmin: req.superAdmin,
-    ipAddress: req.ip,
-    userAgent: req.headers['user-agent'],
+async function updateSettingsProfile(req, res) {
+  const data = await superAdminService.updateProfile({
+    superAdminId: req.superAdmin.id,
+    payload: req.body,
   });
-  res.status(200).json({
-    message: `Company "${data.company.companyName}" has been restored to Active status.`,
-    ...data,
+  res.status(200).json(data);
+}
+
+async function changeSettingsPassword(req, res) {
+  const data = await superAdminService.changePassword({
+    superAdminId: req.superAdmin.id,
+    currentPassword: req.body?.currentPassword,
+    newPassword: req.body?.newPassword,
+    confirmNewPassword: req.body?.confirmNewPassword,
   });
+
+  res.clearCookie(SA_REFRESH_COOKIE_NAME, getSuperAdminRefreshCookieOptions());
+  res.status(200).json(data);
 }
 
 module.exports = {
@@ -153,11 +151,12 @@ module.exports = {
   refresh,
   logout,
   me,
+  getSettingsProfile,
+  updateSettingsProfile,
+  changeSettingsPassword,
   getDashboard,
   listCompanies,
   getCompanyDetail,
   editCompany,
   updateCompanyStatus,
-  archiveCompany,
-  restoreCompany,
 };

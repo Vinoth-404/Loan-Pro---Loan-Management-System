@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, Navigate, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Loader2, Shield } from 'lucide-react'
 import AuthLayout from '../../components/auth/AuthLayout'
 import FormField from '../../components/ui/FormField'
@@ -10,12 +10,30 @@ import { useSuperAdminAuth } from '../../hooks/useSuperAdminAuth'
 import { extractSuperAdminApiError } from '../../services/superAdminApi'
 import { loginSuperAdmin } from '../../services/superAdminService'
 import {
+  detectAccountIdentifierType,
+  normalizeIndianMobile,
   validateRequired,
-  validateUsername,
 } from '../../utils/authValidation'
 
+function validateSuperAdminIdentifier(value) {
+  const required = validateRequired(value, 'Username or mobile number')
+  if (required) return required
+  const trimmed = value.trim()
+  if (detectAccountIdentifierType(trimmed) === 'mobile') {
+    const normalized = normalizeIndianMobile(trimmed)
+    if (!/^[6-9]\d{9}$/.test(normalized)) {
+      return 'Enter a valid 10-digit Indian mobile number (starts with 6–9).'
+    }
+    return ''
+  }
+  if (!/^[a-zA-Z0-9._-]{3,50}$/.test(trimmed)) {
+    return 'Username must be 3–50 characters (letters, numbers, ".", "_", or "-").'
+  }
+  return ''
+}
+
 const SA_LOGIN_VALIDATORS = {
-  username: (value) => validateUsername(value),
+  identifier: (value) => validateSuperAdminIdentifier(value),
   password: (value) => validateRequired(value, 'Password'),
 }
 
@@ -23,8 +41,17 @@ export default function SuperAdminLoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [apiError, setApiError] = useState('')
 
-  const { superAdmin, setAuthenticatedSuperAdmin } = useSuperAdminAuth()
+  const {
+    superAdmin,
+    sessionNotice,
+    setAuthenticatedSuperAdmin,
+    clearSessionNotice,
+  } = useSuperAdminAuth()
+  const location = useLocation()
   const navigate = useNavigate()
+  const [noticeMessage, setNoticeMessage] = useState(
+    () => location.state?.notice || sessionNotice || ''
+  )
 
   const {
     values,
@@ -35,7 +62,7 @@ export default function SuperAdminLoginPage() {
     validateAll,
   } = useAuthForm(
     {
-      username: '',
+      identifier: '',
       password: '',
       rememberMe: false,
     },
@@ -51,13 +78,15 @@ export default function SuperAdminLoginPage() {
     if (isSubmitting) return
 
     setApiError('')
-    const isValid = validateAll(['username', 'password'])
+    setNoticeMessage('')
+    clearSessionNotice()
+    const isValid = validateAll(['identifier', 'password'])
     if (!isValid) return
 
     setIsSubmitting(true)
     try {
       const data = await loginSuperAdmin({
-        username: values.username.trim(),
+        identifier: values.identifier.trim(),
         password: values.password,
         rememberMe: values.rememberMe,
       })
@@ -81,6 +110,13 @@ export default function SuperAdminLoginPage() {
       subtitle="Platform-level company administration portal."
     >
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+        {(noticeMessage || sessionNotice) && !apiError ? (
+          <StatusBanner
+            tone="success"
+            title="Password updated"
+            message={noticeMessage || sessionNotice}
+          />
+        ) : null}
         {apiError ? (
           <StatusBanner
             tone="error"
@@ -90,20 +126,20 @@ export default function SuperAdminLoginPage() {
         ) : null}
 
         <FormField
-          id="sa-login-username"
-          name="username"
-          label="Super Admin Username"
-          value={values.username}
-          onChange={handleChange('username')}
-          onBlur={handleBlur('username')}
-          error={errors.username}
+          id="sa-login-identifier"
+          name="identifier"
+          label="Username or Mobile Number"
+          value={values.identifier}
+          onChange={handleChange('identifier')}
+          onBlur={handleBlur('identifier')}
+          error={errors.identifier}
           required
           autoComplete="username"
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
           enterKeyHint="next"
-          inputRef={registerRef('username')}
+          inputRef={registerRef('identifier')}
         />
 
         <PasswordField

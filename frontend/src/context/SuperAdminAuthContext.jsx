@@ -9,6 +9,7 @@ import {
 
 export function SuperAdminAuthProvider({ children }) {
   const [superAdmin, setSuperAdmin] = useState(null)
+  const [sessionNotice, setSessionNotice] = useState('')
   const [isAuthReady, setIsAuthReady] = useState(
     () => !hasSuperAdminSessionHint()
   )
@@ -50,11 +51,25 @@ export function SuperAdminAuthProvider({ children }) {
 
   const setAuthenticatedSuperAdmin = (nextUser) => {
     setSuperAdmin(nextUser || null)
+    if (nextUser) {
+      setSessionNotice('')
+    }
     setIsAuthReady(true)
+  }
+
+  const clearSuperAdminSession = (notice = '') => {
+    setSessionNotice(notice || '')
+    setSuperAdmin(null)
+    setIsAuthReady(true)
+  }
+
+  const clearSessionNotice = () => {
+    setSessionNotice('')
   }
 
   const signOutSuperAdmin = async () => {
     await logoutSuperAdmin()
+    setSessionNotice('')
     setSuperAdmin(null)
   }
 
@@ -62,8 +77,11 @@ export function SuperAdminAuthProvider({ children }) {
     <SuperAdminAuthContext.Provider
       value={{
         superAdmin,
+        sessionNotice,
         isAuthReady,
         setAuthenticatedSuperAdmin,
+        clearSuperAdminSession,
+        clearSessionNotice,
         signOutSuperAdmin,
       }}
     >

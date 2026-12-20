@@ -15,6 +15,14 @@ const superAdminLoginLimiter = createRateLimiter({
   keyPrefix: 'super-admin-login',
 });
 
+const superAdminPasswordLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  message:
+    'Too many password change attempts. Please wait a few minutes and try again.',
+  keyGenerator: (req) => `sa-pwd:${req.superAdmin?.id || req.ip}`,
+});
+
 // Dedicated platform Super Admin authentication endpoints
 router.post('/auth/login', superAdminLoginLimiter, superAdminController.login);
 router.post('/auth/refresh', superAdminController.refresh);
@@ -29,7 +37,14 @@ router.get('/companies', superAdminController.listCompanies);
 router.get('/companies/:id', superAdminController.getCompanyDetail);
 router.put('/companies/:id', superAdminController.editCompany);
 router.patch('/companies/:id/status', superAdminController.updateCompanyStatus);
-router.post('/companies/:id/archive', superAdminController.archiveCompany);
-router.post('/companies/:id/restore', superAdminController.restoreCompany);
+
+// Platform Super Admin Settings endpoints
+router.get('/settings/profile', superAdminController.getSettingsProfile);
+router.put('/settings/profile', superAdminController.updateSettingsProfile);
+router.patch(
+  '/settings/password',
+  superAdminPasswordLimiter,
+  superAdminController.changeSettingsPassword
+);
 
 module.exports = router;

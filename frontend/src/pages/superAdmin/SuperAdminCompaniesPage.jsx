@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Archive,
   Building2,
   Eye,
   Pencil,
@@ -23,7 +22,6 @@ import StatusBanner from '../../components/ui/StatusBanner'
 import { APP_UI } from '../../components/ui/layoutTokens'
 import { extractSuperAdminApiError } from '../../services/superAdminApi'
 import {
-  archiveSuperAdminCompany,
   fetchSuperAdminCompanyDetail,
   listSuperAdminCompanies,
   updateSuperAdminCompany,
@@ -54,7 +52,6 @@ export default function SuperAdminCompaniesPage() {
     total: 0,
     totalPages: 1,
   })
-  const [recoveryDays, setRecoveryDays] = useState(30)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [bannerMessage, setBannerMessage] = useState('')
@@ -87,9 +84,6 @@ export default function SuperAdminCompaniesPage() {
         setPagination(
           res.pagination || { page: 1, limit: 15, total: 0, totalPages: 1 }
         )
-        if (res.recoveryPeriodDays) {
-          setRecoveryDays(res.recoveryPeriodDays)
-        }
       } catch (err) {
         if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return
         setError(
@@ -140,18 +134,11 @@ export default function SuperAdminCompaniesPage() {
 
   const handleConfirmAction = async (reason) => {
     if (!confirmState) return
-    if (confirmState.kind === 'status') {
-      const res = await updateSuperAdminCompanyStatus(confirmState.company.id, {
-        status: confirmState.nextStatus,
-        reason,
-      })
-      setBannerMessage(res.message || 'Company status updated.')
-    } else if (confirmState.kind === 'archive') {
-      const res = await archiveSuperAdminCompany(confirmState.company.id, {
-        reason,
-      })
-      setBannerMessage(res.message || 'Company archived.')
-    }
+    const res = await updateSuperAdminCompanyStatus(confirmState.company.id, {
+      status: confirmState.nextStatus,
+      reason,
+    })
+    setBannerMessage(res.message || 'Company status updated.')
     await loadCompanies()
   }
 
@@ -227,7 +214,6 @@ export default function SuperAdminCompaniesPage() {
                   <option value="all">All Statuses</option>
                   <option value="Active">Active</option>
                   <option value="Suspended">Suspended</option>
-                  <option value="Archived">Archived</option>
                 </select>
 
                 <button type="submit" className={APP_UI.btnPrimary}>
@@ -339,22 +325,6 @@ export default function SuperAdminCompaniesPage() {
                                     />
                                     {isSuspended ? 'Activate' : 'Deactivate'}
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setConfirmState({
-                                        kind: 'archive',
-                                        company,
-                                      })
-                                    }
-                                    className={APP_UI.rowBtn}
-                                  >
-                                    <Archive
-                                      className="h-3.5 w-3.5"
-                                      aria-hidden="true"
-                                    />
-                                    Archive
-                                  </button>
                                 </>
                               ) : null}
                             </div>
@@ -424,30 +394,19 @@ export default function SuperAdminCompaniesPage() {
           key={`${confirmState.kind}-${confirmState.company?.id}-${confirmState.nextStatus || ''}`}
           isOpen
           title={
-            confirmState.kind === 'archive'
-              ? 'Archive Company'
-              : confirmState.nextStatus === 'Suspended'
-                ? 'Deactivate Company'
-                : 'Activate Company'
+            confirmState.nextStatus === 'Suspended'
+              ? 'Deactivate Company'
+              : 'Activate Company'
           }
           description={
-            confirmState.kind === 'archive'
-              ? `Archive "${confirmState.company.companyName}"? All company users will lose login and API access, while all company and financial records remain preserved. Standard restoration stays available for ${recoveryDays} days.`
-              : confirmState.nextStatus === 'Suspended'
-                ? `Deactivate "${confirmState.company.companyName}"? Login and protected API access will be blocked for all users of this company without deleting any records.`
-                : `Reactivate "${confirmState.company.companyName}"? Login and workspace access will be restored for this company's users.`
+            confirmState.nextStatus === 'Suspended'
+              ? `Deactivate "${confirmState.company.companyName}"? Login and protected API access will be blocked for all users of this company without deleting any records.`
+              : `Reactivate "${confirmState.company.companyName}"? Login and workspace access will be restored for this company's users.`
           }
           confirmLabel={
-            confirmState.kind === 'archive'
-              ? 'Archive Company'
-              : confirmState.nextStatus === 'Suspended'
-                ? 'Deactivate'
-                : 'Activate'
+            confirmState.nextStatus === 'Suspended' ? 'Deactivate' : 'Activate'
           }
-          showReasonInput={
-            confirmState.kind === 'archive' ||
-            confirmState.nextStatus === 'Suspended'
-          }
+          showReasonInput={confirmState.nextStatus === 'Suspended'}
           onConfirm={handleConfirmAction}
           onClose={() => setConfirmState(null)}
         />

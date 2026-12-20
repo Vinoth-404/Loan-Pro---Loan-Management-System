@@ -51,6 +51,7 @@ const SCHEMA_STATEMENTS = [
     full_name VARCHAR(120) NOT NULL,
     username VARCHAR(50) NOT NULL,
     email VARCHAR(150) NOT NULL,
+    mobile_number VARCHAR(20) NULL DEFAULT NULL,
     password_hash VARCHAR(255) NOT NULL,
     status ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
     token_version INT UNSIGNED NOT NULL DEFAULT 0,
@@ -61,6 +62,7 @@ const SCHEMA_STATEMENTS = [
     UNIQUE KEY uq_super_admins_singleton (singleton_key),
     UNIQUE KEY uq_super_admins_username (username),
     UNIQUE KEY uq_super_admins_email (email),
+    UNIQUE KEY uq_super_admins_mobile_number (mobile_number),
     CONSTRAINT chk_super_admins_singleton CHECK (singleton_key = 1)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
@@ -1684,6 +1686,34 @@ async function migrateSuperAdminSchema(targetPool, dbName) {
      )
      WHERE c.primary_admin_user_id IS NULL`
   );
+
+  // Additive migration: mobile_number on super_admins (nullable, unique when set)
+  const saMobileCol = await getColumnType(
+    targetPool,
+    dbName,
+    'super_admins',
+    'mobile_number'
+  );
+  if (!saMobileCol) {
+    await targetPool.query(
+      'ALTER TABLE super_admins ADD COLUMN mobile_number VARCHAR(20) NULL DEFAULT NULL AFTER email'
+    );
+  }
+  await targetPool.query(
+    "UPDATE super_admins SET mobile_number = NULL WHERE TRIM(COALESCE(mobile_number, '')) = ''"
+  );
+  if (
+    !(await hasIndex(
+      targetPool,
+      dbName,
+      'super_admins',
+      'uq_super_admins_mobile_number'
+    ))
+  ) {
+    await targetPool.query(
+      'ALTER TABLE super_admins ADD UNIQUE KEY uq_super_admins_mobile_number (mobile_number)'
+    );
+  }
 }
 
 async function ensureCompanyColumnAndIndex(

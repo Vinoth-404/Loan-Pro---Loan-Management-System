@@ -9,12 +9,13 @@ import superAdminApi, {
 export { hasSuperAdminSessionHint }
 
 export async function loginSuperAdmin({
+  identifier,
   username,
   password,
   rememberMe = false,
 }) {
   const { data } = await superAdminApi.post('/super-admin/auth/login', {
-    username,
+    identifier: identifier ?? username,
     password,
     rememberMe,
   })
@@ -78,17 +79,42 @@ export async function updateSuperAdminCompanyStatus(
   return data
 }
 
-export async function archiveSuperAdminCompany(companyId, { reason } = {}) {
-  const { data } = await superAdminApi.post(
-    `/super-admin/companies/${companyId}/archive`,
-    { reason }
-  )
+export async function fetchSuperAdminProfile(signal) {
+  const { data } = await superAdminApi.get('/super-admin/settings/profile', {
+    signal,
+  })
   return data
 }
 
-export async function restoreSuperAdminCompany(companyId) {
-  const { data } = await superAdminApi.post(
-    `/super-admin/companies/${companyId}/restore`
+export async function updateSuperAdminProfile({
+  fullName,
+  username,
+  mobileNumber,
+  email,
+}) {
+  const { data } = await superAdminApi.put('/super-admin/settings/profile', {
+    fullName,
+    username,
+    mobileNumber,
+    email,
+  })
+  return data
+}
+
+export async function changeSuperAdminPassword({
+  currentPassword,
+  newPassword,
+  confirmNewPassword,
+}) {
+  const { data } = await superAdminApi.patch(
+    '/super-admin/settings/password',
+    {
+      currentPassword,
+      newPassword,
+      confirmNewPassword,
+    }
   )
+  clearSuperAdminAccessToken()
+  markSuperAdminSessionHint(false)
   return data
 }

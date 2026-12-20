@@ -139,11 +139,17 @@ superAdminApi.interceptors.response.use(
       requestUrl.includes('/super-admin/auth/refresh') ||
       requestUrl.includes('/super-admin/auth/logout')
 
+    const errorMsg = String(error.response?.data?.message || '').toLowerCase()
+    const isPasswordVerificationFailure =
+      requestUrl.includes('/super-admin/settings/password') &&
+      !errorMsg.includes('token')
+
     if (
       error.response?.status === 401 &&
       originalRequest &&
       !originalRequest._retry &&
-      !isAuthEndpoint
+      !isAuthEndpoint &&
+      !isPasswordVerificationFailure
     ) {
       originalRequest._retry = true
       try {

@@ -28,10 +28,10 @@ import RegisterPage from './pages/RegisterPage'
 import SettingsPage from './pages/SettingsPage'
 import SetupPage from './pages/SetupPage'
 import StaffManagementPage from './pages/StaffManagementPage'
-import SuperAdminArchivedCompaniesPage from './pages/superAdmin/SuperAdminArchivedCompaniesPage'
 import SuperAdminCompaniesPage from './pages/superAdmin/SuperAdminCompaniesPage'
 import SuperAdminDashboardPage from './pages/superAdmin/SuperAdminDashboardPage'
 import SuperAdminLoginPage from './pages/superAdmin/SuperAdminLoginPage'
+import SuperAdminSettingsPage from './pages/superAdmin/SuperAdminSettingsPage'
 import ReportsHubPage from './pages/ReportsHubPage'
 import CollectionReportPage from './pages/reports/CollectionReportPage'
 import CollectorPerformanceReportPage from './pages/reports/CollectorPerformanceReportPage'
@@ -61,10 +61,7 @@ function SuperAdminRoutesView() {
         <Route element={<SuperAdminProtectedRoute />}>
           <Route path="dashboard" element={<SuperAdminDashboardPage />} />
           <Route path="companies" element={<SuperAdminCompaniesPage />} />
-          <Route
-            path="archived"
-            element={<SuperAdminArchivedCompaniesPage />}
-          />
+          <Route path="settings" element={<SuperAdminSettingsPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/super-admin/login" replace />} />
       </Routes>

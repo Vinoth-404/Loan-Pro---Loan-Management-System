@@ -18,6 +18,7 @@ const {
   seedRolesAndPermissions,
 } = require('../src/config/schema');
 const app = require('../src/app');
+const superAdminModel = require('../src/models/superAdminModel');
 const { createInitialSuperAdmin } = require('../src/scripts/createSuperAdmin');
 const {
   assertSafeTestDatabase,
@@ -166,6 +167,13 @@ test('1. One-time Super Admin provisioning enforces validation, concurrent singl
   const created = fulfilled[0].value;
   saId = created.id;
   assert.equal(created.role, 'Super Admin');
+
+  if (created.username !== 'platform_super') {
+    await dbConn.query(
+      "UPDATE super_admins SET full_name = 'Platform Owner', username = 'platform_super', email = 'super@loanpro.local' WHERE id = ?",
+      [saId]
+    );
+  }
 
   // Sequential duplicate creation refused (409)
   await assert.rejects(
@@ -395,7 +403,7 @@ test('3. Dashboard KPIs and New Registrations reporting period match live databa
   assert.equal(dash.summary.totalCompanies, 3);
   assert.equal(dash.summary.activeCompanies, 3);
   assert.equal(dash.summary.suspendedCompanies, 0);
-  assert.equal(dash.summary.archivedCompanies, 0);
+  assert.equal(dash.summary.archivedCompanies, undefined);
   assert.equal(dash.summary.newRegistrations, 2);
   assert.equal(dash.reportingPeriod.label, 'Current Month');
   assert.ok(dash.reportingPeriod.periodStart);
@@ -606,8 +614,6 @@ test('4. Primary Admin backfill/reference isolation, all-role RBAC denials, sear
       ['GET', `/super-admin/companies/${betaCompanyId}`],
       ['PUT', `/super-admin/companies/${betaCompanyId}`],
       ['PATCH', `/super-admin/companies/${betaCompanyId}/status`],
-      ['POST', `/super-admin/companies/${betaCompanyId}/archive`],
-      ['POST', `/super-admin/companies/${betaCompanyId}/restore`],
     ]) {
       const denied = await fetch(`${baseUrl}${urlPath}`, {
         method,
@@ -820,39 +826,61 @@ test('5. Suspend blocks all tenant users (login, active tokens, refresh) without
   assert.equal((await custApi.json()).summary.totalCustomers, 1);
 });
 
-test('6. Archive blocks access and sets 30-day window; Restore works before expiry, rejects after expiry, preserves financial data, and audit FK restricts delete', async () => {
+test('6. Archive and Restore endpoints and status filters are removed while existing DB columns/records and audit FK integrity remain preserved', async () => {
   const saToken = (await loginSuperAdmin('platform_super', 'SuperStrong@123')).body
     .accessToken;
-  const activeAlphaToken = (await loginTenant('alpha_admin', 'Strong@123')).body
-    .accessToken;
 
-  // Archive Alpha Capital
-  const archiveRes = await fetch(
-    `${baseUrl}/super-admin/companies/${alphaCompanyId}/archive`,
-    {
+  // Archive and Restore endpoints are removed (404)
+  for (const endpoint of [
+    `/super-admin/companies/${alphaCompanyId}/archive`,
+    `/super-admin/companies/${alphaCompanyId}/restore`,
+  ]) {
+    const res = await fetch(`${baseUrl}${endpoint}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${saToken}`,
       },
-      body: JSON.stringify({ reason: 'Voluntary closure' }),
+      body: JSON.stringify({}),
+    });
+    assert.equal(res.status, 404, `Expected 404 for removed ${endpoint}`);
+  }
+
+  // Archived status filter is rejected (400)
+  const archFilterRes = await fetch(
+    `${baseUrl}/super-admin/companies?status=Archived`,
+    {
+      headers: { Authorization: `Bearer ${saToken}` },
     }
   );
-  assert.equal(archiveRes.status, 200);
-  const archBody = await archiveRes.json();
-  assert.equal(archBody.company.status, 'Archived');
-  assert.equal(archBody.company.canRestore, true);
-  assert.equal(archBody.company.recoveryDaysRemaining, 30);
+  assert.equal(archFilterRes.status, 400);
 
-  // Archived company blocks login, existing API access, direct status toggles, and direct edits
-  const archLogin = await loginTenant('alpha_admin', 'Strong@123');
-  assert.equal(archLogin.status, 403);
-  assert.match(archLogin.body.message, /archived/i);
+  // Preserve DB columns (archived_at, archive_recovery_until) and legacy Archived tenant access blocking
+  const [cols] = await dbConn.query(
+    `SELECT COLUMN_NAME
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'companies'
+       AND COLUMN_NAME IN ('archived_at', 'archive_recovery_until')`,
+    [TEST_DB]
+  );
+  assert.equal(cols.length, 2);
+
+  const activeGammaToken = (await loginTenant('gamma_admin', 'Strong@123')).body
+    .accessToken;
+  await dbConn.query(
+    "UPDATE companies SET status = 'Archived', archived_at = NOW() WHERE id = ?",
+    [gammaCompanyId]
+  );
+
+  // Existing archived records remain preserved and tenant access stays blocked
+  const gammaLogin = await loginTenant('gamma_admin', 'Strong@123');
+  assert.equal(gammaLogin.status, 403);
+  assert.match(gammaLogin.body.message, /archived/i);
 
   assert.equal(
     (
       await fetch(`${baseUrl}/loans`, {
-        headers: { Authorization: `Bearer ${activeAlphaToken}` },
+        headers: { Authorization: `Bearer ${activeGammaToken}` },
       })
     ).status,
     403
@@ -860,7 +888,7 @@ test('6. Archive blocks access and sets 30-day window; Restore works before expi
 
   assert.equal(
     (
-      await fetch(`${baseUrl}/super-admin/companies/${alphaCompanyId}/status`, {
+      await fetch(`${baseUrl}/super-admin/companies/${gammaCompanyId}/status`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -874,7 +902,7 @@ test('6. Archive blocks access and sets 30-day window; Restore works before expi
 
   assert.equal(
     (
-      await fetch(`${baseUrl}/super-admin/companies/${alphaCompanyId}`, {
+      await fetch(`${baseUrl}/super-admin/companies/${gammaCompanyId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -884,70 +912,14 @@ test('6. Archive blocks access and sets 30-day window; Restore works before expi
           companyName: 'Cannot Edit Archived',
           companyMobileNumber: '9822200088',
           companyEmail: '',
-          adminFullName: 'Alpha Owner Updated',
-          adminMobileNumber: '9822200077',
+          adminFullName: 'Gamma Owner',
+          adminMobileNumber: '9822200003',
           adminEmail: '',
         }),
       })
     ).status,
     409
   );
-
-  // Restore within 30-day window -> restores Active access
-  const restoreRes = await fetch(
-    `${baseUrl}/super-admin/companies/${alphaCompanyId}/restore`,
-    {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${saToken}` },
-    }
-  );
-  assert.equal(restoreRes.status, 200);
-  const restoredBody = await restoreRes.json();
-  assert.equal(restoredBody.company.status, 'Active');
-  assert.ok(
-    restoredBody.auditLogs.some((l) => l.eventType === 'COMPANY_RESTORED')
-  );
-  assert.equal((await loginTenant('alpha_admin', 'Strong@123')).status, 200);
-
-  // Re-archive and simulate expired 30-day recovery window
-  assert.equal(
-    (
-      await fetch(`${baseUrl}/super-admin/companies/${alphaCompanyId}/archive`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${saToken}`,
-        },
-        body: JSON.stringify({ reason: 'Expired check' }),
-      })
-    ).status,
-    200
-  );
-
-  await dbConn.query(
-    'UPDATE companies SET archive_recovery_until = DATE_SUB(NOW(), INTERVAL 1 SECOND) WHERE id = ?',
-    [alphaCompanyId]
-  );
-
-  const expiredList = await (
-    await fetch(`${baseUrl}/super-admin/companies?status=Archived`, {
-      headers: { Authorization: `Bearer ${saToken}` },
-    })
-  ).json();
-  const alphaArchivedItem = expiredList.items.find(
-    (c) => c.id === alphaCompanyId
-  );
-  assert.equal(alphaArchivedItem.canRestore, false);
-  assert.equal(alphaArchivedItem.recoveryExpired, true);
-
-  const expiredRestore = await fetch(
-    `${baseUrl}/super-admin/companies/${alphaCompanyId}/restore`,
-    {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${saToken}` },
-    }
-  );
-  assert.equal(expiredRestore.status, 409);
 
   // Company, customer, and loan financial records remain 100% preserved
   const [[preservedCust]] = await dbConn.query(
@@ -967,4 +939,512 @@ test('6. Archive blocks access and sets 30-day window; Restore works before expi
     () => dbConn.query('DELETE FROM companies WHERE id = ?', [alphaCompanyId]),
     (err) => err && err.code === 'ER_ROW_IS_REFERENCED_2'
   );
+});
+
+test('7. Super Admin Settings Personal Details enforces RBAC, normalization, uniqueness, immutable fields, and profile updates', async () => {
+  const saLogin = await loginSuperAdmin('platform_super', 'SuperStrong@123');
+  assert.equal(saLogin.status, 200);
+  const saToken = saLogin.body.accessToken;
+
+  const betaAdminToken = (await loginTenant('beta_admin', 'Strong@123')).body
+    .accessToken;
+  assert.ok(betaAdminToken);
+
+  const betaPwdHash = await bcrypt.hash('Strong@123', 10);
+  await dbConn.query(
+    `INSERT INTO users (
+      company_id, full_name, username, email, mobile_number, password_hash, role, status, force_password_change
+    ) VALUES
+      (?, 'Beta Manager', 'beta_mgr', 'beta_mgr@example.com', '9833300011', ?, 'Manager', 'Active', 0),
+      (?, 'Beta Collector', 'beta_col', 'beta_col@example.com', '9833300012', ?, 'Collector', 'Active', 0),
+      (?, 'Beta Customer', '9833300099', NULL, '9833300099', ?, 'Customer', 'Active', 0)`,
+    [
+      betaCompanyId,
+      betaPwdHash,
+      betaCompanyId,
+      betaPwdHash,
+      betaCompanyId,
+      betaPwdHash,
+    ]
+  );
+
+  const betaMgrToken = (await loginTenant('beta_mgr', 'Strong@123')).body
+    .accessToken;
+  const betaColToken = (await loginTenant('beta_col', 'Strong@123')).body
+    .accessToken;
+  const betaCustToken = (await loginTenant('9833300099', 'Strong@123')).body
+    .accessToken;
+
+  // Unauthenticated and all 4 tenant roles cannot access Super Admin Settings APIs
+  for (const [method, urlPath] of [
+    ['GET', '/super-admin/settings/profile'],
+    ['PUT', '/super-admin/settings/profile'],
+    ['PATCH', '/super-admin/settings/password'],
+  ]) {
+    const unauth = await fetch(`${baseUrl}${urlPath}`, { method });
+    assert.equal(unauth.status, 401);
+
+    for (const tenantToken of [
+      betaAdminToken,
+      betaMgrToken,
+      betaColToken,
+      betaCustToken,
+    ]) {
+      const denied = await fetch(`${baseUrl}${urlPath}`, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tenantToken}`,
+        },
+        body: method === 'GET' ? undefined : JSON.stringify({}),
+      });
+      assert.equal(denied.status, 403);
+    }
+  }
+
+  // Fetch profile returns clean details without exposing hashes or token_version
+  const getRes = await fetch(`${baseUrl}/super-admin/settings/profile`, {
+    headers: { Authorization: `Bearer ${saToken}` },
+  });
+  assert.equal(getRes.status, 200);
+  const getText = await getRes.text();
+  assert.equal(getText.includes('passwordHash'), false);
+  assert.equal(getText.includes('password_hash'), false);
+  assert.equal(getText.includes('token_version'), false);
+  assert.equal(getText.includes('tokenVersion'), false);
+  const getBody = JSON.parse(getText);
+  assert.equal(getBody.profile.id, saId);
+  assert.equal(getBody.profile.username, 'platform_super');
+  assert.equal(getBody.profile.role, 'Super Admin');
+  assert.equal(getBody.profile.status, 'Active');
+
+  // Validation rejects missing name, bad username, and invalid email
+  for (const badPayload of [
+    { fullName: 'A', username: 'platform_super', email: 'super@loanpro.local' },
+    { fullName: 'Platform Owner', username: 'ab', email: 'super@loanpro.local' },
+    { fullName: 'Platform Owner', username: 'platform_super', email: 'not-valid' },
+    { fullName: 'Platform Owner', username: 'platform_super', email: '' },
+  ]) {
+    const badRes = await fetch(`${baseUrl}/super-admin/settings/profile`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${saToken}`,
+      },
+      body: JSON.stringify(badPayload),
+    });
+    assert.equal(badRes.status, 400);
+  }
+
+  // DB unique indexes for username & email exist on super_admins
+  const [saIndexes] = await dbConn.query(
+    `SELECT INDEX_NAME, NON_UNIQUE
+     FROM INFORMATION_SCHEMA.STATISTICS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'super_admins'
+       AND INDEX_NAME IN ('uq_super_admins_username', 'uq_super_admins_email')`,
+    [TEST_DB]
+  );
+  assert.ok(
+    saIndexes.some(
+      (idx) => idx.INDEX_NAME === 'uq_super_admins_username' && Number(idx.NON_UNIQUE) === 0
+    )
+  );
+  assert.ok(
+    saIndexes.some(
+      (idx) => idx.INDEX_NAME === 'uq_super_admins_email' && Number(idx.NON_UNIQUE) === 0
+    )
+  );
+
+  // Duplicate username & email conflicts reject cleanly with 409
+  const origFindConflict = superAdminModel.findConflictingSuperAdmin;
+  try {
+    superAdminModel.findConflictingSuperAdmin = async ({ username }) => ({
+      id: 999999,
+      username,
+      email: 'other@loanpro.local',
+    });
+    const dupUserRes = await fetch(`${baseUrl}/super-admin/settings/profile`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${saToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Platform Owner',
+        username: 'taken_user',
+        email: 'fresh@loanpro.local',
+      }),
+    });
+    assert.equal(dupUserRes.status, 409);
+    assert.match((await dupUserRes.json()).message, /username/i);
+
+    superAdminModel.findConflictingSuperAdmin = async ({ email }) => ({
+      id: 999999,
+      username: 'other_sa',
+      email,
+    });
+    const dupEmailRes = await fetch(`${baseUrl}/super-admin/settings/profile`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${saToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Platform Owner',
+        username: 'fresh_user',
+        email: 'taken@loanpro.local',
+      }),
+    });
+    assert.equal(dupEmailRes.status, 409);
+    assert.match((await dupEmailRes.json()).message, /email/i);
+  } finally {
+    superAdminModel.findConflictingSuperAdmin = origFindConflict;
+  }
+
+  // Successful profile update normalizes fields and refuses role/status/id tampering
+  const updateRes = await fetch(`${baseUrl}/super-admin/settings/profile`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${saToken}`,
+    },
+    body: JSON.stringify({
+      id: 999999,
+      role: 'Admin',
+      status: 'Inactive',
+      fullName: '  Platform   Director  ',
+      username: '  Platform_Master  ',
+      email: '  DIRECTOR@LoanPro.IN ',
+    }),
+  });
+  assert.equal(updateRes.status, 200);
+  const updateBody = await updateRes.json();
+  assert.equal(updateBody.profile.id, saId);
+  assert.equal(updateBody.profile.fullName, 'Platform Director');
+  assert.equal(updateBody.profile.username, 'platform_master');
+  assert.equal(updateBody.profile.email, 'director@loanpro.in');
+  assert.equal(updateBody.profile.role, 'Super Admin');
+  assert.equal(updateBody.profile.status, 'Active');
+
+  // Existing dashboard & companies remain unaffected and login works with new username
+  const updatedLogin = await loginSuperAdmin('platform_master', 'SuperStrong@123');
+  assert.equal(updatedLogin.status, 200);
+  assert.equal(updatedLogin.body.user.username, 'platform_master');
+  const dashRes = await fetch(`${baseUrl}/super-admin/dashboard`, {
+    headers: { Authorization: `Bearer ${updatedLogin.body.accessToken}` },
+  });
+  assert.equal(dashRes.status, 200);
+});
+
+test('8. Super Admin Change Password verifies current password, updates bcrypt hash, increments token_version, and revokes all sessions', async () => {
+  const sessionA = await loginSuperAdmin('platform_master', 'SuperStrong@123');
+  const sessionB = await loginSuperAdmin('platform_master', 'SuperStrong@123');
+  assert.equal(sessionA.status, 200);
+  assert.equal(sessionB.status, 200);
+
+  const tokenA = sessionA.body.accessToken;
+  const tokenB = sessionB.body.accessToken;
+  const cookieA = getCookieDetails(sessionA.setCookies, 'lpm_sa_refresh_token');
+  const cookieB = getCookieDetails(sessionB.setCookies, 'lpm_sa_refresh_token');
+  assert.ok(cookieA.pair && cookieB.pair);
+
+  const [[beforeRow]] = await dbConn.query(
+    'SELECT password_hash, token_version FROM super_admins WHERE id = ?',
+    [saId]
+  );
+
+  // Reject wrong current password, weak password, mismatched confirmation, and password reuse
+  const wrongCurrent = await fetch(`${baseUrl}/super-admin/settings/password`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${tokenA}`,
+    },
+    body: JSON.stringify({
+      currentPassword: 'WrongPassword@123',
+      newPassword: 'NewSuperStrong@999',
+      confirmNewPassword: 'NewSuperStrong@999',
+    }),
+  });
+  assert.equal(wrongCurrent.status, 401);
+
+  for (const invalidPwdBody of [
+    {
+      currentPassword: 'SuperStrong@123',
+      newPassword: 'weak',
+      confirmNewPassword: 'weak',
+    },
+    {
+      currentPassword: 'SuperStrong@123',
+      newPassword: 'NewSuperStrong@999',
+      confirmNewPassword: 'MismatchPassword@999',
+    },
+    {
+      currentPassword: 'SuperStrong@123',
+      newPassword: 'SuperStrong@123',
+      confirmNewPassword: 'SuperStrong@123',
+    },
+  ]) {
+    const badRes = await fetch(`${baseUrl}/super-admin/settings/password`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tokenA}`,
+      },
+      body: JSON.stringify(invalidPwdBody),
+    });
+    assert.equal(badRes.status, 400);
+  }
+
+  // Successful password change
+  const changeRes = await fetch(`${baseUrl}/super-admin/settings/password`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${tokenA}`,
+      Cookie: cookieA.pair,
+    },
+    body: JSON.stringify({
+      currentPassword: 'SuperStrong@123',
+      newPassword: 'NewSuperStrong@999',
+      confirmNewPassword: 'NewSuperStrong@999',
+    }),
+  });
+  assert.equal(changeRes.status, 200);
+  const changeBody = await changeRes.json();
+  assert.equal(changeBody.requireRelogin, true);
+  assert.equal(Boolean(changeBody.accessToken), false);
+  assert.equal(Boolean(changeBody.refreshToken), false);
+
+  const [[afterRow]] = await dbConn.query(
+    'SELECT password_hash, token_version FROM super_admins WHERE id = ?',
+    [saId]
+  );
+  assert.notEqual(afterRow.password_hash, beforeRow.password_hash);
+  assert.equal(
+    Number(afterRow.token_version),
+    Number(beforeRow.token_version) + 1
+  );
+  assert.equal(
+    await bcrypt.compare('NewSuperStrong@999', afterRow.password_hash),
+    true
+  );
+  assert.equal(
+    await bcrypt.compare('SuperStrong@123', afterRow.password_hash),
+    false
+  );
+
+  // All refresh tokens in DB are revoked
+  const [[activeTokenCount]] = await dbConn.query(
+    'SELECT COUNT(*) AS cnt FROM super_admin_refresh_tokens WHERE super_admin_id = ? AND revoked_at IS NULL',
+    [saId]
+  );
+  assert.equal(Number(activeTokenCount.cnt), 0);
+
+  // Previous access tokens (Session A & B) and refresh cookies are immediately rejected
+  for (const staleToken of [tokenA, tokenB]) {
+    for (const protectedPath of [
+      '/super-admin/auth/me',
+      '/super-admin/settings/profile',
+      '/super-admin/dashboard',
+    ]) {
+      const rejected = await fetch(`${baseUrl}${protectedPath}`, {
+        headers: { Authorization: `Bearer ${staleToken}` },
+      });
+      assert.equal(rejected.status, 401);
+    }
+  }
+  for (const staleCookie of [cookieA.pair, cookieB.pair]) {
+    const refreshRejected = await fetch(`${baseUrl}/super-admin/auth/refresh`, {
+      method: 'POST',
+      headers: { Cookie: staleCookie },
+    });
+    assert.equal(refreshRejected.status, 401);
+  }
+
+  // Old password rejected, new password succeeds and loads dashboard & settings profile
+  assert.equal(
+    (await loginSuperAdmin('platform_master', 'SuperStrong@123')).status,
+    401
+  );
+  const newLogin = await loginSuperAdmin('platform_master', 'NewSuperStrong@999');
+  assert.equal(newLogin.status, 200);
+  const newProfileRes = await fetch(`${baseUrl}/super-admin/settings/profile`, {
+    headers: { Authorization: `Bearer ${newLogin.body.accessToken}` },
+  });
+  assert.equal(newProfileRes.status, 200);
+  assert.equal((await newProfileRes.json()).profile.username, 'platform_master');
+});
+
+test('9. Super Admin Mobile Number profile management, idempotent migration, and Username or Mobile Number login', async () => {
+  // Re-running schema initialization preserves existing super_admins row, nullable mobile_number, and unique index
+  const reInit = await initializeDatabaseSchema(pool, {
+    host: process.env.DB_HOST || 'localhost',
+    port: Number(process.env.DB_PORT) || 3306,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    name: TEST_DB,
+    connectTimeout: 10000,
+  });
+  assert.equal(reInit.initialized, true);
+
+  const [mobileIdx] = await dbConn.query(
+    `SELECT INDEX_NAME, NON_UNIQUE
+     FROM INFORMATION_SCHEMA.STATISTICS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'super_admins' AND INDEX_NAME = 'uq_super_admins_mobile_number'`,
+    [TEST_DB]
+  );
+  assert.equal(mobileIdx.length, 1);
+  assert.equal(Number(mobileIdx[0].NON_UNIQUE), 0);
+
+  // Account without mobile number still logs in via username and returns empty mobileNumber
+  const initialLogin = await loginSuperAdmin('platform_master', 'NewSuperStrong@999');
+  assert.equal(initialLogin.status, 200);
+  assert.equal(initialLogin.body.user.mobileNumber, '');
+  const saToken = initialLogin.body.accessToken;
+
+  const beforeProfile = await (
+    await fetch(`${baseUrl}/super-admin/settings/profile`, {
+      headers: { Authorization: `Bearer ${saToken}` },
+    })
+  ).json();
+  assert.equal(beforeProfile.profile.id, saId);
+  assert.equal(beforeProfile.profile.mobileNumber, '');
+
+  // Reject invalid mobile numbers (short, invalid prefix, non-numeric)
+  for (const invalidMobile of ['12345', '5123456789', '98765abcde']) {
+    const badRes = await fetch(`${baseUrl}/super-admin/settings/profile`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${saToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Platform Director',
+        username: 'platform_master',
+        mobileNumber: invalidMobile,
+        email: 'director@loanpro.in',
+      }),
+    });
+    assert.equal(badRes.status, 400);
+  }
+
+  // Reject duplicate mobile number across Super Admin accounts (409)
+  const origFindConflict = superAdminModel.findConflictingSuperAdmin;
+  try {
+    superAdminModel.findConflictingSuperAdmin = async ({ mobileNumber }) => ({
+      id: 999999,
+      username: 'other_sa',
+      email: 'other@loanpro.local',
+      mobile_number: mobileNumber,
+    });
+    const dupMobileRes = await fetch(`${baseUrl}/super-admin/settings/profile`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${saToken}`,
+      },
+      body: JSON.stringify({
+        fullName: 'Platform Director',
+        username: 'platform_master',
+        mobileNumber: '9876543210',
+        email: 'director@loanpro.in',
+      }),
+    });
+    assert.equal(dupMobileRes.status, 409);
+    assert.match((await dupMobileRes.json()).message, /mobile/i);
+  } finally {
+    superAdminModel.findConflictingSuperAdmin = origFindConflict;
+  }
+
+  // Save normalized mobile number (+91 formatted input -> stored as 10 digits)
+  const saveMobileRes = await fetch(`${baseUrl}/super-admin/settings/profile`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${saToken}`,
+    },
+    body: JSON.stringify({
+      fullName: 'Platform Director',
+      username: 'platform_master',
+      mobileNumber: '+91 98765-43210',
+      email: 'director@loanpro.in',
+    }),
+  });
+  assert.equal(saveMobileRes.status, 200);
+  const saveMobileBody = await saveMobileRes.json();
+  assert.equal(saveMobileBody.profile.mobileNumber, '9876543210');
+
+  // Fetch saved mobile number on profile reload
+  const fetchedProfile = await (
+    await fetch(`${baseUrl}/super-admin/settings/profile`, {
+      headers: { Authorization: `Bearer ${saToken}` },
+    })
+  ).json();
+  assert.equal(fetchedProfile.profile.mobileNumber, '9876543210');
+
+  // Login using username AND using mobile number (raw & formatted)
+  for (const identifier of ['platform_master', '9876543210', '+91 98765-43210']) {
+    const loginRes = await fetch(`${baseUrl}/super-admin/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        identifier,
+        password: 'NewSuperStrong@999',
+      }),
+    });
+    assert.equal(loginRes.status, 200, `Expected login 200 for ${identifier}`);
+    const loginBody = await loginRes.json();
+    assert.equal(loginBody.user.role, 'Super Admin');
+    assert.equal(loginBody.user.mobileNumber, '9876543210');
+    assert.ok(loginBody.accessToken);
+  }
+
+  // Incorrect password with mobile number rejected (401)
+  const badPwdMobile = await fetch(`${baseUrl}/super-admin/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: '9876543210',
+      password: 'WrongPassword@123',
+    }),
+  });
+  assert.equal(badPwdMobile.status, 401);
+
+  // Update mobile number -> new number logs in, old number fails (401)
+  const updateMobileRes = await fetch(`${baseUrl}/super-admin/settings/profile`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${saToken}`,
+    },
+    body: JSON.stringify({
+      fullName: 'Platform Director',
+      username: 'platform_master',
+      mobileNumber: '9123456789',
+      email: 'director@loanpro.in',
+    }),
+  });
+  assert.equal(updateMobileRes.status, 200);
+  assert.equal((await updateMobileRes.json()).profile.mobileNumber, '9123456789');
+
+  const oldMobileLogin = await fetch(`${baseUrl}/super-admin/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: '9876543210',
+      password: 'NewSuperStrong@999',
+    }),
+  });
+  assert.equal(oldMobileLogin.status, 401);
+
+  const newMobileLogin = await fetch(`${baseUrl}/super-admin/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: '9123456789',
+      password: 'NewSuperStrong@999',
+    }),
+  });
+  assert.equal(newMobileLogin.status, 200);
 });

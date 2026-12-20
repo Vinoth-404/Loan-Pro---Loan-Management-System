@@ -9,7 +9,7 @@ const {
   signSuperAdminRefreshToken,
   verifyRefreshToken,
 } = require('../utils/tokens');
-const { AppError } = require('../utils/validation');
+const { AppError, normalizeIndianMobile } = require('../utils/validation');
 
 const DUMMY_BCRYPT_HASH =
   '$2b$12$C6UzMDM.H6dfI/f/IKcEeO2kF4x0fL8rN7L5xQ1xJQz1m8vE2S8rK';
@@ -19,6 +19,7 @@ function buildSuperAdminUserResponse(sa) {
     id: sa.id,
     fullName: sa.full_name,
     username: sa.username,
+    mobileNumber: sa.mobile_number || '',
     email: sa.email,
     role: 'Super Admin',
     scope: 'platform',
@@ -61,31 +62,42 @@ async function issueSuperAdminTokens(
 }
 
 async function loginSuperAdmin({
+  identifier,
   username,
   password,
   rememberMe = false,
   userAgent,
   ipAddress,
 }) {
-  const trimmedUsername = String(username || '').trim();
+  const trimmedIdentifier = String(identifier ?? username ?? '').trim();
   const rawPassword = String(password || '');
 
-  if (!trimmedUsername) {
-    throw new AppError('Username is required.', 400);
+  if (!trimmedIdentifier) {
+    throw new AppError('Username or mobile number is required.', 400);
   }
   if (!rawPassword) {
     throw new AppError('Password is required.', 400);
   }
 
-  const sa = await superAdminModel.findSuperAdminByUsername(trimmedUsername);
+  const normalizedMobile = normalizeIndianMobile(trimmedIdentifier);
+  const sa = await superAdminModel.findSuperAdminByIdentifier(
+    trimmedIdentifier,
+    normalizedMobile
+  );
   if (!sa) {
     await bcrypt.compare(rawPassword, DUMMY_BCRYPT_HASH);
-    throw new AppError('Invalid Super Admin username or password.', 401);
+    throw new AppError(
+      'Invalid Super Admin username/mobile number or password.',
+      401
+    );
   }
 
   const valid = await bcrypt.compare(rawPassword, sa.password_hash);
   if (!valid) {
-    throw new AppError('Invalid Super Admin username or password.', 401);
+    throw new AppError(
+      'Invalid Super Admin username/mobile number or password.',
+      401
+    );
   }
 
   if (sa.status !== 'Active') {

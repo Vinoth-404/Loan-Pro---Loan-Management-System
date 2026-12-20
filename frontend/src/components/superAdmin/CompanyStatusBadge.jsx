@@ -1,7 +1,6 @@
 const STATUS_STYLES = {
   Active: 'border-[#111111] bg-[#111111] text-white',
   Suspended: 'border-[#D1D5DB] bg-[#F3F4F6] text-[#111111]',
-  Archived: 'border-[#E5E7EB] bg-white text-[#6B7280]',
 }
 
 export default function CompanyStatusBadge({ status = 'Active' }) {

@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
-  Archive,
   Building2,
   Landmark,
   LayoutDashboard,
   Loader2,
   LogOut,
   Menu,
+  Settings,
   X,
 } from 'lucide-react'
 import { useSuperAdminAuth } from '../../hooks/useSuperAdminAuth'
@@ -25,9 +25,9 @@ const SUPER_ADMIN_NAV_ITEMS = [
     icon: Building2,
   },
   {
-    label: 'Archived Companies',
-    to: '/super-admin/archived',
-    icon: Archive,
+    label: 'Settings',
+    to: '/super-admin/settings',
+    icon: Settings,
   },
 ]
 

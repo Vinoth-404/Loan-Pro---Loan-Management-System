@@ -85,23 +85,6 @@ export default function CompanyDetailsModal({
                       </dd>
                     </div>
                   ) : null}
-                  {company.archivedAt ? (
-                    <div>
-                      <dt className="text-[#6B7280]">Archived At</dt>
-                      <dd className="mt-0.5 font-medium text-[#111111]">
-                        {formatDateTime(company.archivedAt)}
-                      </dd>
-                    </div>
-                  ) : null}
-                  {company.archiveRecoveryUntil ? (
-                    <div>
-                      <dt className="text-[#6B7280]">Recovery Deadline</dt>
-                      <dd className="mt-0.5 font-medium text-[#111111]">
-                        {formatDateTime(company.archiveRecoveryUntil)}
-                        {company.recoveryExpired ? ' (Expired)' : ''}
-                      </dd>
-                    </div>
-                  ) : null}
                   {company.statusReason ? (
                     <div>
                       <dt className="text-[#6B7280]">Status Reason</dt>

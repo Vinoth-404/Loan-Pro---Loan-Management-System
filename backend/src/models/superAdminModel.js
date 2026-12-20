@@ -2,7 +2,7 @@ const { pool } = require('../config/db');
 
 async function findSuperAdminByUsername(username, conn = pool) {
   const [rows] = await conn.query(
-    `SELECT id, full_name, username, email, password_hash, status, token_version, last_login_at
+    `SELECT id, full_name, username, mobile_number, email, password_hash, status, token_version, last_login_at
      FROM super_admins
      WHERE username = ?
      LIMIT 1`,
@@ -11,15 +11,100 @@ async function findSuperAdminByUsername(username, conn = pool) {
   return rows[0] || null;
 }
 
-async function findSuperAdminById(id, conn = pool) {
+async function findSuperAdminByIdentifier(
+  identifier,
+  normalizedMobile = null,
+  conn = pool
+) {
   const [rows] = await conn.query(
-    `SELECT id, full_name, username, email, status, token_version, last_login_at, created_at
+    `SELECT id, full_name, username, mobile_number, email, password_hash, status, token_version, last_login_at
+     FROM super_admins
+     WHERE username = ?
+        OR (? IS NOT NULL AND mobile_number = ?)
+     LIMIT 1`,
+    [identifier, normalizedMobile, normalizedMobile]
+  );
+  return rows[0] || null;
+}
+
+async function findSuperAdminById(id, conn = pool, { forUpdate = false } = {}) {
+  const lockClause = forUpdate ? ' FOR UPDATE' : '';
+  const [rows] = await conn.query(
+    `SELECT id, full_name, username, mobile_number, email, status, token_version, last_login_at, created_at, updated_at
      FROM super_admins
      WHERE id = ?
-     LIMIT 1`,
+     LIMIT 1${lockClause}`,
     [id]
   );
   return rows[0] || null;
+}
+
+async function findSuperAdminAuthById(
+  id,
+  conn = pool,
+  { forUpdate = false } = {}
+) {
+  const lockClause = forUpdate ? ' FOR UPDATE' : '';
+  const [rows] = await conn.query(
+    `SELECT id, full_name, username, mobile_number, email, password_hash, status, token_version, last_login_at, created_at, updated_at
+     FROM super_admins
+     WHERE id = ?
+     LIMIT 1${lockClause}`,
+    [id]
+  );
+  return rows[0] || null;
+}
+
+async function findConflictingSuperAdmin(
+  { excludeId, username, email, mobileNumber = null },
+  conn = pool
+) {
+  const [rows] = await conn.query(
+    `SELECT id, username, email, mobile_number
+     FROM super_admins
+     WHERE id <> ?
+       AND (
+         LOWER(username) = LOWER(?)
+         OR LOWER(email) = LOWER(?)
+         OR (? IS NOT NULL AND mobile_number = ?)
+       )
+     LIMIT 1`,
+    [excludeId, username, email, mobileNumber, mobileNumber]
+  );
+  return rows[0] || null;
+}
+
+async function updateSuperAdminProfile(
+  { id, fullName, username, email, mobileNumber = null },
+  conn = pool
+) {
+  const [result] = await conn.query(
+    `UPDATE super_admins
+     SET full_name = ?, username = ?, email = ?, mobile_number = ?
+     WHERE id = ?`,
+    [fullName, username, email, mobileNumber, id]
+  );
+  return result.affectedRows > 0;
+}
+
+async function updateSuperAdminPassword({ id, passwordHash }, conn = pool) {
+  const [result] = await conn.query(
+    `UPDATE super_admins
+     SET password_hash = ?,
+         token_version = COALESCE(token_version, 0) + 1
+     WHERE id = ?`,
+    [passwordHash, id]
+  );
+  return result.affectedRows > 0;
+}
+
+async function revokeAllSuperAdminRefreshTokens(superAdminId, conn = pool) {
+  await conn.query(
+    `UPDATE super_admin_refresh_tokens
+     SET revoked_at = NOW()
+     WHERE super_admin_id = ? AND revoked_at IS NULL`,
+    [superAdminId]
+  );
 }
 
 async function updateSuperAdminLastLogin(id, conn = pool) {
@@ -67,17 +152,6 @@ async function revokeSuperAdminRefreshTokenByHash(tokenHash, conn = pool) {
 }
 
 function mapCompanySummaryRow(row) {
-  const recoverySecondsRemaining =
-    row.recovery_seconds_remaining !== undefined &&
-    row.recovery_seconds_remaining !== null
-      ? Number(row.recovery_seconds_remaining)
-      : null;
-  const isArchived = row.status === 'Archived';
-  const canRestore =
-    isArchived &&
-    recoverySecondsRemaining !== null &&
-    recoverySecondsRemaining >= 0;
-
   return {
     id: row.id,
     companyName: row.company_name,
@@ -88,14 +162,6 @@ function mapCompanySummaryRow(row) {
     status: row.status || 'Active',
     statusReason: row.status_reason || '',
     suspendedAt: row.suspended_at || null,
-    archivedAt: row.archived_at || null,
-    archiveRecoveryUntil: row.archive_recovery_until || null,
-    canRestore,
-    recoveryExpired: isArchived ? !canRestore : false,
-    recoveryDaysRemaining:
-      isArchived && canRestore
-        ? Math.max(0, Math.ceil(recoverySecondsRemaining / 86400))
-        : 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at || null,
     primaryAdmin: row.primary_admin_user_id
@@ -117,7 +183,6 @@ async function getPlatformDashboardStats(conn = pool) {
        COUNT(*) AS totalCompanies,
        COALESCE(SUM(CASE WHEN status = 'Active' THEN 1 ELSE 0 END), 0) AS activeCompanies,
        COALESCE(SUM(CASE WHEN status = 'Suspended' THEN 1 ELSE 0 END), 0) AS suspendedCompanies,
-       COALESCE(SUM(CASE WHEN status = 'Archived' THEN 1 ELSE 0 END), 0) AS archivedCompanies,
        COALESCE(
          SUM(
            CASE
@@ -146,9 +211,6 @@ async function getPlatformDashboardStats(conn = pool) {
        c.status,
        c.status_reason,
        c.suspended_at,
-       c.archived_at,
-       c.archive_recovery_until,
-       TIMESTAMPDIFF(SECOND, NOW(), c.archive_recovery_until) AS recovery_seconds_remaining,
        c.created_at,
        c.updated_at,
        au.full_name AS admin_full_name,
@@ -167,7 +229,6 @@ async function getPlatformDashboardStats(conn = pool) {
       totalCompanies: Number(aggRow?.totalCompanies || 0),
       activeCompanies: Number(aggRow?.activeCompanies || 0),
       suspendedCompanies: Number(aggRow?.suspendedCompanies || 0),
-      archivedCompanies: Number(aggRow?.archivedCompanies || 0),
       newRegistrations: Number(aggRow?.newRegistrations || 0),
     },
     reportingPeriod: {
@@ -229,9 +290,6 @@ async function listRegisteredCompanies(
        c.status,
        c.status_reason,
        c.suspended_at,
-       c.archived_at,
-       c.archive_recovery_until,
-       TIMESTAMPDIFF(SECOND, NOW(), c.archive_recovery_until) AS recovery_seconds_remaining,
        c.created_at,
        c.updated_at,
        au.full_name AS admin_full_name,
@@ -275,9 +333,6 @@ async function findRegisteredCompanyById(
        c.status,
        c.status_reason,
        c.suspended_at,
-       c.archived_at,
-       c.archive_recovery_until,
-       TIMESTAMPDIFF(SECOND, NOW(), c.archive_recovery_until) AS recovery_seconds_remaining,
        c.created_at,
        c.updated_at,
        au.full_name AS admin_full_name,
@@ -368,11 +423,17 @@ async function revokeCompanyUserRefreshTokens(companyId, conn = pool) {
 
 module.exports = {
   findSuperAdminByUsername,
+  findSuperAdminByIdentifier,
   findSuperAdminById,
+  findSuperAdminAuthById,
+  findConflictingSuperAdmin,
+  updateSuperAdminProfile,
+  updateSuperAdminPassword,
   updateSuperAdminLastLogin,
   createSuperAdminRefreshToken,
   findSuperAdminRefreshTokenByHash,
   revokeSuperAdminRefreshTokenByHash,
+  revokeAllSuperAdminRefreshTokens,
   getPlatformDashboardStats,
   listRegisteredCompanies,
   findRegisteredCompanyById,
