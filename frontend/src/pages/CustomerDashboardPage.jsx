@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
@@ -17,9 +17,12 @@ import {
 import { APP_UI } from '../components/ui/layoutTokens'
 import { useCustomerPortalBundle } from '../hooks/useCustomerPortalBundle'
 import {
+  getNotifications,
+  subscribeNotificationChanges,
+} from '../services/notificationService'
+import {
   buildCustomerInstallmentQueue,
   computeCustomerDashboardSummary,
-  deriveCustomerNotifications,
   getLocalTodayYmd,
 } from '../utils/customerPortalData'
 import {
@@ -48,6 +51,37 @@ export default function CustomerDashboardPage() {
   const { bundle, isLoading, errorMessage, refresh } = useCustomerPortalBundle(
     'Unable to load your dashboard right now.',
   )
+  const [notificationsPreview, setNotificationsPreview] = useState([])
+  const [notifTick, setNotifTick] = useState(0)
+
+  useEffect(() => {
+    const unsubscribe = subscribeNotificationChanges(() => {
+      setNotifTick((t) => t + 1)
+    })
+    return unsubscribe
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    const controller = new AbortController()
+    getNotifications(
+      { filter: 'pending', page: 1, limit: 5 },
+      controller.signal,
+      { forceRefresh: notifTick > 0 },
+    )
+      .then((res) => {
+        if (active) {
+          setNotificationsPreview(Array.isArray(res?.items) ? res.items : [])
+        }
+      })
+      .catch(() => {
+        // Non-blocking preview fetch
+      })
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [notifTick, bundle])
   const todayYmd = getLocalTodayYmd()
 
   const derived = useMemo(() => {
@@ -89,19 +123,11 @@ export default function CustomerDashboardPage() {
       .slice(0, 8)
 
     const recentPayments = (bundle.payments || []).slice(0, 5)
-    const notificationsPreview = deriveCustomerNotifications({
-      loans: bundle.loans,
-      loanDetailsList: bundle.loanDetailsList,
-      payments: bundle.payments,
-      todayYmd,
-      formatAmount: (v) => INR_FORMATTER.format(v),
-    }).slice(0, 5)
 
     return {
       summary,
       upcomingInstallments,
       recentPayments,
-      notificationsPreview,
     }
   }, [bundle, todayYmd])
 
@@ -425,30 +451,34 @@ export default function CustomerDashboardPage() {
                   </Link>
                 </div>
 
-                {derived.notificationsPreview.length === 0 ? (
+                {notificationsPreview.length === 0 ? (
                   <AppEmptyState
                     icon={Bell}
-                    message="No account notifications at this time."
+                    message="No due today or overdue notifications."
                   />
                 ) : (
                   <ul className="divide-y divide-[#E5E7EB]">
-                    {derived.notificationsPreview.map((item) => (
+                    {notificationsPreview.map((item) => (
                       <li
                         key={item.id}
                         className="flex flex-col gap-1 px-4 py-3.5 hover:bg-[#FAFAFA]"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center rounded-full border border-[#E5E7EB] bg-[#FAFAFA] px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-[#111111]">
-                            {item.categoryLabel}
+                            {item.notificationType === 'OVERDUE'
+                              ? 'Overdue'
+                              : 'Due Today'}
                           </span>
                           <span className="text-[11px] text-[#6B7280]">
-                            {formatLoanDate(item.date)}
+                            Due: {formatLoanDate(item.dueDate)}
                           </span>
                         </div>
                         <p className="text-xs font-semibold text-[#111111]">
-                          {item.title}
+                          {item.loanCode} · Installment #{item.installmentNumber}
                         </p>
-                        <p className="text-xs text-[#4B5563]">{item.message}</p>
+                        <p className="text-xs text-[#4B5563]">
+                          Remaining: {INR_FORMATTER.format(item.outstandingAmount)}
+                        </p>
                       </li>
                     ))}
                   </ul>

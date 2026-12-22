@@ -3,6 +3,7 @@ const { pool } = require('../config/db');
 const accountModel = require('../models/accountModel');
 const customerModel = require('../models/customerModel');
 const loanModel = require('../models/loanModel');
+const notificationModel = require('../models/notificationModel');
 const rolePermissionModel = require('../models/rolePermissionModel');
 const systemSettingsModel = require('../models/systemSettingsModel');
 const {
@@ -1119,6 +1120,15 @@ async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) 
     }
 
     if (Number(prevAssignedCollectorId || 0) !== Number(nextAssignedCollectorId || 0)) {
+      await notificationModel.syncLoanScopeNotificationsInTx(
+        {
+          companyId: detail.loan.companyId ?? cid,
+          loanId: parsedId,
+          activeCollectorId: nextAssignedCollectorId,
+        },
+        conn
+      );
+
       await loanModel.insertAuditLog(
         {
           loanId: parsedId,
@@ -1232,6 +1242,15 @@ async function submitLoan({ loanId, auth, ipAddress, userAgent }) {
         summary: `Loan ${detail.loan.loanCode} submitted for approval.`,
         ipAddress,
         userAgent,
+      },
+      conn
+    );
+
+    await notificationModel.syncLoanScopeNotificationsInTx(
+      {
+        companyId: detail.loan.companyId ?? cid,
+        loanId: parsedId,
+        resolveAll: true,
       },
       conn
     );
@@ -2217,6 +2236,15 @@ async function assignLoanCollector({
         },
         ipAddress,
         userAgent,
+      },
+      conn
+    );
+
+    await notificationModel.syncLoanScopeNotificationsInTx(
+      {
+        companyId: detail.loan.companyId ?? cid,
+        loanId: parsedId,
+        activeCollectorId: nextCollectorId,
       },
       conn
     );

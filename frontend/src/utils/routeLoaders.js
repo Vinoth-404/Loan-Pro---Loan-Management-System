@@ -14,6 +14,7 @@ export const loadCollectionsPage = () => import('../pages/CollectionsPage')
 export const loadAccountsPage = () => import('../pages/AccountsPage')
 export const loadStaffManagementPage = () => import('../pages/StaffManagementPage')
 export const loadMasterDataPage = () => import('../pages/MasterDataPage')
+export const loadNotificationsPage = () => import('../pages/NotificationsPage')
 export const loadSettingsPage = () => import('../pages/SettingsPage')
 export const loadModulePlaceholderPage = () => import('../pages/ModulePlaceholderPage')
 
@@ -58,6 +59,7 @@ export const CollectionsPage = lazy(loadCollectionsPage)
 export const AccountsPage = lazy(loadAccountsPage)
 export const StaffManagementPage = lazy(loadStaffManagementPage)
 export const MasterDataPage = lazy(loadMasterDataPage)
+export const NotificationsPage = lazy(loadNotificationsPage)
 export const SettingsPage = lazy(loadSettingsPage)
 export const ModulePlaceholderPage = lazy(loadModulePlaceholderPage)
 
@@ -110,6 +112,7 @@ const ROUTE_PREFETCH_MAP = [
   { match: (p) => p.endsWith('/my-dashboard'), load: loadCustomerDashboardPage },
   { match: (p) => p.endsWith('/my-profile'), load: loadCustomerProfilePage },
   { match: (p) => p.endsWith('/payments'), load: loadCustomerPaymentsPage },
+  { match: (p) => p === '/manager/notifications', load: loadNotificationsPage },
   { match: (p) => p.endsWith('/notifications'), load: loadCustomerNotificationsPage },
   { match: (p) => p.endsWith('/help'), load: loadCustomerHelpPage },
   { match: (p) => p.endsWith('/collector-dashboard'), load: loadCollectorDashboardPage },

@@ -973,6 +973,42 @@ const SCHEMA_STATEMENTS = [
     CONSTRAINT fk_aadhaar_kyc_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT fk_aadhaar_kyc_updated_by FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS user_notifications (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NOT NULL,
+    recipient_user_id BIGINT UNSIGNED NOT NULL,
+    recipient_role VARCHAR(30) NOT NULL,
+    notification_type ENUM('DUE_TODAY', 'OVERDUE') NOT NULL,
+    loan_id BIGINT UNSIGNED NOT NULL,
+    repayment_schedule_id BIGINT UNSIGNED NOT NULL,
+    customer_id BIGINT UNSIGNED NOT NULL,
+    installment_number INT UNSIGNED NOT NULL,
+    loan_code VARCHAR(30) NOT NULL,
+    customer_name VARCHAR(150) NOT NULL,
+    title VARCHAR(180) NOT NULL,
+    message VARCHAR(500) NOT NULL,
+    outstanding_amount DECIMAL(14, 2) NOT NULL,
+    due_date DATE NOT NULL,
+    reminder_date DATE NOT NULL,
+    is_read TINYINT(1) NOT NULL DEFAULT 0,
+    status ENUM('ACTIVE', 'RESOLVED') NOT NULL DEFAULT 'ACTIVE',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    read_at TIMESTAMP NULL DEFAULT NULL,
+    resolved_at TIMESTAMP NULL DEFAULT NULL,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_notif_recipient_sched_type_day (recipient_user_id, repayment_schedule_id, notification_type, reminder_date),
+    KEY idx_notif_recipient_unread (recipient_user_id, is_read, status, id),
+    KEY idx_notif_company_recipient_date (company_id, recipient_user_id, reminder_date, status, id),
+    KEY idx_notif_reminder_date (company_id, reminder_date, status),
+    KEY idx_notif_loan_schedule (loan_id, repayment_schedule_id, status),
+    CONSTRAINT fk_notif_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_notif_recipient FOREIGN KEY (recipient_user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_notif_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_notif_schedule FOREIGN KEY (repayment_schedule_id) REFERENCES loan_repayment_schedules (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_notif_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE RESTRICT
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 const DEFAULT_COMPANY_SETTINGS_ENTRIES = [

@@ -1,4 +1,5 @@
 import api from './api'
+import { emitNotificationChange } from './notificationService'
 import {
   buildCacheKey,
   cachedQuery,
@@ -14,6 +15,7 @@ function invalidateLoanRelated() {
     'reports',
     'customers',
   ])
+  emitNotificationChange()
 }
 
 export function getLoanMeta(signal) {

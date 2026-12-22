@@ -34,6 +34,7 @@ import {
   MasterDataPage,
   ModulePlaceholderPage,
   MyCustomersPage,
+  NotificationsPage,
   PendingOverdueReportPage,
   ProfitLossReportPage,
   RegisterPage,
@@ -68,6 +69,15 @@ function AuthenticatedTenantShell() {
 function CustomersRouteView() {
   const { user } = useAuth()
   return user?.role === 'Collector' ? <MyCustomersPage /> : <CustomersPage />
+}
+
+function NotificationsRouteView() {
+  const { user } = useAuth()
+  return user?.role === 'Customer' ? (
+    <CustomerNotificationsPage />
+  ) : (
+    <NotificationsPage />
+  )
 }
 
 function ManagerHomeRedirect() {
@@ -187,11 +197,15 @@ function App() {
               path="/dashboard/payments"
               element={<CustomerPaymentsPage />}
             />
+            <Route path="/dashboard/help" element={<CustomerHelpPage />} />
+          </Route>
+
+          {/* Shared Notifications view (Admin, Customer) */}
+          <Route element={<ProtectedRoute allowedRoles={['Admin', 'Customer']} />}>
             <Route
               path="/dashboard/notifications"
-              element={<CustomerNotificationsPage />}
+              element={<NotificationsRouteView />}
             />
-            <Route path="/dashboard/help" element={<CustomerHelpPage />} />
           </Route>
 
           {/* Shared Loans view (Admin, Collector, Customer) */}
@@ -247,6 +261,10 @@ function App() {
           {/* Manager Portal (/manager/* — permission-gated) */}
           <Route element={<ProtectedRoute allowedRoles={['Manager']} />}>
             <Route path="/manager" element={<ManagerHomeRedirect />} />
+            <Route
+              path="/manager/notifications"
+              element={<NotificationsPage />}
+            />
             <Route
               path="/manager/profile"
               element={<ModulePlaceholderPage title="Manager Profile" />}

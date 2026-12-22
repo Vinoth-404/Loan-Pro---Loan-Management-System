@@ -43,6 +43,7 @@ async function safeResetTestDatabase(conn, expectedDbName) {
   await conn.query('DELETE FROM account_audit_logs');
   await conn.query('DELETE FROM account_transactions');
   await conn.query('DELETE FROM financial_accounts');
+  await conn.query('DELETE FROM user_notifications');
   await conn.query('DELETE FROM collections');
   await conn.query('DELETE FROM loan_audit_logs');
   await conn.query('DELETE FROM loan_disbursements');

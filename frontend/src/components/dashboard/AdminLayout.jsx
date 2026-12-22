@@ -34,6 +34,7 @@ import {
   LayoutPersistenceContext,
   usePersistentLayout,
 } from '../ui/LayoutPersistenceContext'
+import NotificationBellMenu from '../notifications/NotificationBellMenu'
 
 const MODULE_SIDEBAR_ITEMS = [
   {
@@ -381,6 +382,8 @@ function AdminShellFrame({ title, companyName, children }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <NotificationBellMenu />
+
             {user ? (
               <div className="hidden items-center gap-2 rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] px-3 py-1.5 sm:flex">
                 <span className="max-w-[140px] truncate text-xs font-semibold text-[#111111]">

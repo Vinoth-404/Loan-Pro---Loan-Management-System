@@ -481,6 +481,7 @@ function buildScopedTableQuery(tableName, companyId) {
     'loans',
     'loan_disbursements',
     'collections',
+    'user_notifications',
     'financial_accounts',
     'account_transactions',
     'account_audit_logs',
@@ -582,6 +583,9 @@ async function deleteScopedCompanyRows(conn, schemaTables, companyId) {
   }
   if (schemaSet.has('financial_accounts')) {
     await conn.query('DELETE FROM financial_accounts WHERE company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('user_notifications')) {
+    await conn.query('DELETE FROM user_notifications WHERE company_id = ?', [companyId]);
   }
   if (schemaSet.has('collections')) {
     await conn.query('DELETE FROM collections WHERE company_id = ?', [companyId]);

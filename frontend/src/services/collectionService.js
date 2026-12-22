@@ -1,4 +1,5 @@
 import api from './api'
+import { emitNotificationChange } from './notificationService'
 import {
   buildCacheKey,
   cachedQuery,
@@ -14,6 +15,7 @@ function invalidateCollectionRelated() {
     'accounts',
     'customers',
   ])
+  emitNotificationChange()
 }
 
 export function getCollectionsOverview(params = {}, signal) {

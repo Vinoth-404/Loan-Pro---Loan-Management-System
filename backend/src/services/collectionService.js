@@ -5,6 +5,7 @@ const collectionModel = require('../models/collectionModel');
 const companyModel = require('../models/companyModel');
 const customerModel = require('../models/customerModel');
 const loanModel = require('../models/loanModel');
+const notificationModel = require('../models/notificationModel');
 const rolePermissionModel = require('../models/rolePermissionModel');
 const loanService = require('./loanService');
 const {
@@ -729,6 +730,14 @@ async function recordPayment({
         },
         ipAddress,
         userAgent,
+      },
+      conn
+    );
+
+    await notificationModel.syncScheduleNotificationsInTx(
+      {
+        companyId: effectiveCompanyId,
+        scheduleIds: allocatedRecords.map((r) => r.scheduleId),
       },
       conn
     );
