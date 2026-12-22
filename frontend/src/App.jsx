@@ -143,10 +143,6 @@ function App() {
               element={<AccountsPage sectionOverride="expenses" />}
             />
             <Route
-              path="/dashboard/accounts/cash-bank"
-              element={<AccountsPage sectionOverride="cash-bank" />}
-            />
-            <Route
               path="/dashboard/accounts/profit-loss"
               element={<AccountsPage sectionOverride="profit-loss" />}
             />
@@ -331,10 +327,6 @@ function App() {
               <Route
                 path="/manager/accounts/expenses"
                 element={<AccountsPage sectionOverride="expenses" />}
-              />
-              <Route
-                path="/manager/accounts/cash-bank"
-                element={<AccountsPage sectionOverride="cash-bank" />}
               />
               <Route
                 path="/manager/accounts/profit-loss"

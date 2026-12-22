@@ -1,21 +1,15 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
-  ArrowDownLeft,
   ArrowLeft,
-  ArrowLeftRight,
-  ArrowUpRight,
   Plus,
   Search,
   X,
 } from 'lucide-react'
 import {
-  CashMovementModal,
   ExpenseFormModal,
   IncomeFormModal,
-  NewAccountModal,
   TransactionDetailModal,
-  TransferMoneyModal,
 } from '../components/accounts/AccountActionModals'
 import { ACCOUNTS_UI } from '../components/accounts/accountsUiTokens'
 import {
@@ -31,16 +25,11 @@ import {
 import { useAuth } from '../hooks/useAuth'
 import { extractApiError } from '../services/api'
 import {
-  createFinancialAccount,
-  depositToAccount,
   getAccountsOverview,
   getAccountTransactions,
-  getCashAndBank,
   getProfitLossReport,
   recordAccountExpense,
   recordAccountIncome,
-  transferBetweenAccounts,
-  withdrawFromAccount,
 } from '../services/accountService'
 import { INR_FORMATTER } from '../utils/loanFormat'
 import { getPortalBasePath } from '../utils/portalPaths'
@@ -49,7 +38,6 @@ const SECTION_TITLES = {
   transactions: 'Transactions',
   income: 'Income',
   expenses: 'Expenses',
-  'cash-bank': 'Cash & Bank',
   'profit-loss': 'Profit & Loss Report',
 }
 
@@ -139,7 +127,6 @@ export default function AccountsPage({ sectionOverride = null }) {
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState('all')
   const [categoryFilter, setCategoryFilter] = useState('all')
-  const [accountFilter, setAccountFilter] = useState('all')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [page, setPage] = useState(1)
@@ -151,16 +138,6 @@ export default function AccountsPage({ sectionOverride = null }) {
     open: false,
     seq: 0,
   })
-  const [transferModalSeq, setTransferModalSeq] = useState({
-    open: false,
-    seq: 0,
-  })
-  const [movementModal, setMovementModal] = useState({
-    open: false,
-    mode: 'deposit',
-    seq: 0,
-  })
-  const [newAccModalSeq, setNewAccModalSeq] = useState({ open: false, seq: 0 })
   const [detailTxn, setDetailTxn] = useState(null)
 
   useEffect(() => {
@@ -178,7 +155,6 @@ export default function AccountsPage({ sectionOverride = null }) {
       setDebouncedSearch('')
       setTypeFilter('all')
       setCategoryFilter('all')
-      setAccountFilter('all')
       setDateFrom('')
       setDateTo('')
       setPage(1)
@@ -194,25 +170,6 @@ export default function AccountsPage({ sectionOverride = null }) {
         if (active) {
           setIsLoading(true)
           setLoadError('')
-        }
-
-        if (activeSection === 'cash-bank') {
-          return getCashAndBank(
-            {
-              accountId: accountFilter === 'all' ? '' : accountFilter,
-              page,
-              limit: 15,
-            },
-            controller.signal,
-          ).then((data) => {
-            if (!active) return
-            setAccounts(data.accounts || [])
-            if (data.metadata) setMetadata(data.metadata)
-            setRows(data.items || [])
-            setPagination(
-              data.pagination || { page: 1, limit: 15, total: 0, totalPages: 1 },
-            )
-          })
         }
 
         if (activeSection === 'profit-loss') {
@@ -284,7 +241,6 @@ export default function AccountsPage({ sectionOverride = null }) {
     debouncedSearch,
     typeFilter,
     categoryFilter,
-    accountFilter,
     dateFrom,
     dateTo,
     page,
@@ -312,7 +268,6 @@ export default function AccountsPage({ sectionOverride = null }) {
     Boolean(searchInput) ||
     typeFilter !== 'all' ||
     categoryFilter !== 'all' ||
-    accountFilter !== 'all' ||
     Boolean(dateFrom) ||
     Boolean(dateTo)
 
@@ -321,7 +276,6 @@ export default function AccountsPage({ sectionOverride = null }) {
     setDebouncedSearch('')
     setTypeFilter('all')
     setCategoryFilter('all')
-    setAccountFilter('all')
     setDateFrom('')
     setDateTo('')
     setPage(1)
@@ -358,72 +312,6 @@ export default function AccountsPage({ sectionOverride = null }) {
           Add Expense
         </button>
       )}
-
-      {activeSection === 'transactions' && (
-        <button
-          type="button"
-          onClick={() =>
-            setTransferModalSeq((p) => ({ open: true, seq: p.seq + 1 }))
-          }
-          className={ACCOUNTS_UI.pageBtnSecondary}
-        >
-          <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
-          Transfer Money
-        </button>
-      )}
-
-      {activeSection === 'cash-bank' ? (
-        <>
-          <button
-            type="button"
-            onClick={() =>
-              setMovementModal((p) => ({
-                open: true,
-                mode: 'deposit',
-                seq: p.seq + 1,
-              }))
-            }
-            className={ACCOUNTS_UI.pageBtnPrimary}
-          >
-            <ArrowDownLeft className="h-4 w-4" aria-hidden="true" />
-            Deposit
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setMovementModal((p) => ({
-                open: true,
-                mode: 'withdraw',
-                seq: p.seq + 1,
-              }))
-            }
-            className={ACCOUNTS_UI.pageBtnSecondary}
-          >
-            <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-            Withdraw
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setTransferModalSeq((p) => ({ open: true, seq: p.seq + 1 }))
-            }
-            className={ACCOUNTS_UI.pageBtnSecondary}
-          >
-            <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
-            Transfer Money
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setNewAccModalSeq((p) => ({ open: true, seq: p.seq + 1 }))
-            }
-            className={ACCOUNTS_UI.pageBtnSecondary}
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Add Account
-          </button>
-        </>
-      ) : null}
 
       {activeSection === 'profit-loss' ? (
         <Link
@@ -614,65 +502,6 @@ export default function AccountsPage({ sectionOverride = null }) {
           </section>
         ) : null}
 
-        {activeSection === 'cash-bank' ? (
-          <>
-            {effectiveAccounts.length > 0 ? (
-              <section
-                aria-label="Account balances"
-                className={ACCOUNTS_UI.cardGridThree}
-              >
-                {effectiveAccounts.map((acc) => (
-                  <AccountsMetricCard
-                    key={acc.id}
-                    label={acc.accountName}
-                    value={acc.currentBalance}
-                    badge={acc.accountType}
-                  />
-                ))}
-              </section>
-            ) : null}
-
-            <section className={ACCOUNTS_UI.sectionCard}>
-              <div className={ACCOUNTS_UI.sectionCardHeader}>
-                <h2 className="text-sm font-semibold text-[#111111]">
-                  Account Movements
-                </h2>
-                <select
-                  aria-label="Filter by account"
-                  value={accountFilter}
-                  onChange={(e) => {
-                    setAccountFilter(e.target.value)
-                    setPage(1)
-                  }}
-                  className={ACCOUNTS_UI.filterControl}
-                >
-                  <option value="all">All Accounts</option>
-                  {effectiveAccounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.accountName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <AccountsTransactionTable
-                variant="cash-bank"
-                rows={rows}
-                isLoading={isLoading}
-                errorMessage={loadError}
-                emptyMessage="No account movements recorded yet."
-                onRetry={retryLoad}
-                onViewDetail={setDetailTxn}
-              />
-              {!loadError ? (
-                <AccountsPagination
-                  pagination={pagination}
-                  onPageChange={setPage}
-                />
-              ) : null}
-            </section>
-          </>
-        ) : null}
-
         {activeSection === 'profit-loss' ? (
           isLoading ? (
             <section className={ACCOUNTS_UI.sectionCard}>
@@ -742,53 +571,6 @@ export default function AccountsPage({ sectionOverride = null }) {
           onSave={async (payload) => {
             const res = await recordAccountExpense(payload)
             onActionSuccess('Expense Recorded', res)
-          }}
-        />
-      ) : null}
-
-      {transferModalSeq.open ? (
-        <TransferMoneyModal
-          key={transferModalSeq.seq}
-          isOpen
-          accounts={effectiveAccounts}
-          onClose={() => setTransferModalSeq((p) => ({ ...p, open: false }))}
-          onSave={async (payload) => {
-            const res = await transferBetweenAccounts(payload)
-            onActionSuccess('Money Transferred', res)
-          }}
-        />
-      ) : null}
-
-      {movementModal.open ? (
-        <CashMovementModal
-          key={movementModal.seq}
-          isOpen
-          mode={movementModal.mode}
-          accounts={effectiveAccounts}
-          onClose={() => setMovementModal((p) => ({ ...p, open: false }))}
-          onSave={async (payload) => {
-            const res =
-              movementModal.mode === 'deposit'
-                ? await depositToAccount(payload)
-                : await withdrawFromAccount(payload)
-            onActionSuccess(
-              movementModal.mode === 'deposit'
-                ? 'Deposit Recorded'
-                : 'Withdrawal Recorded',
-              res,
-            )
-          }}
-        />
-      ) : null}
-
-      {newAccModalSeq.open ? (
-        <NewAccountModal
-          key={newAccModalSeq.seq}
-          isOpen
-          onClose={() => setNewAccModalSeq((p) => ({ ...p, open: false }))}
-          onSave={async (payload) => {
-            const res = await createFinancialAccount(payload)
-            onActionSuccess('Account Created', res)
           }}
         />
       ) : null}

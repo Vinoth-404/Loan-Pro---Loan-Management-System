@@ -305,20 +305,21 @@ test.before(async () => {
 
   // Ensure Company A has a funded account and disbursed active loan with a collection payment
   const accList = await (
-    await fetch(`${baseUrl}/accounts/cash-bank`, {
+    await fetch(`${baseUrl}/accounts/overview`, {
       headers: { Authorization: `Bearer ${adminAToken}` },
     })
   ).json();
   cashAccountAId = accList.accounts[0].id;
   assert.equal(
     (
-      await fetch(`${baseUrl}/accounts/cash-bank/deposit`, {
+      await fetch(`${baseUrl}/accounts/income`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminAToken}`,
         },
         body: JSON.stringify({
+          category: 'Initial Capital',
           accountId: cashAccountAId,
           amount: '100000',
           date: today,

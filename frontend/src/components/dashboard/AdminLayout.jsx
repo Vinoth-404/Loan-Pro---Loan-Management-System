@@ -102,7 +102,6 @@ const ACCOUNTS_SUBNAV_PATHS = [
   { label: 'Transactions', slug: 'transactions' },
   { label: 'Income', slug: 'income' },
   { label: 'Expenses', slug: 'expenses' },
-  { label: 'Cash & Bank', slug: 'cash-bank' },
   { label: 'Profit & Loss', slug: 'profit-loss' },
 ]
 

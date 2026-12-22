@@ -224,14 +224,9 @@ test.before(async () => {
   bankAccId = overview.accounts.find((a) => a.accountCode === 'BANK').id;
   cashAccId = overview.accounts.find((a) => a.accountCode === 'CASH').id;
 
-  // Deposit initial capital & add manual Income / Expense / Internal Transfer
+  // Add manual Income / Expense entries
   const today = getTodayYmd();
   reportToday = today;
-  await fetch(`${baseUrl}/accounts/deposit`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
-    body: JSON.stringify({ accountId: bankAccId, amount: '100000', date: today }),
-  });
   await fetch(`${baseUrl}/accounts/income`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
@@ -252,16 +247,6 @@ test.before(async () => {
       date: today,
       paymentMethodId: bankPmId,
       accountId: bankAccId,
-    }),
-  });
-  await fetch(`${baseUrl}/accounts/transfer`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
-    body: JSON.stringify({
-      fromAccountId: bankAccId,
-      toAccountId: cashAccId,
-      amount: '10000',
-      date: today,
     }),
   });
 

@@ -885,44 +885,59 @@ test('2. End-to-end strict tenant isolation across Admin, Manager, Collector, Cu
 
   assert.equal(
     (
-      await fetch(`${baseUrl}/accounts/cash-bank/deposit`, {
+      await fetch(`${baseUrl}/accounts/income`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${abcToken}` },
-        body: JSON.stringify({ accountId: abcBankId, amount: '50000', date: getOffsetYmd(0) }),
+        body: JSON.stringify({
+          category: 'Operating Income',
+          accountId: abcBankId,
+          amount: '50000',
+          date: getOffsetYmd(0),
+        }),
       })
     ).status,
     201
   );
   assert.equal(
     (
-      await fetch(`${baseUrl}/accounts/cash-bank/deposit`, {
+      await fetch(`${baseUrl}/accounts/income`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${xyzToken}` },
-        body: JSON.stringify({ accountId: xyzBankId, amount: '12000', date: getOffsetYmd(0) }),
+        body: JSON.stringify({
+          category: 'Operating Income',
+          accountId: xyzBankId,
+          amount: '12000',
+          date: getOffsetYmd(0),
+        }),
       })
     ).status,
     201
   );
 
-  // Cross-tenant deposit & transfer using ABC's bank account blocked
-  const crossDeposit = await fetch(`${baseUrl}/accounts/cash-bank/deposit`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${xyzToken}` },
-    body: JSON.stringify({ accountId: abcBankId, amount: '100', date: getOffsetYmd(0) }),
-  });
-  assert.equal(crossDeposit.status, 404);
-
-  const crossTransfer = await fetch(`${baseUrl}/accounts/cash-bank/transfer`, {
+  // Cross-tenant income & expense posting using ABC's bank account blocked
+  const crossIncome = await fetch(`${baseUrl}/accounts/income`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${xyzToken}` },
     body: JSON.stringify({
-      fromAccountId: xyzBankId,
-      toAccountId: abcBankId,
+      category: 'Operating Income',
+      accountId: abcBankId,
       amount: '100',
       date: getOffsetYmd(0),
     }),
   });
-  assert.equal(crossTransfer.status, 404);
+  assert.equal(crossIncome.status, 404);
+
+  const crossExpense = await fetch(`${baseUrl}/accounts/expenses`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${xyzToken}` },
+    body: JSON.stringify({
+      expenseCategory: 'Office Rent',
+      accountId: abcBankId,
+      amount: '100',
+      date: getOffsetYmd(0),
+    }),
+  });
+  assert.equal(crossExpense.status, 404);
 
   const tamilAccountsOverview = await (
     await fetch(`${baseUrl}/accounts/overview`, { headers: { Authorization: `Bearer ${tamilToken}` } })

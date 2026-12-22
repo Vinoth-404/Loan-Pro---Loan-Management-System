@@ -36,31 +36,4 @@ router.post(
   accountController.recordExpense
 );
 
-// Cash & Bank accounts, deposits, withdrawals & transfers
-router.get(
-  '/cash-bank',
-  requirePermission('accounts.view'),
-  accountController.getCashAndBank
-);
-router.post(
-  '/cash-bank/accounts',
-  requirePermission('accounts.create'),
-  accountController.createAccount
-);
-router.post(
-  '/cash-bank/deposit',
-  requirePermission('accounts.create'),
-  accountController.deposit
-);
-router.post(
-  '/cash-bank/withdraw',
-  requirePermission('accounts.create'),
-  accountController.withdraw
-);
-router.post(
-  '/cash-bank/transfer',
-  requirePermission('accounts.create'),
-  accountController.transferMoney
-);
-
 module.exports = router;

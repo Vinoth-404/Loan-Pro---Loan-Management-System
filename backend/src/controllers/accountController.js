@@ -21,14 +21,6 @@ async function getProfitLoss(req, res) {
   res.status(200).json(data);
 }
 
-async function getCashAndBank(req, res) {
-  const data = await accountService.getCashAndBank({
-    query: req.query,
-    auth: req.auth,
-  });
-  res.status(200).json(data);
-}
-
 async function recordIncome(req, res) {
   const entry = await accountService.recordIncome({
     payload: req.body,
@@ -55,69 +47,10 @@ async function recordExpense(req, res) {
   });
 }
 
-async function createAccount(req, res) {
-  const account = await accountService.createAccount({
-    payload: req.body,
-    auth: req.auth,
-    ipAddress: req.ip,
-    userAgent: req.headers['user-agent'],
-  });
-  res.status(201).json({
-    message: `Account "${account.accountName}" created.`,
-    account,
-  });
-}
-
-async function deposit(req, res) {
-  const entry = await accountService.recordCashMovement({
-    type: 'Deposit',
-    payload: req.body,
-    auth: req.auth,
-    ipAddress: req.ip,
-    userAgent: req.headers['user-agent'],
-  });
-  res.status(201).json({
-    message: `Deposit recorded (${entry.transactionCode}).`,
-    transaction: entry,
-  });
-}
-
-async function withdraw(req, res) {
-  const entry = await accountService.recordCashMovement({
-    type: 'Withdrawal',
-    payload: req.body,
-    auth: req.auth,
-    ipAddress: req.ip,
-    userAgent: req.headers['user-agent'],
-  });
-  res.status(201).json({
-    message: `Withdrawal recorded (${entry.transactionCode}).`,
-    transaction: entry,
-  });
-}
-
-async function transferMoney(req, res) {
-  const entry = await accountService.transferMoney({
-    payload: req.body,
-    auth: req.auth,
-    ipAddress: req.ip,
-    userAgent: req.headers['user-agent'],
-  });
-  res.status(201).json({
-    message: `Transferred successfully (${entry.transactionCode}).`,
-    transaction: entry,
-  });
-}
-
 module.exports = {
   getOverview,
   getTransactions,
   getProfitLoss,
-  getCashAndBank,
   recordIncome,
   recordExpense,
-  createAccount,
-  deposit,
-  withdraw,
-  transferMoney,
 };

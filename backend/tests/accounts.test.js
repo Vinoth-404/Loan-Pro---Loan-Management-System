@@ -189,49 +189,41 @@ test.after(async () => {
   await closeDatabasePool();
 });
 
-test('1. Integrates deposits, loan disbursement + processing fees, collections principal vs interest, expenses, transfers, P&L, and duplicate protection', async () => {
-  // Fetch initial cash-bank accounts
-  const cb0 = await (
-    await fetch(`${baseUrl}/accounts/cash-bank`, {
+test('1. Integrates historical deposits, loan disbursement + processing fees, collections principal vs interest, expenses, P&L, and duplicate protection', async () => {
+  // Fetch active financial accounts via overview metadata
+  const ov0 = await (
+    await fetch(`${baseUrl}/accounts/overview`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     })
   ).json();
-  const cashAcc = cb0.accounts.find((a) => a.accountCode === 'CASH');
-  const bankAcc = cb0.accounts.find((a) => a.accountCode === 'BANK');
+  const cashAcc = ov0.accounts.find((a) => a.accountCode === 'CASH');
+  const bankAcc = ov0.accounts.find((a) => a.accountCode === 'BANK');
   assert.ok(cashAcc && bankAcc);
 
-  // Deposit ₹50,000 into Cash (must increase Cash & Available Balance without counting as Income/Expense)
-  const depRes = await fetch(`${baseUrl}/accounts/cash-bank/deposit`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${adminToken}`,
-    },
-    body: JSON.stringify({
-      accountId: cashAcc.id,
-      amount: '50000',
-      date: getTodayYmd(),
-      description: 'Initial operating capital',
-      idempotencyKey: 'dep-init-1',
-    }),
-  });
-  assert.equal(depRes.status, 201);
-
-  // Duplicate idempotencyKey rejected cleanly
-  const dupDep = await fetch(`${baseUrl}/accounts/cash-bank/deposit`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${adminToken}`,
-    },
-    body: JSON.stringify({
-      accountId: cashAcc.id,
-      amount: '50000',
-      date: getTodayYmd(),
-      idempotencyKey: 'dep-init-1',
-    }),
-  });
-  assert.equal(dupDep.status, 409);
+  // Seed historical Deposit (₹50,000) directly into ledger to verify historical balance/ledger preservation
+  const seedConn = await pool.getConnection();
+  try {
+    await seedConn.beginTransaction();
+    await accountModel.insertLedgerEntry(
+      {
+        companyId: ov0.accounts[0]?.companyId || undefined,
+        transactionDate: getTodayYmd(),
+        transactionType: 'Deposit',
+        category: 'Cash / Bank Deposit',
+        description: 'Historical operating capital',
+        amountDecimal: '50000.00',
+        paymentMethodId: cashMethodId,
+        paymentMethodName: 'Cash Account',
+        accountId: cashAcc.id,
+        sourceType: 'manual',
+        idempotencyKey: 'dep-init-1',
+      },
+      seedConn
+    );
+    await seedConn.commit();
+  } finally {
+    seedConn.release();
+  }
 
   // Create verified customer, approve & disburse ₹10,000 loan with ₹500 flat processing fee via Cash -> net Cash outflow ₹9,500
   const custRes = await fetch(`${baseUrl}/customers`, {
@@ -407,50 +399,15 @@ test('1. Integrates deposits, loan disbursement + processing fees, collections p
   });
   assert.equal(expRes.status, 201);
 
-  // Transfer ₹10,000 Cash -> Bank Account (must NOT affect Income, Expenses, Profit, or Total Available Balance)
-  const trfRes = await fetch(`${baseUrl}/accounts/cash-bank/transfer`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${adminToken}`,
-    },
-    body: JSON.stringify({
-      fromAccountId: cashAcc.id,
-      toAccountId: bankAcc.id,
-      amount: '10000',
-      date: getTodayYmd(),
-      description: 'Bank deposit',
-    }),
-  });
-  assert.equal(trfRes.status, 201);
-
-  const cbAfterTrf = await (
-    await fetch(`${baseUrl}/accounts/cash-bank`, {
+  // Overview Available Balance: 45,700 - 1,500 rent = 44,200
+  const ovAfterExp = await (
+    await fetch(`${baseUrl}/accounts/overview`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     })
   ).json();
-  const cashAfter = cbAfterTrf.accounts.find((a) => a.id === cashAcc.id);
-  const bankAfter = cbAfterTrf.accounts.find((a) => a.id === bankAcc.id);
-  // Cash: 45,700 - 1,500 rent - 10,000 transfer = 34,200; Bank = 10,000; Combined = 44,200
-  assert.equal(cashAfter.currentBalance, 34200);
-  assert.equal(bankAfter.currentBalance, 10000);
+  assert.equal(ovAfterExp.summary.availableBalance, 44200);
 
-  // Create new Bank account + verify opening balance adds cleanly
-  const newAccRes = await fetch(`${baseUrl}/accounts/cash-bank/accounts`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${adminToken}`,
-    },
-    body: JSON.stringify({
-      accountName: 'HDFC Reserve Bank',
-      accountType: 'Bank',
-      openingBalance: '5000',
-    }),
-  });
-  assert.equal(newAccRes.status, 201);
-
-  // Profit & Loss Report: Income = 700, Expenses = 1,500, Net Profit/Loss = -800 (principal & transfer excluded!)
+  // Profit & Loss Report: Income = 700, Expenses = 1,500, Net Profit/Loss = -800 (principal & historical deposits excluded!)
   const pl = await (
     await fetch(`${baseUrl}/accounts/profit-loss`, {
       headers: { Authorization: `Bearer ${adminToken}` },
@@ -486,4 +443,64 @@ test('2. Enforces role-based permissions on Accounts endpoints', async () => {
     }),
   });
   assert.equal(custPost.status, 403);
+});
+
+test('3. Cash & Bank endpoints return 404 while preserving historical ledger records and idempotency checks', async () => {
+  const removedEndpoints = [
+    ['GET', '/accounts/cash-bank', undefined],
+    ['POST', '/accounts/cash-bank/accounts', { accountName: 'Test Bank', accountType: 'Bank' }],
+    ['POST', '/accounts/cash-bank/deposit', { accountId: 1, amount: '100', date: getTodayYmd() }],
+    ['POST', '/accounts/cash-bank/withdraw', { accountId: 1, amount: '100', date: getTodayYmd() }],
+    ['POST', '/accounts/cash-bank/transfer', { fromAccountId: 1, toAccountId: 2, amount: '100', date: getTodayYmd() }],
+  ];
+
+  for (const [method, endpoint, body] of removedEndpoints) {
+    const res = await fetch(`${baseUrl}${endpoint}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    assert.equal(res.status, 404, `${method} ${endpoint} should return 404`);
+  }
+
+  // Historical Deposit ledger row seeded in Test 1 remains preserved in DB & Transactions API
+  const histRes = await fetch(`${baseUrl}/accounts/transactions?type=Deposit`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(histRes.status, 200);
+  const histBody = await histRes.json();
+  assert.equal(histBody.items.length, 1);
+  assert.equal(histBody.items[0].transactionType, 'Deposit');
+  assert.equal(histBody.items[0].amount, 50000);
+
+  // Duplicate idempotencyKey protection remains active on Income endpoint
+  const incPayload = {
+    category: 'Service Fee',
+    amount: '250',
+    date: getTodayYmd(),
+    paymentMethodId: cashMethodId,
+    idempotencyKey: 'inc-idem-check-1',
+  };
+  const inc1 = await fetch(`${baseUrl}/accounts/income`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify(incPayload),
+  });
+  assert.equal(inc1.status, 201);
+
+  const incDup = await fetch(`${baseUrl}/accounts/income`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify(incPayload),
+  });
+  assert.equal(incDup.status, 409);
 });
