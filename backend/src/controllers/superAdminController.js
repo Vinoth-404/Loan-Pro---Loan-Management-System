@@ -1,3 +1,4 @@
+const accountDeletionRequestService = require('../services/accountDeletionRequestService');
 const superAdminAuthService = require('../services/superAdminAuthService');
 const superAdminService = require('../services/superAdminService');
 const {
@@ -132,6 +133,44 @@ async function changeSettingsPassword(req, res) {
   res.status(200).json(data);
 }
 
+async function listDeletionRequests(req, res) {
+  const data =
+    await accountDeletionRequestService.listDeletionRequestsForSuperAdmin(
+      req.query
+    );
+  res.status(200).json(data);
+}
+
+async function getDeletionRequestDetail(req, res) {
+  const data =
+    await accountDeletionRequestService.getDeletionRequestDetailForSuperAdmin(
+      req.params.id
+    );
+  res.status(200).json(data);
+}
+
+async function approveDeletionRequest(req, res) {
+  const data = await accountDeletionRequestService.approveDeletionRequest({
+    requestId: req.params.id,
+    payload: req.body,
+    superAdmin: req.superAdmin,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.status(200).json(data);
+}
+
+async function rejectDeletionRequest(req, res) {
+  const data = await accountDeletionRequestService.rejectDeletionRequest({
+    requestId: req.params.id,
+    payload: req.body,
+    superAdmin: req.superAdmin,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.status(200).json(data);
+}
+
 module.exports = {
   login,
   refresh,
@@ -140,6 +179,10 @@ module.exports = {
   getSettingsProfile,
   updateSettingsProfile,
   changeSettingsPassword,
+  listDeletionRequests,
+  getDeletionRequestDetail,
+  approveDeletionRequest,
+  rejectDeletionRequest,
   getDashboard,
   listCompanies,
   getCompanyDetail,

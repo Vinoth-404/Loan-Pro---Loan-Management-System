@@ -1,5 +1,6 @@
 const express = require('express');
 const accountRoutes = require('./accountRoutes');
+const accountDeletionRequestRoutes = require('./accountDeletionRequestRoutes');
 const authRoutes = require('./authRoutes');
 const collectionRoutes = require('./collectionRoutes');
 const customerRoutes = require('./customerRoutes');
@@ -18,6 +19,7 @@ const router = express.Router();
 router.use('/health', healthRoutes);
 router.use('/setup', setupRoutes);
 router.use('/accounts', accountRoutes);
+router.use('/account-deletion-requests', accountDeletionRequestRoutes);
 router.use('/auth', authRoutes);
 router.use('/collections', collectionRoutes);
 router.use('/customers', customerRoutes);

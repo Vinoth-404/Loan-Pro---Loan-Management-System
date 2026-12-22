@@ -8,6 +8,7 @@ import {
   LogOut,
   Menu,
   Settings,
+  UserX,
   X,
 } from 'lucide-react'
 import { useSuperAdminAuth } from '../../hooks/useSuperAdminAuth'
@@ -23,6 +24,11 @@ const SUPER_ADMIN_NAV_ITEMS = [
     label: 'Companies',
     to: '/super-admin/companies',
     icon: Building2,
+  },
+  {
+    label: 'Account Deletion Requests',
+    to: '/super-admin/deletion-requests',
+    icon: UserX,
   },
   {
     label: 'Settings',

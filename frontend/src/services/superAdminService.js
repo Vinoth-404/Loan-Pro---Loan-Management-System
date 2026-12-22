@@ -110,3 +110,44 @@ export async function changeSuperAdminPassword({
   markSuperAdminSessionHint(false)
   return data
 }
+
+export async function listSuperAdminDeletionRequests(params = {}, signal) {
+  const { data } = await superAdminApi.get('/super-admin/deletion-requests', {
+    params,
+    signal,
+  })
+  return data
+}
+
+export async function fetchSuperAdminDeletionRequestDetail(requestId, signal) {
+  const { data } = await superAdminApi.get(
+    `/super-admin/deletion-requests/${requestId}`,
+    { signal }
+  )
+  return data
+}
+
+export async function approveSuperAdminDeletionRequest(
+  requestId,
+  { replacementAdminId, reviewReason } = {}
+) {
+  const { data } = await superAdminApi.post(
+    `/super-admin/deletion-requests/${requestId}/approve`,
+    {
+      replacementAdminId: replacementAdminId || undefined,
+      reviewReason: reviewReason || undefined,
+    }
+  )
+  return data
+}
+
+export async function rejectSuperAdminDeletionRequest(
+  requestId,
+  { reason } = {}
+) {
+  const { data } = await superAdminApi.post(
+    `/super-admin/deletion-requests/${requestId}/reject`,
+    { reason }
+  )
+  return data
+}

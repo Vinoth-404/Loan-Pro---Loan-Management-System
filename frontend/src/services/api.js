@@ -143,11 +143,17 @@ api.interceptors.response.use(
       requestUrl.includes('/auth/refresh') ||
       requestUrl.includes('/auth/logout')
 
+    const errorMsg = String(error.response?.data?.message || '').toLowerCase()
+    const isPasswordVerificationFailure =
+      requestUrl.includes('/account-deletion-requests') &&
+      !errorMsg.includes('token')
+
     if (
       error.response?.status === 401 &&
       originalRequest &&
       !originalRequest._retry &&
-      !isAuthEndpoint
+      !isAuthEndpoint &&
+      !isPasswordVerificationFailure
     ) {
       originalRequest._retry = true
       try {

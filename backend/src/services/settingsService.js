@@ -463,11 +463,19 @@ async function changeOwnPassword({
 
 function buildScopedTableQuery(tableName, companyId) {
   if (!companyId) {
-    return { sql: 'SELECT * FROM ??', params: [tableName] };
+    if (
+    tableName === 'super_admins' ||
+    tableName === 'super_admin_refresh_tokens' ||
+    tableName === 'super_admin_audit_logs'
+  ) {
+    return { sql: 'SELECT * FROM ?? WHERE 1 = 0', params: [tableName] };
+  }
+  return { sql: 'SELECT * FROM ??', params: [tableName] };
   }
   const directCompanyTables = new Set([
     'company_settings',
     'company_role_permissions',
+    'admin_account_deletion_requests',
     'users',
     'customers',
     'loans',
@@ -539,6 +547,13 @@ function buildScopedTableQuery(tableName, companyId) {
       params: [tableName, systemSettingsModel.INITIALIZED_SETTING_KEY],
     };
   }
+  if (
+    tableName === 'super_admins' ||
+    tableName === 'super_admin_refresh_tokens' ||
+    tableName === 'super_admin_audit_logs'
+  ) {
+    return { sql: 'SELECT * FROM ?? WHERE 1 = 0', params: [tableName] };
+  }
   return { sql: 'SELECT * FROM ??', params: [tableName] };
 }
 
@@ -596,6 +611,12 @@ async function deleteScopedCompanyRows(conn, schemaTables, companyId) {
   if (schemaSet.has('refresh_tokens')) {
     await conn.query(
       'DELETE t FROM refresh_tokens t INNER JOIN users u ON t.user_id = u.id WHERE u.company_id = ?',
+      [companyId]
+    );
+  }
+  if (schemaSet.has('admin_account_deletion_requests')) {
+    await conn.query(
+      'DELETE FROM admin_account_deletion_requests WHERE company_id = ?',
       [companyId]
     );
   }
@@ -826,6 +847,9 @@ async function restoreDatabaseBackup({ backupInput, confirmRestore, companyId = 
     'system_settings',
     'permissions',
     'role_permissions',
+    'super_admins',
+    'super_admin_refresh_tokens',
+    'super_admin_audit_logs',
   ]);
 
   try {

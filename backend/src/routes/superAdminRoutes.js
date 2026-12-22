@@ -37,6 +37,21 @@ router.get('/companies', superAdminController.listCompanies);
 router.get('/companies/:id', superAdminController.getCompanyDetail);
 router.patch('/companies/:id/status', superAdminController.updateCompanyStatus);
 
+// Platform Super Admin Account Deletion Requests review endpoints
+router.get('/deletion-requests', superAdminController.listDeletionRequests);
+router.get(
+  '/deletion-requests/:id',
+  superAdminController.getDeletionRequestDetail
+);
+router.post(
+  '/deletion-requests/:id/approve',
+  superAdminController.approveDeletionRequest
+);
+router.post(
+  '/deletion-requests/:id/reject',
+  superAdminController.rejectDeletionRequest
+);
+
 // Platform Super Admin Settings endpoints
 router.get('/settings/profile', superAdminController.getSettingsProfile);
 router.put('/settings/profile', superAdminController.updateSettingsProfile);

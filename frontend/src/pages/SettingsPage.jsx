@@ -10,6 +10,7 @@ import {
   Upload,
 } from 'lucide-react'
 import AdminLayout from '../components/dashboard/AdminLayout'
+import AccountDeletionDangerZone from '../components/settings/AccountDeletionDangerZone'
 import { AppErrorState, AppLoadingState } from '../components/ui/DataStates'
 import { APP_UI } from '../components/ui/layoutTokens'
 import ModalShell from '../components/ui/ModalShell'
@@ -786,105 +787,109 @@ export default function SettingsPage() {
 
             {/* 3. Security */}
             {activeTab === 'security' ? (
-              <section className={APP_UI.sectionCard}>
-                <div className={APP_UI.sectionCardHeader}>
-                  <h3 className="text-sm font-semibold text-[#111111]">
-                    Change Password
-                  </h3>
-                </div>
-
-                <form
-                  onSubmit={handlePasswordSubmit}
-                  noValidate
-                  className="flex flex-col gap-5 p-6"
-                >
-                  <div className="grid max-w-xl grid-cols-1 gap-4">
-                    <PasswordField
-                      id="settings-current-password"
-                      label="Current Password"
-                      value={passwordForm.currentPassword}
-                      onChange={(e) => {
-                        setPasswordForm((p) => ({
-                          ...p,
-                          currentPassword: e.target.value,
-                        }))
-                        if (passwordErrors.currentPassword) {
-                          setPasswordErrors((p) => ({
-                            ...p,
-                            currentPassword: '',
-                          }))
-                        }
-                      }}
-                      error={passwordErrors.currentPassword}
-                      required
-                      compact
-                      autoComplete="current-password"
-                      disabled={isSavingPassword}
-                    />
-
-                    <PasswordField
-                      id="settings-new-password"
-                      label="New Password"
-                      value={passwordForm.newPassword}
-                      onChange={(e) => {
-                        setPasswordForm((p) => ({
-                          ...p,
-                          newPassword: e.target.value,
-                        }))
-                        if (passwordErrors.newPassword) {
-                          setPasswordErrors((p) => ({ ...p, newPassword: '' }))
-                        }
-                      }}
-                      error={passwordErrors.newPassword}
-                      hint="Minimum 8 characters with uppercase, lowercase, number, and special character."
-                      required
-                      compact
-                      autoComplete="new-password"
-                      disabled={isSavingPassword}
-                    />
-
-                    <PasswordField
-                      id="settings-confirm-password"
-                      label="Confirm New Password"
-                      value={passwordForm.confirmNewPassword}
-                      onChange={(e) => {
-                        setPasswordForm((p) => ({
-                          ...p,
-                          confirmNewPassword: e.target.value,
-                        }))
-                        if (passwordErrors.confirmNewPassword) {
-                          setPasswordErrors((p) => ({
-                            ...p,
-                            confirmNewPassword: '',
-                          }))
-                        }
-                      }}
-                      error={passwordErrors.confirmNewPassword}
-                      required
-                      compact
-                      autoComplete="new-password"
-                      disabled={isSavingPassword}
-                    />
+              <div className="flex flex-col gap-5">
+                <section className={APP_UI.sectionCard}>
+                  <div className={APP_UI.sectionCardHeader}>
+                    <h3 className="text-sm font-semibold text-[#111111]">
+                      Change Password
+                    </h3>
                   </div>
 
-                  <div className="flex justify-end border-t border-[#E5E7EB] pt-4">
-                    <button
-                      type="submit"
-                      disabled={isSavingPassword}
-                      className={APP_UI.btnPrimary}
-                    >
-                      {isSavingPassword ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                      <span>
-                        {isSavingPassword ? 'Updating...' : 'Update Password'}
-                      </span>
-                    </button>
-                  </div>
-                </form>
-              </section>
+                  <form
+                    onSubmit={handlePasswordSubmit}
+                    noValidate
+                    className="flex flex-col gap-5 p-6"
+                  >
+                    <div className="grid max-w-xl grid-cols-1 gap-4">
+                      <PasswordField
+                        id="settings-current-password"
+                        label="Current Password"
+                        value={passwordForm.currentPassword}
+                        onChange={(e) => {
+                          setPasswordForm((p) => ({
+                            ...p,
+                            currentPassword: e.target.value,
+                          }))
+                          if (passwordErrors.currentPassword) {
+                            setPasswordErrors((p) => ({
+                              ...p,
+                              currentPassword: '',
+                            }))
+                          }
+                        }}
+                        error={passwordErrors.currentPassword}
+                        required
+                        compact
+                        autoComplete="current-password"
+                        disabled={isSavingPassword}
+                      />
+
+                      <PasswordField
+                        id="settings-new-password"
+                        label="New Password"
+                        value={passwordForm.newPassword}
+                        onChange={(e) => {
+                          setPasswordForm((p) => ({
+                            ...p,
+                            newPassword: e.target.value,
+                          }))
+                          if (passwordErrors.newPassword) {
+                            setPasswordErrors((p) => ({ ...p, newPassword: '' }))
+                          }
+                        }}
+                        error={passwordErrors.newPassword}
+                        hint="Minimum 8 characters with uppercase, lowercase, number, and special character."
+                        required
+                        compact
+                        autoComplete="new-password"
+                        disabled={isSavingPassword}
+                      />
+
+                      <PasswordField
+                        id="settings-confirm-password"
+                        label="Confirm New Password"
+                        value={passwordForm.confirmNewPassword}
+                        onChange={(e) => {
+                          setPasswordForm((p) => ({
+                            ...p,
+                            confirmNewPassword: e.target.value,
+                          }))
+                          if (passwordErrors.confirmNewPassword) {
+                            setPasswordErrors((p) => ({
+                              ...p,
+                              confirmNewPassword: '',
+                            }))
+                          }
+                        }}
+                        error={passwordErrors.confirmNewPassword}
+                        required
+                        compact
+                        autoComplete="new-password"
+                        disabled={isSavingPassword}
+                      />
+                    </div>
+
+                    <div className="flex justify-end border-t border-[#E5E7EB] pt-4">
+                      <button
+                        type="submit"
+                        disabled={isSavingPassword}
+                        className={APP_UI.btnPrimary}
+                      >
+                        {isSavingPassword ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>
+                          {isSavingPassword ? 'Updating...' : 'Update Password'}
+                        </span>
+                      </button>
+                    </div>
+                  </form>
+                </section>
+
+                {isAdmin ? <AccountDeletionDangerZone /> : null}
+              </div>
             ) : null}
 
             {/* 4. Backup & Restore */}

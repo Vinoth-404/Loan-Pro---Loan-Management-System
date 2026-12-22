@@ -46,6 +46,21 @@ async function setPrimaryAdminUserId(companyId, adminUserId, conn = pool) {
   );
 }
 
+async function transferPrimaryAdminUserId(
+  companyId,
+  newPrimaryAdminUserId,
+  conn = pool
+) {
+  if (!companyId || !newPrimaryAdminUserId) return false;
+  const [result] = await conn.query(
+    `UPDATE companies
+     SET primary_admin_user_id = ?
+     WHERE id = ?`,
+    [newPrimaryAdminUserId, companyId]
+  );
+  return result.affectedRows > 0;
+}
+
 async function updateCompanyById(
   companyId,
   { companyName, address, mobileNumber, email },
@@ -104,6 +119,7 @@ module.exports = {
   listCompanies,
   createCompany,
   setPrimaryAdminUserId,
+  transferPrimaryAdminUserId,
   updateCompanyById,
   updatePrimaryCompany,
 };

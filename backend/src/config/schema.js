@@ -104,6 +104,40 @@ const SCHEMA_STATEMENTS = [
       ON DELETE RESTRICT
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  `CREATE TABLE IF NOT EXISTS admin_account_deletion_requests (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    requested_by_user_id BIGINT UNSIGNED NOT NULL,
+    company_id BIGINT UNSIGNED NOT NULL,
+    request_reason TEXT NOT NULL,
+    status ENUM('Pending', 'Approved', 'Rejected', 'Cancelled') NOT NULL DEFAULT 'Pending',
+    pending_user_id BIGINT UNSIGNED NULL DEFAULT NULL,
+    reviewed_by_super_admin_id BIGINT UNSIGNED NULL DEFAULT NULL,
+    review_reason VARCHAR(500) NULL DEFAULT NULL,
+    replacement_primary_admin_id BIGINT UNSIGNED NULL DEFAULT NULL,
+    requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_at TIMESTAMP NULL DEFAULT NULL,
+    cancelled_at TIMESTAMP NULL DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_admin_del_req_pending_user (pending_user_id),
+    KEY idx_admin_del_req_company_status (company_id, status, requested_at),
+    KEY idx_admin_del_req_user_time (requested_by_user_id, requested_at),
+    KEY idx_admin_del_req_status_time (status, requested_at),
+    CONSTRAINT fk_admin_del_req_user
+      FOREIGN KEY (requested_by_user_id) REFERENCES users (id)
+      ON DELETE RESTRICT,
+    CONSTRAINT fk_admin_del_req_company
+      FOREIGN KEY (company_id) REFERENCES companies (id)
+      ON DELETE RESTRICT,
+    CONSTRAINT fk_admin_del_req_reviewer
+      FOREIGN KEY (reviewed_by_super_admin_id) REFERENCES super_admins (id)
+      ON DELETE RESTRICT,
+    CONSTRAINT fk_admin_del_req_replacement_admin
+      FOREIGN KEY (replacement_primary_admin_id) REFERENCES users (id)
+      ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS company_settings (
     company_id BIGINT UNSIGNED NOT NULL,
     setting_key VARCHAR(100) NOT NULL,

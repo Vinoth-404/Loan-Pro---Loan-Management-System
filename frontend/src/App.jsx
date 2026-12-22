@@ -30,6 +30,7 @@ import SetupPage from './pages/SetupPage'
 import StaffManagementPage from './pages/StaffManagementPage'
 import SuperAdminCompaniesPage from './pages/superAdmin/SuperAdminCompaniesPage'
 import SuperAdminDashboardPage from './pages/superAdmin/SuperAdminDashboardPage'
+import SuperAdminDeletionRequestsPage from './pages/superAdmin/SuperAdminDeletionRequestsPage'
 import SuperAdminLoginPage from './pages/superAdmin/SuperAdminLoginPage'
 import SuperAdminSettingsPage from './pages/superAdmin/SuperAdminSettingsPage'
 import ReportsHubPage from './pages/ReportsHubPage'
@@ -61,6 +62,10 @@ function SuperAdminRoutesView() {
         <Route element={<SuperAdminProtectedRoute />}>
           <Route path="dashboard" element={<SuperAdminDashboardPage />} />
           <Route path="companies" element={<SuperAdminCompaniesPage />} />
+          <Route
+            path="deletion-requests"
+            element={<SuperAdminDeletionRequestsPage />}
+          />
           <Route path="settings" element={<SuperAdminSettingsPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/super-admin/login" replace />} />
