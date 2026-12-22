@@ -6,6 +6,19 @@ import {
   logoutSuperAdmin,
   refreshSuperAdminSession,
 } from '../services/superAdminService'
+import {
+  buildPlatformScopeKey,
+  clearCacheNamespace,
+  setCacheScope,
+} from '../utils/queryCache'
+import { scheduleIdlePrefetch } from '../utils/routeLoaders'
+
+const SUPER_ADMIN_IDLE_PREFETCH = [
+  '/super-admin/dashboard',
+  '/super-admin/companies',
+  '/super-admin/deletion-requests',
+  '/super-admin/settings',
+]
 
 export function SuperAdminAuthProvider({ children }) {
   const [superAdmin, setSuperAdmin] = useState(null)
@@ -15,7 +28,14 @@ export function SuperAdminAuthProvider({ children }) {
   )
 
   useEffect(() => {
+    setCacheScope('platform', buildPlatformScopeKey(superAdmin))
+    if (!superAdmin) return undefined
+    return scheduleIdlePrefetch(SUPER_ADMIN_IDLE_PREFETCH)
+  }, [superAdmin])
+
+  useEffect(() => {
     const unsubscribe = onSuperAdminSessionExpired(() => {
+      clearCacheNamespace('platform')
       setSuperAdmin(null)
       setIsAuthReady(true)
     })
@@ -30,10 +50,12 @@ export function SuperAdminAuthProvider({ children }) {
       try {
         const session = await refreshSuperAdminSession()
         if (active && session?.user) {
+          setCacheScope('platform', buildPlatformScopeKey(session.user))
           setSuperAdmin(session.user)
         }
       } catch {
         if (active) {
+          clearCacheNamespace('platform')
           setSuperAdmin(null)
         }
       } finally {
@@ -50,6 +72,7 @@ export function SuperAdminAuthProvider({ children }) {
   }, [])
 
   const setAuthenticatedSuperAdmin = (nextUser) => {
+    setCacheScope('platform', buildPlatformScopeKey(nextUser))
     setSuperAdmin(nextUser || null)
     if (nextUser) {
       setSessionNotice('')
@@ -58,6 +81,7 @@ export function SuperAdminAuthProvider({ children }) {
   }
 
   const clearSuperAdminSession = (notice = '') => {
+    clearCacheNamespace('platform')
     setSessionNotice(notice || '')
     setSuperAdmin(null)
     setIsAuthReady(true)
@@ -68,9 +92,13 @@ export function SuperAdminAuthProvider({ children }) {
   }
 
   const signOutSuperAdmin = async () => {
-    await logoutSuperAdmin()
-    setSessionNotice('')
-    setSuperAdmin(null)
+    try {
+      await logoutSuperAdmin()
+    } finally {
+      clearCacheNamespace('platform')
+      setSessionNotice('')
+      setSuperAdmin(null)
+    }
   }
 
   return (

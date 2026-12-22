@@ -1,33 +1,81 @@
 import api from './api'
+import {
+  buildCacheKey,
+  cachedQuery,
+  invalidateCachePrefixes,
+} from '../utils/queryCache'
 
-export async function getCollectionsOverview(params = {}, signal) {
-  const { data } = await api.get('/collections', { params, signal })
-  return data
+function invalidateCollectionRelated() {
+  invalidateCachePrefixes('tenant', [
+    'collections',
+    'loans',
+    'dashboard',
+    'reports',
+    'accounts',
+    'customers',
+  ])
 }
 
-export async function getOverdueInstallments(params = {}, signal) {
-  const { data } = await api.get('/collections/overdue', { params, signal })
-  return data
-}
-
-export async function getPaymentHistory(params = {}, signal) {
-  const { data } = await api.get('/collections/payments', { params, signal })
-  return data
-}
-
-export async function getPaymentReceipt(receiptId, signal) {
-  const { data } = await api.get(`/collections/payments/${receiptId}/receipt`, {
+export function getCollectionsOverview(params = {}, signal) {
+  return cachedQuery({
+    namespace: 'tenant',
+    key: buildCacheKey('collections:overview', params),
+    staleTimeMs: 15_000,
     signal,
+    fetcher: async () => {
+      const { data } = await api.get('/collections', { params })
+      return data
+    },
   })
-  return data
+}
+
+export function getOverdueInstallments(params = {}, signal) {
+  return cachedQuery({
+    namespace: 'tenant',
+    key: buildCacheKey('collections:overdue', params),
+    staleTimeMs: 15_000,
+    signal,
+    fetcher: async () => {
+      const { data } = await api.get('/collections/overdue', { params })
+      return data
+    },
+  })
+}
+
+export function getPaymentHistory(params = {}, signal) {
+  return cachedQuery({
+    namespace: 'tenant',
+    key: buildCacheKey('collections:payments', params),
+    staleTimeMs: 15_000,
+    signal,
+    fetcher: async () => {
+      const { data } = await api.get('/collections/payments', { params })
+      return data
+    },
+  })
+}
+
+export function getPaymentReceipt(receiptId, signal) {
+  return cachedQuery({
+    namespace: 'tenant',
+    key: `collections:receipt/${receiptId}`,
+    staleTimeMs: 60_000,
+    signal,
+    fetcher: async () => {
+      const { data } = await api.get(`/collections/payments/${receiptId}/receipt`)
+      return data
+    },
+  })
 }
 
 export async function recordCollectionPayment(payload) {
   const { data } = await api.post('/collections/payments', payload)
+  invalidateCollectionRelated()
   return data
 }
 
 export async function assignLoanCollector(loanId, payload) {
   const { data } = await api.patch(`/collections/loans/${loanId}/collector`, payload)
+  invalidateCollectionRelated()
   return data
 }

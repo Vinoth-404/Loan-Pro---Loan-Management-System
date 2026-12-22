@@ -5,8 +5,23 @@ import superAdminApi, {
   performSuperAdminTokenRefresh,
   setSuperAdminAccessToken,
 } from './superAdminApi'
+import {
+  buildCacheKey,
+  cachedQuery,
+  clearCacheNamespace,
+  invalidateCachePrefixes,
+} from '../utils/queryCache'
 
 export { hasSuperAdminSessionHint }
+
+function invalidatePlatformAll() {
+  invalidateCachePrefixes('platform', [
+    'dashboard',
+    'companies',
+    'deletion-requests',
+    'settings',
+  ])
+}
 
 export async function loginSuperAdmin({
   identifier,
@@ -19,6 +34,7 @@ export async function loginSuperAdmin({
     password,
     rememberMe,
   })
+  clearCacheNamespace('platform')
   setSuperAdminAccessToken(data.accessToken)
   markSuperAdminSessionHint(true)
   return data
@@ -32,32 +48,54 @@ export async function logoutSuperAdmin() {
   try {
     await superAdminApi.post('/super-admin/auth/logout')
   } finally {
+    clearCacheNamespace('platform')
     clearSuperAdminAccessToken()
     markSuperAdminSessionHint(false)
   }
 }
 
-export async function fetchSuperAdminDashboard(signal) {
-  const { data } = await superAdminApi.get('/super-admin/dashboard', {
+export function fetchSuperAdminDashboard(signal, options = {}) {
+  return cachedQuery({
+    namespace: 'platform',
+    key: 'dashboard',
+    staleTimeMs: 15_000,
+    forceRefresh: Boolean(options?.forceRefresh),
     signal,
+    fetcher: async () => {
+      const { data } = await superAdminApi.get('/super-admin/dashboard')
+      return data
+    },
   })
-  return data
 }
 
-export async function listSuperAdminCompanies(params = {}, signal) {
-  const { data } = await superAdminApi.get('/super-admin/companies', {
-    params,
+export function listSuperAdminCompanies(params = {}, signal) {
+  return cachedQuery({
+    namespace: 'platform',
+    key: buildCacheKey('companies:list', params),
+    staleTimeMs: 15_000,
     signal,
+    fetcher: async () => {
+      const { data } = await superAdminApi.get('/super-admin/companies', {
+        params,
+      })
+      return data
+    },
   })
-  return data
 }
 
-export async function fetchSuperAdminCompanyDetail(companyId, signal) {
-  const { data } = await superAdminApi.get(
-    `/super-admin/companies/${companyId}`,
-    { signal }
-  )
-  return data
+export function fetchSuperAdminCompanyDetail(companyId, signal) {
+  return cachedQuery({
+    namespace: 'platform',
+    key: `companies:detail/${companyId}`,
+    staleTimeMs: 15_000,
+    signal,
+    fetcher: async () => {
+      const { data } = await superAdminApi.get(
+        `/super-admin/companies/${companyId}`,
+      )
+      return data
+    },
+  })
 }
 
 export async function updateSuperAdminCompanyStatus(
@@ -68,14 +106,21 @@ export async function updateSuperAdminCompanyStatus(
     `/super-admin/companies/${companyId}/status`,
     { status, reason }
   )
+  invalidatePlatformAll()
   return data
 }
 
-export async function fetchSuperAdminProfile(signal) {
-  const { data } = await superAdminApi.get('/super-admin/settings/profile', {
+export function fetchSuperAdminProfile(signal) {
+  return cachedQuery({
+    namespace: 'platform',
+    key: 'settings:profile',
+    staleTimeMs: 30_000,
     signal,
+    fetcher: async () => {
+      const { data } = await superAdminApi.get('/super-admin/settings/profile')
+      return data
+    },
   })
-  return data
 }
 
 export async function updateSuperAdminProfile({
@@ -90,6 +135,7 @@ export async function updateSuperAdminProfile({
     mobileNumber,
     email,
   })
+  invalidatePlatformAll()
   return data
 }
 
@@ -106,25 +152,40 @@ export async function changeSuperAdminPassword({
       confirmNewPassword,
     }
   )
+  clearCacheNamespace('platform')
   clearSuperAdminAccessToken()
   markSuperAdminSessionHint(false)
   return data
 }
 
-export async function listSuperAdminDeletionRequests(params = {}, signal) {
-  const { data } = await superAdminApi.get('/super-admin/deletion-requests', {
-    params,
+export function listSuperAdminDeletionRequests(params = {}, signal) {
+  return cachedQuery({
+    namespace: 'platform',
+    key: buildCacheKey('deletion-requests:list', params),
+    staleTimeMs: 15_000,
     signal,
+    fetcher: async () => {
+      const { data } = await superAdminApi.get('/super-admin/deletion-requests', {
+        params,
+      })
+      return data
+    },
   })
-  return data
 }
 
-export async function fetchSuperAdminDeletionRequestDetail(requestId, signal) {
-  const { data } = await superAdminApi.get(
-    `/super-admin/deletion-requests/${requestId}`,
-    { signal }
-  )
-  return data
+export function fetchSuperAdminDeletionRequestDetail(requestId, signal) {
+  return cachedQuery({
+    namespace: 'platform',
+    key: `deletion-requests:detail/${requestId}`,
+    staleTimeMs: 15_000,
+    signal,
+    fetcher: async () => {
+      const { data } = await superAdminApi.get(
+        `/super-admin/deletion-requests/${requestId}`,
+      )
+      return data
+    },
+  })
 }
 
 export async function approveSuperAdminDeletionRequest(
@@ -138,6 +199,7 @@ export async function approveSuperAdminDeletionRequest(
       reviewReason: reviewReason || undefined,
     }
   )
+  invalidatePlatformAll()
   return data
 }
 
@@ -149,5 +211,6 @@ export async function rejectSuperAdminDeletionRequest(
     `/super-admin/deletion-requests/${requestId}/reject`,
     { reason }
   )
+  invalidatePlatformAll()
   return data
 }

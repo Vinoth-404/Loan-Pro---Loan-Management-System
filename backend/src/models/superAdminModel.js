@@ -178,51 +178,55 @@ function mapCompanySummaryRow(row) {
 }
 
 async function getPlatformDashboardStats(conn = pool) {
-  const [[aggRow]] = await conn.query(
-    `SELECT
-       COUNT(*) AS totalCompanies,
-       COALESCE(SUM(CASE WHEN status = 'Active' THEN 1 ELSE 0 END), 0) AS activeCompanies,
-       COALESCE(SUM(CASE WHEN status = 'Suspended' THEN 1 ELSE 0 END), 0) AS suspendedCompanies,
-       COALESCE(
-         SUM(
-           CASE
-             WHEN created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00')
-              AND created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00'), INTERVAL 1 MONTH)
-             THEN 1
-             ELSE 0
-           END
-         ),
-         0
-       ) AS newRegistrations,
-       DATE_FORMAT(CURDATE(), '%Y-%m-01') AS periodStart,
-       LAST_DAY(CURDATE()) AS periodEnd
-     FROM companies`
-  );
+  const [aggRes, recentRes] = await Promise.all([
+    conn.query(
+      `SELECT
+         COUNT(*) AS totalCompanies,
+         COALESCE(SUM(CASE WHEN status = 'Active' THEN 1 ELSE 0 END), 0) AS activeCompanies,
+         COALESCE(SUM(CASE WHEN status = 'Suspended' THEN 1 ELSE 0 END), 0) AS suspendedCompanies,
+         COALESCE(
+           SUM(
+             CASE
+               WHEN created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00')
+                AND created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00'), INTERVAL 1 MONTH)
+               THEN 1
+               ELSE 0
+             END
+           ),
+           0
+         ) AS newRegistrations,
+         DATE_FORMAT(CURDATE(), '%Y-%m-01') AS periodStart,
+         LAST_DAY(CURDATE()) AS periodEnd
+       FROM companies`
+    ),
+    conn.query(
+      `SELECT
+         c.id,
+         c.company_name,
+         c.branch_name,
+         c.mobile_number,
+         c.email,
+         c.address,
+         c.primary_admin_user_id,
+         c.status,
+         c.status_reason,
+         c.suspended_at,
+         c.created_at,
+         c.updated_at,
+         au.full_name AS admin_full_name,
+         au.username AS admin_username,
+         au.mobile_number AS admin_mobile_number,
+         au.email AS admin_email,
+         au.status AS admin_status
+       FROM companies c
+       LEFT JOIN users au ON au.id = c.primary_admin_user_id
+       ORDER BY c.created_at DESC, c.id DESC
+       LIMIT 8`
+    ),
+  ]);
 
-  const [recentRows] = await conn.query(
-    `SELECT
-       c.id,
-       c.company_name,
-       c.branch_name,
-       c.mobile_number,
-       c.email,
-       c.address,
-       c.primary_admin_user_id,
-       c.status,
-       c.status_reason,
-       c.suspended_at,
-       c.created_at,
-       c.updated_at,
-       au.full_name AS admin_full_name,
-       au.username AS admin_username,
-       au.mobile_number AS admin_mobile_number,
-       au.email AS admin_email,
-       au.status AS admin_status
-     FROM companies c
-     LEFT JOIN users au ON au.id = c.primary_admin_user_id
-     ORDER BY c.created_at DESC, c.id DESC
-     LIMIT 8`
-  );
+  const aggRow = aggRes[0]?.[0];
+  const recentRows = recentRes[0] || [];
 
   return {
     summary: {
@@ -272,37 +276,38 @@ async function listRegisteredCompanies(
     LEFT JOIN users au ON au.id = c.primary_admin_user_id
   `;
 
-  const [[countRow]] = await conn.query(
-    `SELECT COUNT(*) AS total ${baseFrom} ${whereSql}`,
-    params
-  );
-  const total = Number(countRow?.total || 0);
+  const [countRes, rowsRes] = await Promise.all([
+    conn.query(`SELECT COUNT(*) AS total ${baseFrom} ${whereSql}`, params),
+    conn.query(
+      `SELECT
+         c.id,
+         c.company_name,
+         c.branch_name,
+         c.mobile_number,
+         c.email,
+         c.address,
+         c.primary_admin_user_id,
+         c.status,
+         c.status_reason,
+         c.suspended_at,
+         c.created_at,
+         c.updated_at,
+         au.full_name AS admin_full_name,
+         au.username AS admin_username,
+         au.mobile_number AS admin_mobile_number,
+         au.email AS admin_email,
+         au.status AS admin_status
+       ${baseFrom}
+       ${whereSql}
+       ORDER BY c.created_at DESC, c.id DESC
+       LIMIT ? OFFSET ?`,
+      [...params, safeLimit, offset]
+    ),
+  ]);
 
-  const [rows] = await conn.query(
-    `SELECT
-       c.id,
-       c.company_name,
-       c.branch_name,
-       c.mobile_number,
-       c.email,
-       c.address,
-       c.primary_admin_user_id,
-       c.status,
-       c.status_reason,
-       c.suspended_at,
-       c.created_at,
-       c.updated_at,
-       au.full_name AS admin_full_name,
-       au.username AS admin_username,
-       au.mobile_number AS admin_mobile_number,
-       au.email AS admin_email,
-       au.status AS admin_status
-     ${baseFrom}
-     ${whereSql}
-     ORDER BY c.created_at DESC, c.id DESC
-     LIMIT ? OFFSET ?`,
-    [...params, safeLimit, offset]
-  );
+  const countRow = countRes[0]?.[0];
+  const rows = rowsRes[0] || [];
+  const total = Number(countRow?.total || 0);
 
   return {
     items: rows.map(mapCompanySummaryRow),

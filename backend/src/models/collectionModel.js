@@ -93,46 +93,6 @@ async function getCollectionsSummary(
   });
   appendFrequencyCondition({ conditions: schedConditions, params: schedParams, frequency });
 
-  const [[schedAgg]] = await conn.query(
-    `SELECT
-       COALESCE(SUM(
-         CASE
-           WHEN s.due_date BETWEEN ? AND ? THEN s.total_due
-           ELSE 0
-         END
-       ), 0) AS periodDue,
-       COALESCE(SUM(
-         CASE
-           WHEN l.status = 'Active' AND s.due_date BETWEEN ? AND ? AND s.remaining_amount > 0 THEN s.remaining_amount
-           ELSE 0
-         END
-       ), 0) AS pendingCollection,
-       COALESCE(SUM(
-         CASE
-           WHEN l.status = 'Active' AND s.due_date < ? AND s.remaining_amount > 0 THEN s.remaining_amount
-           ELSE 0
-         END
-       ), 0) AS overdueAmount,
-       COUNT(
-         CASE
-           WHEN l.status = 'Active' AND s.due_date BETWEEN ? AND ? AND s.remaining_amount > 0 THEN 1
-           ELSE NULL
-         END
-       ) AS periodPendingCount,
-       COUNT(
-         CASE
-           WHEN l.status = 'Active' AND s.due_date < ? AND s.remaining_amount > 0 THEN 1
-           ELSE NULL
-         END
-       ) AS overdueCount
-     FROM loan_repayment_schedules s
-     INNER JOIN loans l ON s.loan_id = l.id
-     INNER JOIN customers c ON l.customer_id = c.id
-     LEFT JOIN master_repayment_frequencies mrf ON l.repayment_frequency_id = mrf.id
-     WHERE ${schedConditions.join(' AND ')}`,
-    schedParams
-  );
-
   const colConditions = ['col.payment_date BETWEEN ? AND ?'];
   const colParams = [periodStart, periodEnd];
   appendScopeConditions({
@@ -144,23 +104,67 @@ async function getCollectionsSummary(
   });
   appendFrequencyCondition({ conditions: colConditions, params: colParams, frequency });
 
-  const [[paidAgg]] = await conn.query(
-    `SELECT
-       COALESCE(SUM(col.amount_paid), 0) AS collectedInPeriod,
-       COALESCE(SUM(
-         CASE
-           WHEN s.due_date > ? THEN col.amount_paid
-           ELSE 0
-         END
-       ), 0) AS advancePayments
-     FROM collections col
-     INNER JOIN loan_repayment_schedules s ON col.schedule_id = s.id
-     INNER JOIN loans l ON col.loan_id = l.id
-     INNER JOIN customers c ON l.customer_id = c.id
-     LEFT JOIN master_repayment_frequencies mrf ON l.repayment_frequency_id = mrf.id
-     WHERE ${colConditions.join(' AND ')}`,
-    [periodEnd, ...colParams]
-  );
+  const [[schedResult], [paidResult]] = await Promise.all([
+    conn.query(
+      `SELECT
+         COALESCE(SUM(
+           CASE
+             WHEN s.due_date BETWEEN ? AND ? THEN s.total_due
+             ELSE 0
+           END
+         ), 0) AS periodDue,
+         COALESCE(SUM(
+           CASE
+             WHEN l.status = 'Active' AND s.due_date BETWEEN ? AND ? AND s.remaining_amount > 0 THEN s.remaining_amount
+             ELSE 0
+           END
+         ), 0) AS pendingCollection,
+         COALESCE(SUM(
+           CASE
+             WHEN l.status = 'Active' AND s.due_date < ? AND s.remaining_amount > 0 THEN s.remaining_amount
+             ELSE 0
+           END
+         ), 0) AS overdueAmount,
+         COUNT(
+           CASE
+             WHEN l.status = 'Active' AND s.due_date BETWEEN ? AND ? AND s.remaining_amount > 0 THEN 1
+             ELSE NULL
+           END
+         ) AS periodPendingCount,
+         COUNT(
+           CASE
+             WHEN l.status = 'Active' AND s.due_date < ? AND s.remaining_amount > 0 THEN 1
+             ELSE NULL
+           END
+         ) AS overdueCount
+       FROM loan_repayment_schedules s
+       INNER JOIN loans l ON s.loan_id = l.id
+       INNER JOIN customers c ON l.customer_id = c.id
+       LEFT JOIN master_repayment_frequencies mrf ON l.repayment_frequency_id = mrf.id
+       WHERE ${schedConditions.join(' AND ')}`,
+      schedParams
+    ),
+    conn.query(
+      `SELECT
+         COALESCE(SUM(col.amount_paid), 0) AS collectedInPeriod,
+         COALESCE(SUM(
+           CASE
+             WHEN s.due_date > ? THEN col.amount_paid
+             ELSE 0
+           END
+         ), 0) AS advancePayments
+       FROM collections col
+       INNER JOIN loan_repayment_schedules s ON col.schedule_id = s.id
+       INNER JOIN loans l ON col.loan_id = l.id
+       INNER JOIN customers c ON l.customer_id = c.id
+       LEFT JOIN master_repayment_frequencies mrf ON l.repayment_frequency_id = mrf.id
+       WHERE ${colConditions.join(' AND ')}`,
+      [periodEnd, ...colParams]
+    ),
+  ]);
+
+  const schedAgg = schedResult[0] || {};
+  const paidAgg = paidResult[0] || {};
 
   const periodDue = Number(schedAgg?.periodDue || 0);
   const collectedInPeriod = Number(paidAgg?.collectedInPeriod || 0);
@@ -323,6 +327,24 @@ async function listDailyCollections(
 
   const whereSql = `WHERE ${conditions.join(' AND ')}`;
   const offset = (page - 1) * limit;
+  const needsLpInWhere = status === 'Paid' || status === 'Paid in Advance';
+  const lpScope =
+    companyId !== undefined
+      ? `WHERE ${buildCompanyWhereClause('company_id', companyId).clause}`
+      : '';
+  const lpScopeParams =
+    companyId !== undefined
+      ? buildCompanyWhereClause('company_id', companyId).params
+      : [];
+
+  const lpJoinSql = needsLpInWhere
+    ? `LEFT JOIN (
+      SELECT schedule_id, MAX(payment_date) AS last_payment_date
+      FROM collections
+      ${lpScope}
+      GROUP BY schedule_id
+    ) lp ON lp.schedule_id = s.id`
+    : '';
 
   const baseFrom = `
     FROM loan_repayment_schedules s
@@ -331,57 +353,71 @@ async function listDailyCollections(
     INNER JOIN users cu ON c.user_id = cu.id
     LEFT JOIN master_repayment_frequencies mrf ON l.repayment_frequency_id = mrf.id
     LEFT JOIN users col ON ${EFFECTIVE_COLLECTOR_EXPR} = col.id
-    LEFT JOIN (
-      SELECT schedule_id, MAX(payment_date) AS last_payment_date
-      FROM collections
-      GROUP BY schedule_id
-    ) lp ON lp.schedule_id = s.id
+    ${lpJoinSql}
   `;
 
-  const [[countRow]] = await conn.query(
-    `SELECT COUNT(*) AS total ${baseFrom} ${whereSql}`,
-    params
-  );
+  const queryParams = [...(needsLpInWhere ? lpScopeParams : []), ...params];
+  const [countRes, rowsRes] = await Promise.all([
+    conn.query(`SELECT COUNT(*) AS total ${baseFrom} ${whereSql}`, queryParams),
+    conn.query(
+      `SELECT
+         s.id AS schedule_id,
+         s.loan_id,
+         s.installment_number,
+         s.due_date,
+         ${needsLpInWhere ? 'lp.last_payment_date,' : 'NULL AS last_payment_date,'}
+         s.principal_due,
+         s.interest_due,
+         s.total_due,
+         s.amount_paid,
+         s.remaining_amount,
+         s.status AS persisted_status,
+         l.loan_code,
+         l.status AS loan_status,
+         l.outstanding_amount AS loan_outstanding_amount,
+         l.total_paid AS loan_total_paid,
+         ${LOAN_FREQUENCY_EXPR} AS repayment_frequency_code,
+         mrf.name AS repayment_frequency_name,
+         c.id AS customer_id,
+         c.customer_code,
+         cu.full_name AS customer_name,
+         cu.mobile_number AS customer_mobile,
+         ${EFFECTIVE_COLLECTOR_EXPR} AS effective_collector_id,
+         col.full_name AS assigned_collector_name,
+         col.role AS assigned_collector_role
+       ${baseFrom}
+       ${whereSql}
+       ORDER BY
+         CASE
+           WHEN l.status = 'Active' AND s.remaining_amount > 0 AND s.due_date < ? THEN 0
+           ELSE 1
+         END ASC,
+         s.due_date ASC,
+         l.id ASC,
+         s.installment_number ASC
+       LIMIT ? OFFSET ?`,
+      [...queryParams, today, limit, offset]
+    ),
+  ]);
 
-  const [rows] = await conn.query(
-    `SELECT
-       s.id AS schedule_id,
-       s.loan_id,
-       s.installment_number,
-       s.due_date,
-       lp.last_payment_date,
-       s.principal_due,
-       s.interest_due,
-       s.total_due,
-       s.amount_paid,
-       s.remaining_amount,
-       s.status AS persisted_status,
-       l.loan_code,
-       l.status AS loan_status,
-       l.outstanding_amount AS loan_outstanding_amount,
-       l.total_paid AS loan_total_paid,
-       ${LOAN_FREQUENCY_EXPR} AS repayment_frequency_code,
-       mrf.name AS repayment_frequency_name,
-       c.id AS customer_id,
-       c.customer_code,
-       cu.full_name AS customer_name,
-       cu.mobile_number AS customer_mobile,
-       ${EFFECTIVE_COLLECTOR_EXPR} AS effective_collector_id,
-       col.full_name AS assigned_collector_name,
-       col.role AS assigned_collector_role
-     ${baseFrom}
-     ${whereSql}
-     ORDER BY
-       CASE
-         WHEN l.status = 'Active' AND s.remaining_amount > 0 AND s.due_date < ? THEN 0
-         ELSE 1
-       END ASC,
-       s.due_date ASC,
-       l.id ASC,
-       s.installment_number ASC
-     LIMIT ? OFFSET ?`,
-    [...params, today, limit, offset]
-  );
+  const countRow = countRes[0]?.[0];
+  let rows = rowsRes[0] || [];
+
+  if (!needsLpInWhere && rows.length > 0) {
+    const scheduleIds = rows.map((r) => r.schedule_id);
+    const [lpRows] = await conn.query(
+      `SELECT schedule_id, MAX(payment_date) AS last_payment_date
+       FROM collections
+       WHERE schedule_id IN (?)
+       GROUP BY schedule_id`,
+      [scheduleIds]
+    );
+    const lpMap = new Map(lpRows.map((r) => [r.schedule_id, r.last_payment_date]));
+    rows = rows.map((r) => ({
+      ...r,
+      last_payment_date: lpMap.get(r.schedule_id) || null,
+    }));
+  }
 
   const total = Number(countRow?.total || 0);
   return {

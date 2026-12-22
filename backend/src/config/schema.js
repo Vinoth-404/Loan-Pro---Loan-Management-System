@@ -1750,6 +1750,58 @@ async function migrateSuperAdminSchema(targetPool, dbName) {
   }
 }
 
+async function migratePerformanceIndexes(targetPool, dbName) {
+  const indexSpecs = [
+    {
+      table: 'users',
+      indexName: 'idx_users_company_role_status',
+      ddl: 'ALTER TABLE users ADD KEY idx_users_company_role_status (company_id, role, status)',
+    },
+    {
+      table: 'customers',
+      indexName: 'idx_customers_company_created',
+      ddl: 'ALTER TABLE customers ADD KEY idx_customers_company_created (company_id, created_at, id)',
+    },
+    {
+      table: 'loans',
+      indexName: 'idx_loans_company_created',
+      ddl: 'ALTER TABLE loans ADD KEY idx_loans_company_created (company_id, created_at, id)',
+    },
+    {
+      table: 'loans',
+      indexName: 'idx_loans_company_status_created',
+      ddl: 'ALTER TABLE loans ADD KEY idx_loans_company_status_created (company_id, status, created_at, id)',
+    },
+    {
+      table: 'loan_repayment_schedules',
+      indexName: 'idx_loan_sched_loan_due',
+      ddl: 'ALTER TABLE loan_repayment_schedules ADD KEY idx_loan_sched_loan_due (loan_id, due_date, remaining_amount)',
+    },
+    {
+      table: 'collections',
+      indexName: 'idx_collections_company_date',
+      ddl: 'ALTER TABLE collections ADD KEY idx_collections_company_date (company_id, payment_date, loan_id)',
+    },
+    {
+      table: 'collections',
+      indexName: 'idx_collections_schedule_date',
+      ddl: 'ALTER TABLE collections ADD KEY idx_collections_schedule_date (schedule_id, payment_date)',
+    },
+    {
+      table: 'account_transactions',
+      indexName: 'idx_acc_txn_company_type_date',
+      ddl: 'ALTER TABLE account_transactions ADD KEY idx_acc_txn_company_type_date (company_id, transaction_type, transaction_date)',
+    },
+  ];
+
+  for (const spec of indexSpecs) {
+    const exists = await hasIndex(targetPool, dbName, spec.table, spec.indexName);
+    if (!exists) {
+      await targetPool.query(spec.ddl);
+    }
+  }
+}
+
 async function ensureCompanyColumnAndIndex(
   targetPool,
   dbName,
@@ -2091,6 +2143,7 @@ async function initializeDatabaseSchema(targetPool = pool, dbConfig = env.db) {
     await seedRolesAndPermissions(targetPool);
     await ensureRoleForeignKeys(targetPool, dbConfig.name);
     await migrateMultiTenantSchema(targetPool, dbConfig.name);
+    await migratePerformanceIndexes(targetPool, dbConfig.name);
     await migrateSuperAdminSchema(targetPool, dbConfig.name);
     await seedEssentialMasterData(targetPool, { onlyIfUnownedEmpty: true });
     await backfillExistingCustomers(targetPool);

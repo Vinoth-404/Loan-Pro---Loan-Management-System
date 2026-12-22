@@ -1,13 +1,30 @@
 import api from './api'
+import { buildCacheKey, cachedQuery } from '../utils/queryCache'
 
-export async function getReportsCatalog(signal) {
-  const { data } = await api.get('/reports', { signal })
-  return data
+export function getReportsCatalog(signal) {
+  return cachedQuery({
+    namespace: 'tenant',
+    key: 'reports:catalog',
+    staleTimeMs: 60_000,
+    signal,
+    fetcher: async () => {
+      const { data } = await api.get('/reports')
+      return data
+    },
+  })
 }
 
-export async function getReportData(reportKey, params = {}, signal) {
-  const { data } = await api.get(`/reports/${reportKey}`, { params, signal })
-  return data
+export function getReportData(reportKey, params = {}, signal) {
+  return cachedQuery({
+    namespace: 'tenant',
+    key: buildCacheKey(`reports:${reportKey}`, params),
+    staleTimeMs: 15_000,
+    signal,
+    fetcher: async () => {
+      const { data } = await api.get(`/reports/${reportKey}`, { params })
+      return data
+    },
+  })
 }
 
 function parseFilename(contentDisposition, fallbackName) {

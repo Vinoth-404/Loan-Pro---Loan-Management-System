@@ -1,29 +1,64 @@
 import api from './api'
+import {
+  buildCacheKey,
+  cachedQuery,
+  invalidateCachePrefixes,
+} from '../utils/queryCache'
 
 const ensurePasswordInFlight = new Map()
 
-export async function listStaff(params = {}, signal) {
-  const { data } = await api.get('/staff', { params, signal })
-  return data
+function invalidateStaffRelated() {
+  invalidateCachePrefixes('tenant', [
+    'staff',
+    'dashboard',
+    'customers',
+    'loans',
+    'collections',
+    'reports',
+  ])
 }
 
-export async function getStaffDetails(id, signal) {
-  const { data } = await api.get(`/staff/${id}`, { signal })
-  return data
+export function listStaff(params = {}, signal) {
+  return cachedQuery({
+    namespace: 'tenant',
+    key: buildCacheKey('staff:list', params),
+    staleTimeMs: 20_000,
+    signal,
+    fetcher: async () => {
+      const { data } = await api.get('/staff', { params })
+      return data
+    },
+  })
+}
+
+export function getStaffDetails(id, signal) {
+  return cachedQuery({
+    namespace: 'tenant',
+    key: `staff:detail/${id}`,
+    staleTimeMs: 20_000,
+    signal,
+    fetcher: async () => {
+      const { data } = await api.get(`/staff/${id}`)
+      return data
+    },
+  })
 }
 
 export async function createStaff(payload) {
   const { data } = await api.post('/staff', payload)
+  invalidateStaffRelated()
   return data
 }
 
 export async function updateStaff(id, payload) {
   const { data } = await api.put(`/staff/${id}`, payload)
+  invalidateStaffRelated()
   return data
 }
 
 export async function updateStaffStatus(id, status) {
   const { data } = await api.patch(`/staff/${id}/status`, { status })
+  invalidateStaffRelated()
   return data
 }
 
@@ -32,7 +67,10 @@ export function ensureStaffTemporaryPassword(id) {
   if (!ensurePasswordInFlight.has(key)) {
     const req = api
       .post(`/staff/${id}/temporary-password`)
-      .then(({ data }) => data)
+      .then(({ data }) => {
+        invalidateStaffRelated()
+        return data
+      })
       .finally(() => {
         setTimeout(() => ensurePasswordInFlight.delete(key), 1500)
       })
@@ -43,5 +81,6 @@ export function ensureStaffTemporaryPassword(id) {
 
 export async function resetStaffTemporaryPassword(id) {
   const { data } = await api.post(`/staff/${id}/reset-password`)
+  invalidateStaffRelated()
   return data
 }

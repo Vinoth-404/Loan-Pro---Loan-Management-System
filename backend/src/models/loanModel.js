@@ -152,10 +152,7 @@ const LOAN_SELECT_SQL = `
     sub.full_name AS submitted_by_name,
     app.full_name AS approved_by_name,
     rej.full_name AS rejected_by_name,
-    can.full_name AS cancelled_by_name,
-    COALESCE(sched_agg.schedule_total_due, 0) AS schedule_total_due,
-    COALESCE(col_agg.collected_paid_amount, 0) AS collected_paid_amount,
-    COALESCE(col_agg.collection_row_count, 0) AS collection_row_count
+    can.full_name AS cancelled_by_name
   FROM loans l
   INNER JOIN customers c ON l.customer_id = c.id
   INNER JOIN users cu ON c.user_id = cu.id
@@ -170,20 +167,41 @@ const LOAN_SELECT_SQL = `
   LEFT JOIN users app ON l.approved_by = app.id
   LEFT JOIN users rej ON l.rejected_by = rej.id
   LEFT JOIN users can ON l.cancelled_by = can.id
-  LEFT JOIN (
-    SELECT loan_id, COALESCE(SUM(total_due), 0) AS schedule_total_due
-    FROM loan_repayment_schedules
-    GROUP BY loan_id
-  ) sched_agg ON l.id = sched_agg.loan_id
-  LEFT JOIN (
-    SELECT
-      loan_id,
-      COALESCE(SUM(amount_paid), 0) AS collected_paid_amount,
-      COUNT(*) AS collection_row_count
-    FROM collections
-    GROUP BY loan_id
-  ) col_agg ON l.id = col_agg.loan_id
 `;
+
+async function attachLoanAggregateFields(rows, conn = pool) {
+  if (!Array.isArray(rows) || rows.length === 0) return rows;
+  const loanIds = rows.map((r) => r.id);
+  const [[schedRows], [colRows]] = await Promise.all([
+    conn.query(
+      `SELECT loan_id, COALESCE(SUM(total_due), 0) AS schedule_total_due
+       FROM loan_repayment_schedules
+       WHERE loan_id IN (?)
+       GROUP BY loan_id`,
+      [loanIds]
+    ),
+    conn.query(
+      `SELECT loan_id, COALESCE(SUM(amount_paid), 0) AS collected_paid_amount, COUNT(*) AS collection_row_count
+       FROM collections
+       WHERE loan_id IN (?)
+       GROUP BY loan_id`,
+      [loanIds]
+    ),
+  ]);
+
+  const schedMap = new Map(schedRows.map((s) => [s.loan_id, Number(s.schedule_total_due || 0)]));
+  const colMap = new Map(colRows.map((c) => [c.loan_id, c]));
+
+  return rows.map((row) => {
+    const colAgg = colMap.get(row.id);
+    return {
+      ...row,
+      schedule_total_due: schedMap.get(row.id) || 0,
+      collected_paid_amount: colAgg ? Number(colAgg.collected_paid_amount || 0) : 0,
+      collection_row_count: colAgg ? Number(colAgg.collection_row_count || 0) : 0,
+    };
+  });
+}
 
 async function listLoans(
   {
@@ -253,26 +271,30 @@ async function listLoans(
   const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const offset = (page - 1) * limit;
 
-  const [[countRow]] = await conn.query(
-    `SELECT COUNT(*) AS total
-     FROM loans l
-     INNER JOIN customers c ON l.customer_id = c.id
-     INNER JOIN users cu ON c.user_id = cu.id
-     ${whereSql}`,
-    params
-  );
+  const [countRes, rowsRes] = await Promise.all([
+    conn.query(
+      `SELECT COUNT(*) AS total
+       FROM loans l
+       INNER JOIN customers c ON l.customer_id = c.id
+       INNER JOIN users cu ON c.user_id = cu.id
+       ${whereSql}`,
+      params
+    ),
+    conn.query(
+      `${LOAN_SELECT_SQL}
+       ${whereSql}
+       ORDER BY l.created_at DESC, l.id DESC
+       LIMIT ? OFFSET ?`,
+      [...params, limit, offset]
+    ),
+  ]);
 
-  const [rows] = await conn.query(
-    `${LOAN_SELECT_SQL}
-     ${whereSql}
-     ORDER BY l.created_at DESC, l.id DESC
-     LIMIT ? OFFSET ?`,
-    [...params, limit, offset]
-  );
+  const countRow = countRes[0]?.[0];
+  const enrichedRows = await attachLoanAggregateFields(rowsRes[0] || [], conn);
 
   const total = Number(countRow?.total || 0);
   return {
-    items: rows.map(mapLoanSummaryRow),
+    items: enrichedRows.map(mapLoanSummaryRow),
     pagination: {
       page,
       limit,
@@ -301,10 +323,9 @@ async function findLoanById(
   );
   if (rows.length === 0) return null;
 
-  const loan = mapLoanDetailRow(rows[0]);
-
   const [
     [scheduleRows],
+    [colAggRows],
     [guarantorRows],
     [collateralRows],
     [disbursementRows],
@@ -315,6 +336,12 @@ async function findLoanById(
        FROM loan_repayment_schedules
        WHERE loan_id = ?
        ORDER BY installment_number ASC`,
+      [loanId]
+    ),
+    conn.query(
+      `SELECT COALESCE(SUM(amount_paid), 0) AS collected_paid_amount, COUNT(*) AS collection_row_count
+       FROM collections
+       WHERE loan_id = ?`,
       [loanId]
     ),
     conn.query(
@@ -353,6 +380,18 @@ async function findLoanById(
       [loanId]
     ),
   ]);
+
+  let scheduleTotalDue = 0;
+  for (const s of scheduleRows) {
+    scheduleTotalDue += Number(s.total_due || 0);
+  }
+  const colAgg = colAggRows[0] || {};
+  const loan = mapLoanDetailRow({
+    ...rows[0],
+    schedule_total_due: scheduleTotalDue,
+    collected_paid_amount: Number(colAgg.collected_paid_amount || 0),
+    collection_row_count: Number(colAgg.collection_row_count || 0),
+  });
 
   const schedule = scheduleRows.map((s) => ({
     id: s.id,

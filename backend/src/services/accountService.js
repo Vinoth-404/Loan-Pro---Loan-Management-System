@@ -91,10 +91,11 @@ async function resolvePaymentAndAccount({ paymentMethodId, accountId, companyId 
 
 async function getOverview({ auth } = {}) {
   const companyId = normalizeCompanyId(auth?.companyId);
+  await accountModel.ensureDefaultFinancialAccounts(undefined, companyId);
   const [summary, accounts, metadata, recent] = await Promise.all([
-    accountModel.getAccountsSummary(undefined, companyId),
-    accountModel.listFinancialAccounts(undefined, companyId),
-    accountModel.getAccountsMetadata(undefined, companyId),
+    accountModel.getAccountsSummary(undefined, companyId, { skipEnsure: true }),
+    accountModel.listFinancialAccounts(undefined, companyId, { skipEnsure: true }),
+    accountModel.getAccountsMetadata(undefined, companyId, { skipEnsure: true }),
     accountModel.listTransactions({ companyId, page: 1, limit: 10 }),
   ]);
 
@@ -152,9 +153,10 @@ async function getCashAndBank({ query = {}, auth } = {}) {
   const page = Math.max(1, Number(query.page) || 1);
   const limit = Math.min(Math.max(1, Number(query.limit) || 15), 50);
 
+  await accountModel.ensureDefaultFinancialAccounts(undefined, companyId);
   const [accounts, metadata, movements] = await Promise.all([
-    accountModel.listFinancialAccounts(undefined, companyId),
-    accountModel.getAccountsMetadata(undefined, companyId),
+    accountModel.listFinancialAccounts(undefined, companyId, { skipEnsure: true }),
+    accountModel.getAccountsMetadata(undefined, companyId, { skipEnsure: true }),
     accountModel.listTransactions({
       companyId,
       accountId: String(query.accountId || '').trim(),

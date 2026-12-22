@@ -161,19 +161,23 @@ async function listRecords(
   const safePage = Math.max(Number(page) || 1, 1);
   const offset = (safePage - 1) * safeLimit;
 
-  const [[countRow]] = await pool.query(
-    `SELECT COUNT(*) AS total ${fromSql} ${whereClause}`,
-    params
-  );
-  const total = Number(countRow?.total || 0);
+  const [countRes, rowsRes] = await Promise.all([
+    pool.query(
+      `SELECT COUNT(*) AS total ${fromSql} ${whereClause}`,
+      params
+    ),
+    pool.query(
+      `${selectSql}
+       ${whereClause}
+       ORDER BY ${sortCol} ${sortDir}, t.id ASC
+       LIMIT ? OFFSET ?`,
+      [...params, safeLimit, offset]
+    ),
+  ]);
 
-  const [rows] = await pool.query(
-    `${selectSql}
-     ${whereClause}
-     ORDER BY ${sortCol} ${sortDir}, t.id ASC
-     LIMIT ? OFFSET ?`,
-    [...params, safeLimit, offset]
-  );
+  const countRow = countRes[0]?.[0];
+  const rows = rowsRes[0] || [];
+  const total = Number(countRow?.total || 0);
 
   return {
     items: rows.map((row) => mapRow(categoryConfig.key, row)),

@@ -57,21 +57,24 @@ export default function AdminDashboardPage() {
   const inFlightControllerRef = useRef(null)
   const lastFetchedAtRef = useRef(0)
 
-  const loadDashboard = useCallback(async ({ background = false } = {}) => {
-    if (inFlightControllerRef.current) {
-      inFlightControllerRef.current.abort()
-    }
-    const controller = new AbortController()
-    inFlightControllerRef.current = controller
+  const loadDashboard = useCallback(
+    async ({ background = false, force = false } = {}) => {
+      if (inFlightControllerRef.current) {
+        inFlightControllerRef.current.abort()
+      }
+      const controller = new AbortController()
+      inFlightControllerRef.current = controller
 
-    if (background) {
-      setIsRefreshing(true)
-    } else {
-      setIsLoading(true)
-    }
+      if (background) {
+        setIsRefreshing(true)
+      } else {
+        setIsLoading(true)
+      }
 
-    try {
-      const data = await getAdminDashboardOverview(controller.signal)
+      try {
+        const data = await getAdminDashboardOverview(controller.signal, {
+          forceRefresh: force,
+        })
       if (!mountedRef.current || controller.signal.aborted) return
       lastFetchedAtRef.current = Date.now()
       setDashboardData(data)
@@ -98,7 +101,7 @@ export default function AdminDashboardPage() {
   }, [])
 
   const handleRefresh = useCallback(() => {
-    loadDashboard({ background: Boolean(dashboardData) })
+    loadDashboard({ background: Boolean(dashboardData), force: true })
   }, [loadDashboard, dashboardData])
 
   useEffect(() => {
@@ -168,7 +171,7 @@ export default function AdminDashboardPage() {
     }
 
     const handleDashboardSyncEvent = () => {
-      loadDashboard({ background: true })
+      loadDashboard({ background: true, force: true })
     }
 
     document.addEventListener('visibilitychange', handleVisibilityChange)

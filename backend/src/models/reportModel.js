@@ -78,6 +78,10 @@ async function getLoanReportData(
   const whereSql =
     whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';
 
+  const plainScope = scopeClause('company_id', companyId);
+  const pcolScopeSql = plainScope.hasScope ? `WHERE ${plainScope.sql}` : '';
+  const pcolParams = plainScope.hasScope ? plainScope.params : [];
+
   const baseFrom = `
     FROM loans l
     INNER JOIN customers c ON l.customer_id = c.id
@@ -85,47 +89,59 @@ async function getLoanReportData(
     INNER JOIN master_loan_types mlt ON l.loan_type_id = mlt.id
     LEFT JOIN users col_u ON l.assigned_collector_id = col_u.id
     LEFT JOIN loan_disbursements ld ON ld.loan_id = l.id
-    LEFT JOIN (
-      SELECT loan_id, COALESCE(SUM(principal_paid), 0) AS principal_paid_total
-      FROM collections
-      GROUP BY loan_id
-    ) pcol ON pcol.loan_id = l.id
   `;
 
-  const [[aggRow]] = await conn.query(
-    `SELECT
-       COUNT(*) AS totalLoans,
-       COALESCE(SUM(CASE WHEN l.status = 'Active' THEN 1 ELSE 0 END), 0) AS activeLoans,
-       COALESCE(SUM(CASE WHEN l.status = 'Closed' THEN 1 ELSE 0 END), 0) AS closedLoans,
-       COALESCE(SUM(CASE WHEN l.status = 'Rejected' THEN 1 ELSE 0 END), 0) AS rejectedLoans,
-       COALESCE(SUM(CASE WHEN ld.id IS NOT NULL THEN ld.disbursed_amount WHEN l.status IN ('Disbursed', 'Active', 'Closed') THEN l.principal_amount ELSE 0 END), 0) AS disbursedAmount,
-       COALESCE(SUM(CASE WHEN l.status = 'Active' THEN GREATEST(l.principal_amount - COALESCE(pcol.principal_paid_total, 0), 0) ELSE 0 END), 0) AS outstandingPrincipal
-     ${baseFrom}
-     ${whereSql}`,
-    params
-  );
+  const rowFrom = `
+    FROM loans l
+    INNER JOIN customers c ON l.customer_id = c.id
+    INNER JOIN users cu ON c.user_id = cu.id
+    INNER JOIN master_loan_types mlt ON l.loan_type_id = mlt.id
+    LEFT JOIN users col_u ON l.assigned_collector_id = col_u.id
+    LEFT JOIN loan_disbursements ld ON ld.loan_id = l.id
+  `;
 
-  const [rows] = await conn.query(
-    `SELECT
-       l.id,
-       l.loan_code,
-       cu.full_name AS customer_name,
-       mlt.name AS loan_type_name,
-       l.principal_amount,
-       l.assigned_collector_id,
-       col_u.full_name AS assigned_collector_name,
-       COALESCE(ld.disbursement_date, DATE(l.disbursed_at)) AS disbursed_date,
-       l.status,
-       l.outstanding_amount
-     ${baseFrom}
-     ${whereSql}
-     ORDER BY l.created_at DESC, l.id DESC
-     LIMIT ? OFFSET ?`,
-    [...params, safeLimit, offset]
-  );
-
-  const plainScope = scopeClause('company_id', companyId);
-  const [[loanTypesRows], [collectorRows]] = await Promise.all([
+  const [
+    [aggRows],
+    [rows],
+    [loanTypesRows],
+    [collectorRows],
+  ] = await Promise.all([
+    conn.query(
+      `SELECT
+         COUNT(*) AS totalLoans,
+         COALESCE(SUM(CASE WHEN l.status = 'Active' THEN 1 ELSE 0 END), 0) AS activeLoans,
+         COALESCE(SUM(CASE WHEN l.status = 'Closed' THEN 1 ELSE 0 END), 0) AS closedLoans,
+         COALESCE(SUM(CASE WHEN l.status = 'Rejected' THEN 1 ELSE 0 END), 0) AS rejectedLoans,
+         COALESCE(SUM(CASE WHEN ld.id IS NOT NULL THEN ld.disbursed_amount WHEN l.status IN ('Disbursed', 'Active', 'Closed') THEN l.principal_amount ELSE 0 END), 0) AS disbursedAmount,
+         COALESCE(SUM(CASE WHEN l.status = 'Active' THEN GREATEST(l.principal_amount - COALESCE(pcol.principal_paid_total, 0), 0) ELSE 0 END), 0) AS outstandingPrincipal
+       ${baseFrom}
+       LEFT JOIN (
+         SELECT loan_id, COALESCE(SUM(principal_paid), 0) AS principal_paid_total
+         FROM collections
+         ${pcolScopeSql}
+         GROUP BY loan_id
+       ) pcol ON pcol.loan_id = l.id
+       ${whereSql}`,
+      [...pcolParams, ...params]
+    ),
+    conn.query(
+      `SELECT
+         l.id,
+         l.loan_code,
+         cu.full_name AS customer_name,
+         mlt.name AS loan_type_name,
+         l.principal_amount,
+         l.assigned_collector_id,
+         col_u.full_name AS assigned_collector_name,
+         COALESCE(ld.disbursement_date, DATE(l.disbursed_at)) AS disbursed_date,
+         l.status,
+         l.outstanding_amount
+       ${rowFrom}
+       ${whereSql}
+       ORDER BY l.created_at DESC, l.id DESC
+       LIMIT ? OFFSET ?`,
+      [...params, safeLimit, offset]
+    ),
     conn.query(
       `SELECT id, name FROM master_loan_types WHERE ${plainScope.sql} ORDER BY is_active DESC, name ASC`,
       plainScope.params
@@ -135,6 +151,8 @@ async function getLoanReportData(
       plainScope.params
     ),
   ]);
+
+  const aggRow = aggRows[0];
 
   const total = Number(aggRow?.totalLoans || 0);
   return {

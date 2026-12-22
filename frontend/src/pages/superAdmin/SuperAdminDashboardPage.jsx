@@ -35,11 +35,11 @@ export default function SuperAdminDashboardPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  const loadDashboard = useCallback(async (signal) => {
+  const loadDashboard = useCallback(async (signal, forceRefresh = false) => {
     setLoading(true)
     setError('')
     try {
-      const res = await fetchSuperAdminDashboard(signal)
+      const res = await fetchSuperAdminDashboard(signal, { forceRefresh })
       setData(res)
     } catch (err) {
       if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return
@@ -80,7 +80,7 @@ export default function SuperAdminDashboardPage() {
           </div>
           <button
             type="button"
-            onClick={() => loadDashboard()}
+            onClick={() => loadDashboard(undefined, true)}
             disabled={loading}
             className={APP_UI.btnSecondary}
           >

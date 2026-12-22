@@ -1,27 +1,51 @@
 import api from './api'
+import {
+  cachedQuery,
+  clearCacheNamespace,
+  invalidateCachePrefixes,
+} from '../utils/queryCache'
 
-export async function getRuntimePreferences(signal) {
-  const { data } = await api.get('/settings/preferences', { signal })
-  return data
+export function getRuntimePreferences(signal) {
+  return cachedQuery({
+    namespace: 'tenant',
+    key: 'settings:preferences',
+    staleTimeMs: 45_000,
+    signal,
+    fetcher: async () => {
+      const { data } = await api.get('/settings/preferences')
+      return data
+    },
+  })
 }
 
-export async function getAdminSettings(signal) {
-  const { data } = await api.get('/settings', { signal })
-  return data
+export function getAdminSettings(signal) {
+  return cachedQuery({
+    namespace: 'tenant',
+    key: 'settings:admin',
+    staleTimeMs: 30_000,
+    signal,
+    fetcher: async () => {
+      const { data } = await api.get('/settings')
+      return data
+    },
+  })
 }
 
 export async function updateCompanyProfile(payload) {
   const { data } = await api.put('/settings/company', payload)
+  invalidateCachePrefixes('tenant', ['settings', 'dashboard', 'reports'])
   return data
 }
 
 export async function updateBusinessSettings(payload) {
   const { data } = await api.put('/settings/business', payload)
+  invalidateCachePrefixes('tenant', ['settings', 'loans', 'reports'])
   return data
 }
 
 export async function changeOwnPassword(payload) {
   const { data } = await api.post('/settings/security/change-password', payload)
+  invalidateCachePrefixes('tenant', ['settings'])
   return data
 }
 
@@ -42,5 +66,6 @@ export async function restoreDatabaseBackup(payload) {
   const { data } = await api.post('/settings/backup/restore', payload, {
     timeout: 60000,
   })
+  clearCacheNamespace('tenant')
   return data
 }

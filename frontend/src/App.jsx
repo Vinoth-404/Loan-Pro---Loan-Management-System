@@ -1,48 +1,69 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { Suspense } from 'react'
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import ProtectedRoute from './components/auth/ProtectedRoute'
 import SuperAdminProtectedRoute from './components/auth/SuperAdminProtectedRoute'
+import { PersistentAdminShell } from './components/dashboard/AdminLayout'
+import { PersistentSuperAdminShell } from './components/superAdmin/SuperAdminLayout'
 import { AuthProvider } from './context/AuthContext'
 import { SettingsProvider } from './context/SettingsContext'
 import { SuperAdminAuthProvider } from './context/SuperAdminAuthContext'
 import { useAuth } from './hooks/useAuth'
-import AdminDashboardPage from './pages/AdminDashboardPage'
-import AccountsPage from './pages/AccountsPage'
-import CollectionsPage from './pages/CollectionsPage'
-import CollectorDashboardPage from './pages/CollectorDashboardPage'
-import CollectorNotificationsPage from './pages/CollectorNotificationsPage'
-import CollectorProfilePage from './pages/CollectorProfilePage'
-import CustomerDashboardPage from './pages/CustomerDashboardPage'
-import CustomerHelpPage from './pages/CustomerHelpPage'
-import CustomerNotificationsPage from './pages/CustomerNotificationsPage'
-import CustomerPaymentsPage from './pages/CustomerPaymentsPage'
-import CustomerProfilePage from './pages/CustomerProfilePage'
-import CustomersPage from './pages/CustomersPage'
-import ForgotPasswordPage from './pages/ForgotPasswordPage'
-import LoanDetailsPage from './pages/LoanDetailsPage'
-import LoansPage from './pages/LoansPage'
 import LoginPage from './pages/LoginPage'
-import MasterDataPage from './pages/MasterDataPage'
-import ModulePlaceholderPage from './pages/ModulePlaceholderPage'
-import MyCustomersPage from './pages/MyCustomersPage'
-import RegisterPage from './pages/RegisterPage'
-import SettingsPage from './pages/SettingsPage'
-import SetupPage from './pages/SetupPage'
-import StaffManagementPage from './pages/StaffManagementPage'
-import SuperAdminCompaniesPage from './pages/superAdmin/SuperAdminCompaniesPage'
-import SuperAdminDashboardPage from './pages/superAdmin/SuperAdminDashboardPage'
-import SuperAdminDeletionRequestsPage from './pages/superAdmin/SuperAdminDeletionRequestsPage'
-import SuperAdminLoginPage from './pages/superAdmin/SuperAdminLoginPage'
-import SuperAdminSettingsPage from './pages/superAdmin/SuperAdminSettingsPage'
-import ReportsHubPage from './pages/ReportsHubPage'
-import CollectionReportPage from './pages/reports/CollectionReportPage'
-import CollectorPerformanceReportPage from './pages/reports/CollectorPerformanceReportPage'
-import CustomerReportPage from './pages/reports/CustomerReportPage'
-import ExpenseReportPage from './pages/reports/ExpenseReportPage'
-import IncomeReportPage from './pages/reports/IncomeReportPage'
-import LoanReportPage from './pages/reports/LoanReportPage'
-import PendingOverdueReportPage from './pages/reports/PendingOverdueReportPage'
-import ProfitLossReportPage from './pages/reports/ProfitLossReportPage'
+import {
+  AccountsPage,
+  AdminDashboardPage,
+  CollectionReportPage,
+  CollectionsPage,
+  CollectorDashboardPage,
+  CollectorNotificationsPage,
+  CollectorPerformanceReportPage,
+  CollectorProfilePage,
+  CustomerDashboardPage,
+  CustomerHelpPage,
+  CustomerNotificationsPage,
+  CustomerPaymentsPage,
+  CustomerProfilePage,
+  CustomerReportPage,
+  CustomersPage,
+  ExpenseReportPage,
+  ForgotPasswordPage,
+  IncomeReportPage,
+  LoanDetailsPage,
+  LoanReportPage,
+  LoansPage,
+  MasterDataPage,
+  ModulePlaceholderPage,
+  MyCustomersPage,
+  PendingOverdueReportPage,
+  ProfitLossReportPage,
+  RegisterPage,
+  ReportsHubPage,
+  SettingsPage,
+  SetupPage,
+  StaffManagementPage,
+  SuperAdminCompaniesPage,
+  SuperAdminDashboardPage,
+  SuperAdminDeletionRequestsPage,
+  SuperAdminLoginPage,
+  SuperAdminSettingsPage,
+} from './utils/routeLoaders'
 import { getManagerDefaultRoute } from './utils/portalPaths'
+
+function RouteScreenFallback() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-white text-xs text-[#6B7280]">
+      Loading...
+    </div>
+  )
+}
+
+function AuthenticatedTenantShell() {
+  const { user, isAuthReady } = useAuth()
+  if (!isAuthReady || !user) {
+    return <Outlet />
+  }
+  return <PersistentAdminShell />
+}
 
 function CustomersRouteView() {
   const { user } = useAuth()
@@ -57,19 +78,23 @@ function ManagerHomeRedirect() {
 function SuperAdminRoutesView() {
   return (
     <SuperAdminAuthProvider>
-      <Routes>
-        <Route path="login" element={<SuperAdminLoginPage />} />
-        <Route element={<SuperAdminProtectedRoute />}>
-          <Route path="dashboard" element={<SuperAdminDashboardPage />} />
-          <Route path="companies" element={<SuperAdminCompaniesPage />} />
-          <Route
-            path="deletion-requests"
-            element={<SuperAdminDeletionRequestsPage />}
-          />
-          <Route path="settings" element={<SuperAdminSettingsPage />} />
-        </Route>
-        <Route path="*" element={<Navigate to="/super-admin/login" replace />} />
-      </Routes>
+      <Suspense fallback={<RouteScreenFallback />}>
+        <Routes>
+          <Route path="login" element={<SuperAdminLoginPage />} />
+          <Route element={<SuperAdminProtectedRoute />}>
+            <Route element={<PersistentSuperAdminShell />}>
+              <Route path="dashboard" element={<SuperAdminDashboardPage />} />
+              <Route path="companies" element={<SuperAdminCompaniesPage />} />
+              <Route
+                path="deletion-requests"
+                element={<SuperAdminDeletionRequestsPage />}
+              />
+              <Route path="settings" element={<SuperAdminSettingsPage />} />
+            </Route>
+          </Route>
+          <Route path="*" element={<Navigate to="/super-admin/login" replace />} />
+        </Routes>
+      </Suspense>
     </SuperAdminAuthProvider>
   )
 }
@@ -84,13 +109,15 @@ function App() {
           element={
             <AuthProvider>
               <SettingsProvider>
-                <Routes>
+                <Suspense fallback={<RouteScreenFallback />}>
+                  <Routes>
           <Route path="/" element={<LoginPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/setup" element={<SetupPage />} />
 
+          <Route element={<AuthenticatedTenantShell />}>
           {/* Admin-only routes (/dashboard/*) */}
           <Route element={<ProtectedRoute allowedRoles={['Admin']} />}>
             <Route path="/dashboard" element={<AdminDashboardPage />} />
@@ -383,9 +410,11 @@ function App() {
               <Route path="/manager/settings" element={<SettingsPage />} />
             </Route>
           </Route>
+          </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
+                  </Routes>
+                </Suspense>
               </SettingsProvider>
             </AuthProvider>
           }

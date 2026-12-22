@@ -102,36 +102,40 @@ async function listStaff(
 
   const whereSql = `WHERE ${whereParts.join(' AND ')}`;
 
-  const [[countRow]] = await conn.query(
-    `SELECT COUNT(*) AS total FROM users u ${whereSql}`,
-    params
-  );
+  const [countRes, rowsRes] = await Promise.all([
+    conn.query(
+      `SELECT COUNT(*) AS total FROM users u ${whereSql}`,
+      params
+    ),
+    conn.query(
+      `SELECT
+         u.id,
+         u.company_id,
+         u.staff_code,
+         u.full_name,
+         u.username,
+         u.mobile_number,
+         u.email,
+         u.role,
+         u.status,
+         u.password_hash,
+         u.force_password_change,
+         u.last_password_reset_at,
+         u.last_login_at,
+         u.created_at,
+         u.updated_at
+       FROM users u
+       ${whereSql}
+       ORDER BY u.id DESC
+       LIMIT ? OFFSET ?`,
+      [...params, safeLimit, offset]
+    ),
+  ]);
+
+  const countRow = countRes[0]?.[0];
+  const rows = rowsRes[0] || [];
   const total = Number(countRow?.total || 0);
   const totalPages = Math.max(Math.ceil(total / safeLimit), 1);
-
-  const [rows] = await conn.query(
-    `SELECT
-       u.id,
-       u.company_id,
-       u.staff_code,
-       u.full_name,
-       u.username,
-       u.mobile_number,
-       u.email,
-       u.role,
-       u.status,
-       u.password_hash,
-       u.force_password_change,
-       u.last_password_reset_at,
-       u.last_login_at,
-       u.created_at,
-       u.updated_at
-     FROM users u
-     ${whereSql}
-     ORDER BY u.id DESC
-     LIMIT ? OFFSET ?`,
-    [...params, safeLimit, offset]
-  );
 
   return {
     items: rows.map(mapStaffRow),

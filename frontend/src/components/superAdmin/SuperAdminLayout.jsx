@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { NavLink, useNavigate } from 'react-router-dom'
+import { Suspense, useEffect, useState } from 'react'
+import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import {
   Building2,
   Landmark,
@@ -12,6 +12,12 @@ import {
   X,
 } from 'lucide-react'
 import { useSuperAdminAuth } from '../../hooks/useSuperAdminAuth'
+import { prefetchRouteByPath } from '../../utils/routeLoaders'
+import { PageContentSkeleton } from '../ui/DataStates'
+import {
+  LayoutPersistenceContext,
+  usePersistentLayout,
+} from '../ui/LayoutPersistenceContext'
 
 const SUPER_ADMIN_NAV_ITEMS = [
   {
@@ -68,6 +74,8 @@ function SidebarContent({ onNavigate, onLogout, isLoggingOut }) {
                 to={to}
                 end={end}
                 onClick={onNavigate}
+                onMouseEnter={() => prefetchRouteByPath(to)}
+                onFocus={() => prefetchRouteByPath(to)}
                 className={({ isActive }) =>
                   `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
                     isActive
@@ -105,7 +113,7 @@ function SidebarContent({ onNavigate, onLogout, isLoggingOut }) {
   )
 }
 
-export default function SuperAdminLayout({ title, children }) {
+function SuperAdminShellFrame({ title, children }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const { superAdmin, signOutSuperAdmin } = useSuperAdminAuth()
@@ -206,4 +214,33 @@ export default function SuperAdminLayout({ title, children }) {
       </div>
     </div>
   )
+}
+
+export function PersistentSuperAdminShell() {
+  const [layoutMeta, setLayoutMeta] = useState({ title: '' })
+
+  return (
+    <LayoutPersistenceContext.Provider value={setLayoutMeta}>
+      <SuperAdminShellFrame title={layoutMeta.title}>
+        <Suspense fallback={<PageContentSkeleton />}>
+          <Outlet />
+        </Suspense>
+      </SuperAdminShellFrame>
+    </LayoutPersistenceContext.Provider>
+  )
+}
+
+export default function SuperAdminLayout({ title = '', children }) {
+  const setPersistentMeta = usePersistentLayout()
+
+  useEffect(() => {
+    if (!setPersistentMeta) return
+    setPersistentMeta((prev) => (prev.title === title ? prev : { title }))
+  }, [setPersistentMeta, title])
+
+  if (setPersistentMeta) {
+    return children
+  }
+
+  return <SuperAdminShellFrame title={title}>{children}</SuperAdminShellFrame>
 }

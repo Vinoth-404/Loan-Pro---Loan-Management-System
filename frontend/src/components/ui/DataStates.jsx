@@ -12,6 +12,46 @@ export function AppLoadingState({ message = 'Loading...' }) {
   )
 }
 
+export function PageContentSkeleton() {
+  return (
+    <div
+      role="status"
+      aria-label="Loading module"
+      className="space-y-6 animate-pulse"
+    >
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((idx) => (
+          <div
+            key={idx}
+            className="rounded-xl border border-[#E5E7EB] bg-white p-5"
+          >
+            <div className="h-3 w-24 rounded bg-[#E5E7EB]" />
+            <div className="mt-3 h-7 w-32 rounded bg-[#F3F4F6]" />
+            <div className="mt-2 h-2.5 w-20 rounded bg-[#F3F4F6]" />
+          </div>
+        ))}
+      </div>
+      <div className="rounded-xl border border-[#E5E7EB] bg-white p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E7EB] pb-4">
+          <div className="h-9 w-64 rounded-lg bg-[#F3F4F6]" />
+          <div className="flex gap-2">
+            <div className="h-9 w-28 rounded-lg bg-[#F3F4F6]" />
+            <div className="h-9 w-28 rounded-lg bg-[#F3F4F6]" />
+          </div>
+        </div>
+        <div className="mt-4 space-y-3">
+          {[0, 1, 2, 3, 4].map((row) => (
+            <div
+              key={row}
+              className="h-10 w-full rounded-lg bg-[#F9FAFB]"
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function AppErrorState({ message, onRetry }) {
   return (
     <div className={APP_UI.stateBox}>

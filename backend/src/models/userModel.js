@@ -45,6 +45,21 @@ async function findUserById(id, conn = pool) {
   return rows[0] || null;
 }
 
+async function findUserWithCompanyById(id, conn = pool) {
+  const [rows] = await conn.query(
+    `SELECT
+       u.id, u.company_id, u.staff_code, u.full_name, u.username, u.mobile_number, u.email,
+       u.role, u.status, u.force_password_change, u.last_password_reset_at, u.token_version,
+       c.status AS company_status
+     FROM users u
+     LEFT JOIN companies c ON c.id = u.company_id
+     WHERE u.id = ?
+     LIMIT 1`,
+    [id]
+  );
+  return rows[0] || null;
+}
+
 async function findUserAuthById(id, conn = pool) {
   const [rows] = await conn.query(
     `SELECT id, company_id, staff_code, full_name, username, mobile_number, email,
@@ -167,6 +182,7 @@ module.exports = {
   findAdminExists,
   findUserByIdentifier,
   findUserById,
+  findUserWithCompanyById,
   findUserAuthById,
   createUser,
   updateLastLogin,

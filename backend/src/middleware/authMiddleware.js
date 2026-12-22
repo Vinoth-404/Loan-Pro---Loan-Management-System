@@ -32,7 +32,7 @@ async function authenticate(req, _res, next) {
   }
 
   try {
-    const user = await userModel.findUserById(Number(payload.sub));
+    const user = await userModel.findUserWithCompanyById(Number(payload.sub));
     if (!user) {
       return next(new AppError('User account no longer exists.', 401));
     }
@@ -51,12 +51,12 @@ async function authenticate(req, _res, next) {
     }
 
     let resolvedCompanyId = user.company_id ? Number(user.company_id) : null;
-    let resolvedCompany = null;
+    let resolvedCompanyStatus = user.company_status || null;
     if (!resolvedCompanyId) {
       const companies = await companyModel.listCompanies();
       if (companies.length === 1) {
-        resolvedCompany = companies[0];
         resolvedCompanyId = Number(companies[0].id);
+        resolvedCompanyStatus = companies[0].status || null;
       } else if (companies.length > 1) {
         return next(
           new AppError(
@@ -65,11 +65,9 @@ async function authenticate(req, _res, next) {
           )
         );
       }
-    } else {
-      resolvedCompany = await companyModel.findCompanyById(resolvedCompanyId);
     }
 
-    if (resolvedCompany?.status === 'Suspended') {
+    if (resolvedCompanyStatus === 'Suspended') {
       return next(
         new AppError(
           'Your company account is currently suspended. Please contact platform support.',
@@ -77,7 +75,7 @@ async function authenticate(req, _res, next) {
         )
       );
     }
-    if (resolvedCompany?.status === 'Archived') {
+    if (resolvedCompanyStatus === 'Archived') {
       return next(
         new AppError(
           'Your company account has been archived and is no longer active.',

@@ -231,48 +231,51 @@ async function listCustomers(
 
   const whereSql = `WHERE ${whereParts.join(' AND ')}`;
 
-  const [[countRow]] = await conn.query(
-    `SELECT COUNT(*) AS total
-     FROM customers c
-     INNER JOIN users u ON c.user_id = u.id
-     ${whereSql}`,
-    params
-  );
+  const [countRes, rowsRes] = await Promise.all([
+    conn.query(
+      `SELECT COUNT(*) AS total
+       FROM customers c
+       INNER JOIN users u ON c.user_id = u.id
+       ${whereSql}`,
+      params
+    ),
+    conn.query(
+      `SELECT
+         c.id,
+         c.user_id,
+         c.company_id,
+         c.customer_code,
+         c.email,
+         c.kyc_status,
+         c.assigned_collector_id,
+         c.assigned_at,
+         c.created_at,
+         c.updated_at,
+         u.full_name,
+         u.username,
+         u.mobile_number,
+         u.password_hash,
+         u.force_password_change,
+         u.last_password_reset_at,
+         u.status AS account_status,
+         CASE WHEN cpc.id IS NOT NULL THEN 1 ELSE 0 END AS has_pending_credential,
+         col.full_name AS collector_name,
+         col.username AS collector_username
+       FROM customers c
+       INNER JOIN users u ON c.user_id = u.id
+       LEFT JOIN customer_pending_credentials cpc ON cpc.customer_id = c.id
+       LEFT JOIN users col ON c.assigned_collector_id = col.id
+       ${whereSql}
+       ORDER BY c.created_at DESC, c.id DESC
+       LIMIT ? OFFSET ?`,
+      [...params, safeLimit, offset]
+    ),
+  ]);
 
+  const countRow = countRes[0]?.[0];
+  const rows = rowsRes[0] || [];
   const total = Number(countRow?.total || 0);
   const totalPages = Math.max(Math.ceil(total / safeLimit), 1);
-
-  const [rows] = await conn.query(
-    `SELECT
-       c.id,
-       c.user_id,
-       c.company_id,
-       c.customer_code,
-       c.email,
-       c.kyc_status,
-       c.assigned_collector_id,
-       c.assigned_at,
-       c.created_at,
-       c.updated_at,
-       u.full_name,
-       u.username,
-       u.mobile_number,
-       u.password_hash,
-       u.force_password_change,
-       u.last_password_reset_at,
-       u.status AS account_status,
-       CASE WHEN cpc.id IS NOT NULL THEN 1 ELSE 0 END AS has_pending_credential,
-       col.full_name AS collector_name,
-       col.username AS collector_username
-     FROM customers c
-     INNER JOIN users u ON c.user_id = u.id
-     LEFT JOIN customer_pending_credentials cpc ON cpc.customer_id = c.id
-     LEFT JOIN users col ON c.assigned_collector_id = col.id
-     ${whereSql}
-     ORDER BY c.created_at DESC, c.id DESC
-     LIMIT ? OFFSET ?`,
-    [...params, safeLimit, offset]
-  );
 
   return {
     items: rows.map(mapCustomerSummaryRow),

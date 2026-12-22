@@ -27,6 +27,27 @@ const DEFAULT_EXPENSE_CATEGORIES = [
 
 async function ensureDefaultFinancialAccountsForCompany(conn, companyId) {
   const normalizedCompanyId = normalizeCompanyId(companyId);
+  const acctScope = buildCompanyWhereClause('company_id', normalizedCompanyId);
+
+  const [existingRows] = await conn.query(
+    `SELECT id, account_code, payment_method_id
+     FROM financial_accounts
+     WHERE account_code IN ('CASH', 'BANK', 'UPI') AND ${acctScope.clause}`,
+    acctScope.params
+  );
+
+  const existingByCode = new Map(
+    existingRows.map((r) => [String(r.account_code || '').toUpperCase(), r])
+  );
+  if (
+    existingByCode.has('CASH') &&
+    existingByCode.has('BANK') &&
+    existingByCode.has('UPI') &&
+    existingRows.every((r) => Boolean(r.payment_method_id))
+  ) {
+    return;
+  }
+
   const pmScope = buildCompanyWhereClause('company_id', normalizedCompanyId);
   const [pmRows] = await conn.query(
     `SELECT id, name, code
@@ -40,41 +61,29 @@ async function ensureDefaultFinancialAccountsForCompany(conn, companyId) {
     pmRows.map((row) => [String(row.code || '').toUpperCase(), row])
   );
 
-  const cashPm = byCode.get('CASH') || null;
-  const bankPm = byCode.get('BANK') || null;
-  const upiPm = byCode.get('UPI') || null;
-
   const defaults = [
     {
       accountName: 'Cash',
       accountCode: 'CASH',
       accountType: 'Cash',
-      paymentMethodId: cashPm?.id || null,
+      paymentMethodId: byCode.get('CASH')?.id || null,
     },
     {
       accountName: 'Bank Account',
       accountCode: 'BANK',
       accountType: 'Bank',
-      paymentMethodId: bankPm?.id || null,
+      paymentMethodId: byCode.get('BANK')?.id || null,
     },
     {
       accountName: 'UPI Account',
       accountCode: 'UPI',
       accountType: 'Bank',
-      paymentMethodId: upiPm?.id || null,
+      paymentMethodId: byCode.get('UPI')?.id || null,
     },
   ];
 
-  const acctScope = buildCompanyWhereClause('company_id', normalizedCompanyId);
   for (const acc of defaults) {
-    const [[existing]] = await conn.query(
-      `SELECT id, payment_method_id
-       FROM financial_accounts
-       WHERE account_code = ? AND ${acctScope.clause}
-       LIMIT 1`,
-      [acc.accountCode, ...acctScope.params]
-    );
-
+    const existing = existingByCode.get(acc.accountCode);
     if (!existing) {
       await conn.query(
         `INSERT IGNORE INTO financial_accounts (
@@ -561,10 +570,16 @@ async function syncHistoricalLoansAndCollections(
   }
 }
 
-async function listFinancialAccounts(conn = pool, companyId = undefined) {
+async function listFinancialAccounts(
+  conn = pool,
+  companyId = undefined,
+  { skipEnsure = false } = {}
+) {
   const scopedCompanyId =
     companyId !== undefined ? normalizeCompanyId(companyId) : undefined;
-  await ensureDefaultFinancialAccounts(conn, scopedCompanyId);
+  if (!skipEnsure) {
+    await ensureDefaultFinancialAccounts(conn, scopedCompanyId);
+  }
   const scope =
     scopedCompanyId !== undefined
       ? buildCompanyWhereClause('fa.company_id', scopedCompanyId)
@@ -592,10 +607,16 @@ async function listFinancialAccounts(conn = pool, companyId = undefined) {
   }));
 }
 
-async function getAccountsMetadata(conn = pool, companyId = undefined) {
+async function getAccountsMetadata(
+  conn = pool,
+  companyId = undefined,
+  { skipEnsure = false } = {}
+) {
   const scopedCompanyId =
     companyId !== undefined ? normalizeCompanyId(companyId) : undefined;
-  await ensureDefaultFinancialAccounts(conn, scopedCompanyId);
+  if (!skipEnsure) {
+    await ensureDefaultFinancialAccounts(conn, scopedCompanyId);
+  }
   const scope =
     scopedCompanyId !== undefined
       ? buildCompanyWhereClause('company_id', scopedCompanyId)
@@ -615,7 +636,7 @@ async function getAccountsMetadata(conn = pool, companyId = undefined) {
        ORDER BY name ASC`,
       scope.params
     ),
-    listFinancialAccounts(conn, scopedCompanyId),
+    listFinancialAccounts(conn, scopedCompanyId, { skipEnsure: true }),
   ]);
 
   const seenExp = new Set();
@@ -642,10 +663,16 @@ async function getAccountsMetadata(conn = pool, companyId = undefined) {
   };
 }
 
-async function getAccountsSummary(conn = pool, companyId = undefined) {
+async function getAccountsSummary(
+  conn = pool,
+  companyId = undefined,
+  { skipEnsure = false } = {}
+) {
   const scopedCompanyId =
     companyId !== undefined ? normalizeCompanyId(companyId) : undefined;
-  await ensureDefaultFinancialAccounts(conn, scopedCompanyId);
+  if (!skipEnsure) {
+    await ensureDefaultFinancialAccounts(conn, scopedCompanyId);
+  }
   const scope =
     scopedCompanyId !== undefined
       ? buildCompanyWhereClause('company_id', scopedCompanyId)
@@ -770,24 +797,25 @@ async function listTransactions(
     LEFT JOIN users u ON atx.recorded_by = u.id
   `;
 
-  const [[countRow]] = await conn.query(
-    `SELECT COUNT(*) AS total ${baseFrom} ${whereSql}`,
-    params
-  );
+  const [countRes, rowsRes] = await Promise.all([
+    conn.query(`SELECT COUNT(*) AS total ${baseFrom} ${whereSql}`, params),
+    conn.query(
+      `SELECT
+         atx.*,
+         fa.account_name,
+         fa.account_type,
+         rfa.account_name AS related_account_name,
+         u.full_name AS recorded_by_name
+       ${baseFrom}
+       ${whereSql}
+       ORDER BY atx.transaction_date DESC, atx.id DESC
+       LIMIT ? OFFSET ?`,
+      [...params, limit, offset]
+    ),
+  ]);
 
-  const [rows] = await conn.query(
-    `SELECT
-       atx.*,
-       fa.account_name,
-       fa.account_type,
-       rfa.account_name AS related_account_name,
-       u.full_name AS recorded_by_name
-     ${baseFrom}
-     ${whereSql}
-     ORDER BY atx.transaction_date DESC, atx.id DESC
-     LIMIT ? OFFSET ?`,
-    [...params, limit, offset]
-  );
+  const countRow = countRes[0]?.[0];
+  const rows = rowsRes[0] || [];
 
   const total = Number(countRow?.total || 0);
   return {

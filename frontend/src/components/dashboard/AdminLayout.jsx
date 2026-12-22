@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { Suspense, useEffect, useState } from 'react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bell,
   BookOpen,
@@ -26,6 +26,12 @@ import {
   hasModuleAccess,
   rewritePortalPath,
 } from '../../utils/portalPaths'
+import { prefetchRouteByPath } from '../../utils/routeLoaders'
+import { PageContentSkeleton } from '../ui/DataStates'
+import {
+  LayoutPersistenceContext,
+  usePersistentLayout,
+} from '../ui/LayoutPersistenceContext'
 
 const MODULE_SIDEBAR_ITEMS = [
   {
@@ -162,6 +168,8 @@ function SidebarNav({ onNavigate, companyName, user }) {
                 to={to}
                 end={end}
                 onClick={onNavigate}
+                onMouseEnter={() => prefetchRouteByPath(to)}
+                onFocus={() => prefetchRouteByPath(to)}
                 className={({ isActive }) => {
                   const active =
                     isActive ||
@@ -208,7 +216,7 @@ function SidebarNav({ onNavigate, companyName, user }) {
   )
 }
 
-export default function AdminLayout({ title, companyName, children }) {
+function AdminShellFrame({ title, companyName, children }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const { user, signOut } = useAuth()
@@ -331,5 +339,45 @@ export default function AdminLayout({ title, companyName, children }) {
         <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
     </div>
+  )
+}
+
+export function PersistentAdminShell() {
+  const [layoutMeta, setLayoutMeta] = useState({ title: '', companyName: '' })
+
+  return (
+    <LayoutPersistenceContext.Provider value={setLayoutMeta}>
+      <AdminShellFrame
+        title={layoutMeta.title}
+        companyName={layoutMeta.companyName}
+      >
+        <Suspense fallback={<PageContentSkeleton />}>
+          <Outlet />
+        </Suspense>
+      </AdminShellFrame>
+    </LayoutPersistenceContext.Provider>
+  )
+}
+
+export default function AdminLayout({ title = '', companyName = '', children }) {
+  const setPersistentMeta = usePersistentLayout()
+
+  useEffect(() => {
+    if (!setPersistentMeta) return
+    setPersistentMeta((prev) =>
+      prev.title === title && prev.companyName === companyName
+        ? prev
+        : { title, companyName }
+    )
+  }, [setPersistentMeta, title, companyName])
+
+  if (setPersistentMeta) {
+    return children
+  }
+
+  return (
+    <AdminShellFrame title={title} companyName={companyName}>
+      {children}
+    </AdminShellFrame>
   )
 }
