@@ -230,7 +230,7 @@ async function getAdminSettings(auth = null) {
   };
 }
 
-async function updateCompanyProfile(payload, auth = null) {
+async function updateCompanyProfile(payload, auth = null, meta = {}) {
   const companyId = normalizeCompanyId(auth?.companyId);
   const companyName = String(payload?.companyName || '').trim();
   const address = String(payload?.address || '').trim();
@@ -264,6 +264,10 @@ async function updateCompanyProfile(payload, auth = null) {
     email = rawEmail;
   }
 
+  const previous = companyId
+    ? await companyModel.findCompanyById(companyId)
+    : await companyModel.findPrimaryCompany();
+
   const updated = companyId
     ? await companyModel.updateCompanyById(companyId, {
         companyName,
@@ -280,6 +284,34 @@ async function updateCompanyProfile(payload, auth = null) {
 
   if (!updated) {
     throw new AppError('Company profile record was not found.', 404);
+  }
+
+  if (auth?.userId) {
+    await rolePermissionModel.createSecurityAuditLog({
+      companyId: updated.id,
+      actorUserId: auth.userId,
+      eventType: 'COMPANY_PROFILE_UPDATED',
+      targetRole: auth.role || null,
+      summary: `Updated company profile for "${updated.company_name}".`,
+      details: {
+        previous: previous
+          ? {
+              companyName: previous.company_name,
+              mobileNumber: previous.mobile_number,
+              email: previous.email || null,
+              address: previous.address || '',
+            }
+          : null,
+        next: {
+          companyName: updated.company_name,
+          mobileNumber: updated.mobile_number,
+          email: updated.email || null,
+          address: updated.address || '',
+        },
+      },
+      ipAddress: meta?.ipAddress || null,
+      userAgent: meta?.userAgent || null,
+    });
   }
 
   return formatCompanyProfile(updated);

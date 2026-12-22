@@ -60,14 +60,6 @@ export async function fetchSuperAdminCompanyDetail(companyId, signal) {
   return data
 }
 
-export async function updateSuperAdminCompany(companyId, payload) {
-  const { data } = await superAdminApi.put(
-    `/super-admin/companies/${companyId}`,
-    payload
-  )
-  return data
-}
-
 export async function updateSuperAdminCompanyStatus(
   companyId,
   { status, reason }

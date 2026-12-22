@@ -17,7 +17,11 @@ async function getSettings(req, res) {
 async function updateCompanyProfile(req, res) {
   const companyProfile = await settingsService.updateCompanyProfile(
     req.body,
-    req.auth
+    req.auth,
+    {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    }
   );
   res.status(200).json({
     message: 'Company profile updated successfully.',

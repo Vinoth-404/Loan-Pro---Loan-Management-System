@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   Building2,
   Eye,
-  Pencil,
   Power,
   RefreshCw,
   RotateCcw,
@@ -10,7 +9,6 @@ import {
 } from 'lucide-react'
 import CompanyConfirmModal from '../../components/superAdmin/CompanyConfirmModal'
 import CompanyDetailsModal from '../../components/superAdmin/CompanyDetailsModal'
-import CompanyEditModal from '../../components/superAdmin/CompanyEditModal'
 import CompanyStatusBadge from '../../components/superAdmin/CompanyStatusBadge'
 import SuperAdminLayout from '../../components/superAdmin/SuperAdminLayout'
 import {
@@ -24,7 +22,6 @@ import { extractSuperAdminApiError } from '../../services/superAdminApi'
 import {
   fetchSuperAdminCompanyDetail,
   listSuperAdminCompanies,
-  updateSuperAdminCompany,
   updateSuperAdminCompanyStatus,
 } from '../../services/superAdminService'
 
@@ -64,9 +61,6 @@ export default function SuperAdminCompaniesPage() {
     company: null,
     auditLogs: [],
   })
-
-  // Edit modal state
-  const [editingCompany, setEditingCompany] = useState(null)
 
   // Confirmation modal state
   const [confirmState, setConfirmState] = useState(null)
@@ -124,12 +118,6 @@ export default function SuperAdminCompaniesPage() {
         auditLogs: [],
       })
     }
-  }
-
-  const handleSaveEdit = async (companyId, payload) => {
-    const res = await updateSuperAdminCompany(companyId, payload)
-    setBannerMessage(res.message || 'Company details updated.')
-    await loadCompanies()
   }
 
   const handleConfirmAction = async (reason) => {
@@ -294,38 +282,25 @@ export default function SuperAdminCompaniesPage() {
                                 View
                               </button>
                               {!isArchived ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingCompany(company)}
-                                    className={APP_UI.rowBtn}
-                                  >
-                                    <Pencil
-                                      className="h-3.5 w-3.5"
-                                      aria-hidden="true"
-                                    />
-                                    Edit
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setConfirmState({
-                                        kind: 'status',
-                                        company,
-                                        nextStatus: isSuspended
-                                          ? 'Active'
-                                          : 'Suspended',
-                                      })
-                                    }
-                                    className={APP_UI.rowBtn}
-                                  >
-                                    <Power
-                                      className="h-3.5 w-3.5"
-                                      aria-hidden="true"
-                                    />
-                                    {isSuspended ? 'Activate' : 'Deactivate'}
-                                  </button>
-                                </>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmState({
+                                      kind: 'status',
+                                      company,
+                                      nextStatus: isSuspended
+                                        ? 'Active'
+                                        : 'Suspended',
+                                    })
+                                  }
+                                  className={APP_UI.rowBtn}
+                                >
+                                  <Power
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
+                                  {isSuspended ? 'Activate' : 'Deactivate'}
+                                </button>
                               ) : null}
                             </div>
                           </td>
@@ -378,16 +353,6 @@ export default function SuperAdminCompaniesPage() {
         onRetry={() => openDetails(detailCompanyId)}
         onClose={() => setDetailCompanyId(null)}
       />
-
-      {editingCompany ? (
-        <CompanyEditModal
-          key={editingCompany.id}
-          isOpen
-          company={editingCompany}
-          onSave={handleSaveEdit}
-          onClose={() => setEditingCompany(null)}
-        />
-      ) : null}
 
       {confirmState ? (
         <CompanyConfirmModal

@@ -35,7 +35,6 @@ router.use(authenticateSuperAdmin);
 router.get('/dashboard', superAdminController.getDashboard);
 router.get('/companies', superAdminController.listCompanies);
 router.get('/companies/:id', superAdminController.getCompanyDetail);
-router.put('/companies/:id', superAdminController.editCompany);
 router.patch('/companies/:id/status', superAdminController.updateCompanyStatus);
 
 // Platform Super Admin Settings endpoints

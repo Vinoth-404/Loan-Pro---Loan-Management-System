@@ -612,7 +612,6 @@ test('4. Primary Admin backfill/reference isolation, all-role RBAC denials, sear
       ['GET', '/super-admin/dashboard'],
       ['GET', '/super-admin/companies'],
       ['GET', `/super-admin/companies/${betaCompanyId}`],
-      ['PUT', `/super-admin/companies/${betaCompanyId}`],
       ['PATCH', `/super-admin/companies/${betaCompanyId}/status`],
     ]) {
       const denied = await fetch(`${baseUrl}${urlPath}`, {
@@ -668,8 +667,8 @@ test('4. Primary Admin backfill/reference isolation, all-role RBAC denials, sear
   assert.equal(detailText.includes('passwordHash'), false);
   assert.equal(detailText.includes('password_hash'), false);
 
-  // Validation errors & duplicate email/mobile checks on Edit
-  const badEdit = await fetch(
+  // Super Admin company-edit API is removed (404 for Super Admin, 403 for tenant roles)
+  const saEditDisabled = await fetch(
     `${baseUrl}/super-admin/companies/${alphaCompanyId}`,
     {
       method: 'PUT',
@@ -678,61 +677,99 @@ test('4. Primary Admin backfill/reference isolation, all-role RBAC denials, sear
         Authorization: `Bearer ${saToken}`,
       },
       body: JSON.stringify({
-        companyName: 'A',
-        companyMobileNumber: '12345',
-        companyEmail: 'not-an-email',
-        adminFullName: 'X',
-        adminMobileNumber: '999',
-        adminEmail: 'bad',
-      }),
-    }
-  );
-  assert.equal(badEdit.status, 400);
-
-  const dupEmailEdit = await fetch(
-    `${baseUrl}/super-admin/companies/${alphaCompanyId}`,
-    {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${saToken}`,
-      },
-      body: JSON.stringify({
-        companyName: 'Alpha Capital Pvt Ltd',
+        companyName: 'Tampered By Super Admin',
         companyMobileNumber: '9822200088',
-        companyEmail: 'contact@alphacapital.in',
-        adminFullName: 'Alpha Owner Updated',
-        adminMobileNumber: '9822200077',
-        adminEmail: 'alpha_second@example.com', // belongs to second Admin
+        companyEmail: 'sa@tamper.test',
       }),
     }
   );
-  assert.equal(dupEmailEdit.status, 409);
+  assert.equal(saEditDisabled.status, 404);
 
-  // Valid Edit updates ONLY primary_admin_user_id and leaves second Admin untouched
-  const validEdit = await fetch(
+  const tenantEditOnSaRoute = await fetch(
     `${baseUrl}/super-admin/companies/${alphaCompanyId}`,
     {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${saToken}`,
+        Authorization: `Bearer ${alphaAdminToken}`,
       },
-      body: JSON.stringify({
-        companyName: 'Alpha Capital Pvt Ltd',
-        companyMobileNumber: '9822200088',
-        companyEmail: 'contact@alphacapital.in',
-        adminFullName: 'Alpha Owner Updated',
-        adminMobileNumber: '9822200077',
-        adminEmail: 'owner@alphacapital.in',
-      }),
+      body: JSON.stringify({ companyName: 'Tenant Denied' }),
     }
   );
-  assert.equal(validEdit.status, 200);
-  const editedBody = await validEdit.json();
-  assert.equal(editedBody.company.primaryAdmin.id, alphaAdminUserId);
-  assert.equal(editedBody.company.primaryAdmin.mobileNumber, '9822200077');
-  assert.ok(editedBody.auditLogs.some((l) => l.eventType === 'COMPANY_EDITED'));
+  assert.equal(tenantEditOnSaRoute.status, 403);
+
+  // Company Admin edits ONLY their own company via /settings/company (IDOR & non-Admin blocked)
+  for (const nonAdminToken of [alphaMgrToken, alphaColToken, alphaCustToken]) {
+    const deniedSettings = await fetch(`${baseUrl}/settings/company`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${nonAdminToken}`,
+      },
+      body: JSON.stringify({
+        companyName: 'Unauthorized Change',
+        mobileNumber: '9822200088',
+        email: 'unauth@test.local',
+        address: '100 Main Road, Chennai',
+      }),
+    });
+    assert.equal(deniedSettings.status, 403);
+  }
+
+  const saOnTenantSettings = await fetch(`${baseUrl}/settings/company`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${saToken}`,
+    },
+    body: JSON.stringify({
+      companyName: 'SA Denied',
+      mobileNumber: '9822200088',
+      address: '100 Main Road, Chennai',
+    }),
+  });
+  assert.equal(saOnTenantSettings.status, 401);
+
+  const [[betaBeforeEdit]] = await dbConn.query(
+    'SELECT company_name, mobile_number, email FROM companies WHERE id = ?',
+    [betaCompanyId]
+  );
+
+  // Alpha Admin tries passing betaCompanyId in payload -> updates Alpha ONLY, Beta untouched
+  const selfCompanyUpdate = await fetch(`${baseUrl}/settings/company`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${alphaAdminToken}`,
+    },
+    body: JSON.stringify({
+      id: betaCompanyId,
+      companyId: betaCompanyId,
+      companyName: 'Alpha Capital Pvt Ltd',
+      mobileNumber: '9822200088',
+      email: 'contact@alphacapital.in',
+      address: '42 Mount Road, Chennai',
+    }),
+  });
+  assert.equal(selfCompanyUpdate.status, 200);
+  const selfCompanyBody = await selfCompanyUpdate.json();
+  assert.equal(selfCompanyBody.companyProfile.id, alphaCompanyId);
+  assert.equal(selfCompanyBody.companyProfile.companyName, 'Alpha Capital Pvt Ltd');
+  assert.equal(selfCompanyBody.companyProfile.mobileNumber, '9822200088');
+  assert.equal(selfCompanyBody.companyProfile.email, 'contact@alphacapital.in');
+
+  const [[betaAfterEdit]] = await dbConn.query(
+    'SELECT company_name, mobile_number, email FROM companies WHERE id = ?',
+    [betaCompanyId]
+  );
+  assert.equal(betaAfterEdit.company_name, betaBeforeEdit.company_name);
+  assert.equal(betaAfterEdit.mobile_number, betaBeforeEdit.mobile_number);
+
+  const [[auditRow]] = await dbConn.query(
+    "SELECT event_type, company_id FROM security_audit_logs WHERE company_id = ? AND event_type = 'COMPANY_PROFILE_UPDATED' ORDER BY id DESC LIMIT 1",
+    [alphaCompanyId]
+  );
+  assert.equal(Number(auditRow.company_id), alphaCompanyId);
 
   const [[secondAdminAfter]] = await dbConn.query(
     'SELECT full_name, mobile_number, email FROM users WHERE id = ?',
@@ -817,7 +854,7 @@ test('5. Suspend blocks all tenant users (login, active tokens, refresh) without
   );
   assert.equal(reactivateRes.status, 200);
 
-  const restoredLogin = await loginTenant('9822200077', 'Strong@123');
+  const restoredLogin = await loginTenant('9822200001', 'Strong@123');
   assert.equal(restoredLogin.status, 200);
   const custApi = await fetch(`${baseUrl}/customers`, {
     headers: { Authorization: `Bearer ${restoredLogin.body.accessToken}` },
@@ -910,15 +947,10 @@ test('6. Archive and Restore endpoints and status filters are removed while exis
         },
         body: JSON.stringify({
           companyName: 'Cannot Edit Archived',
-          companyMobileNumber: '9822200088',
-          companyEmail: '',
-          adminFullName: 'Gamma Owner',
-          adminMobileNumber: '9822200003',
-          adminEmail: '',
         }),
       })
     ).status,
-    409
+    404
   );
 
   // Company, customer, and loan financial records remain 100% preserved

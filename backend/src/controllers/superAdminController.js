@@ -92,20 +92,6 @@ async function getCompanyDetail(req, res) {
   res.status(200).json(data);
 }
 
-async function editCompany(req, res) {
-  const data = await superAdminService.editCompany({
-    companyId: req.params.id,
-    payload: req.body,
-    superAdmin: req.superAdmin,
-    ipAddress: req.ip,
-    userAgent: req.headers['user-agent'],
-  });
-  res.status(200).json({
-    message: `Company "${data.company.companyName}" updated successfully.`,
-    ...data,
-  });
-}
-
 async function updateCompanyStatus(req, res) {
   const data = await superAdminService.updateCompanyStatus({
     companyId: req.params.id,
@@ -157,6 +143,5 @@ module.exports = {
   getDashboard,
   listCompanies,
   getCompanyDetail,
-  editCompany,
   updateCompanyStatus,
 };
