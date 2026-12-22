@@ -1144,7 +1144,6 @@ export default function LoanDetailsPage() {
           key={rejectSeq.seq}
           isOpen
           title={`Reject Loan ${loan.loanCode}`}
-          subtitle="Provide a clear reason for rejecting this loan application."
           fieldLabel="Rejection Reason"
           submitLabel="Confirm Rejection"
           onClose={() => setRejectSeq((p) => ({ ...p, open: false }))}
@@ -1166,7 +1165,6 @@ export default function LoanDetailsPage() {
           key={cancelSeq.seq}
           isOpen
           title={`Cancel Loan ${loan.loanCode}`}
-          subtitle="Provide an authorization reason for cancelling this loan."
           fieldLabel="Cancellation Reason"
           submitLabel="Confirm Cancellation"
           onClose={() => setCancelSeq((p) => ({ ...p, open: false }))}

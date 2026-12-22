@@ -337,15 +337,6 @@ export default function SuperAdminSettingsPage() {
   return (
     <SuperAdminLayout title="Settings">
       <div className={APP_UI.pageContainer}>
-        <div className={APP_UI.pageHeaderBar}>
-          <div>
-            <p className="text-xs text-[#6B7280]">
-              Manage your platform Super Admin profile details and account
-              security
-            </p>
-          </div>
-        </div>
-
         {loading && !profile ? (
           <AppLoadingState message="Loading Super Admin settings..." />
         ) : loadError && !profile ? (
@@ -437,7 +428,6 @@ export default function SuperAdminSettingsPage() {
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
-                      hint="3–50 characters; normalized to lowercase on save."
                     />
 
                     <FormField
@@ -451,7 +441,6 @@ export default function SuperAdminSettingsPage() {
                       maxLength={16}
                       inputMode="numeric"
                       autoComplete="tel"
-                      hint="Optional 10-digit Indian mobile number (can also be used to sign in)."
                     />
 
                     <FormField
@@ -542,11 +531,6 @@ export default function SuperAdminSettingsPage() {
                 noValidate
                 className="flex flex-col gap-4 p-5"
               >
-                <p className="text-xs text-[#6B7280]">
-                  Changing your password revokes all active Super Admin sessions
-                  immediately and requires signing back in.
-                </p>
-
                 {passwordError ? (
                   <StatusBanner
                     tone="error"

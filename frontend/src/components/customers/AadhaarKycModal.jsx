@@ -149,11 +149,7 @@ export default function AadhaarKycModal({
     <ModalShell
       isOpen={isOpen}
       title="Aadhaar KYC Verification"
-      subtitle={
-        customerName
-          ? `Upload Aadhaar document and customer photograph for ${customerName}.`
-          : 'Upload Aadhaar document and customer photograph.'
-      }
+      subtitle={customerName || ''}
       size="md"
       disabled={isSubmitting}
       closeLabel="Close Aadhaar KYC modal"

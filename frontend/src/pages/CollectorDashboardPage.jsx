@@ -141,14 +141,9 @@ export default function CollectorDashboardPage() {
     <AdminLayout title="Dashboard">
       <div className={APP_UI.pageContainer}>
         <div className={APP_UI.pageHeaderBar}>
-          <div>
-            <h2 className={APP_UI.pageTitle}>
-              {user?.fullName ? `Welcome, ${user.fullName}` : 'Collector Dashboard'}
-            </h2>
-            <p className="mt-0.5 text-xs text-[#6B7280]">
-              Daily collection overview for your assigned portfolio
-            </p>
-          </div>
+          <h2 className={APP_UI.pageTitle}>
+            {user?.fullName ? `Welcome, ${user.fullName}` : 'Collector Dashboard'}
+          </h2>
 
           <div className="flex flex-wrap items-center gap-2">
             <Link to="/dashboard/my-customers" className={APP_UI.btnSecondary}>

@@ -838,7 +838,6 @@ export default function SettingsPage() {
                           }
                         }}
                         error={passwordErrors.newPassword}
-                        hint="Minimum 8 characters with uppercase, lowercase, number, and special character."
                         required
                         compact
                         autoComplete="new-password"
@@ -942,8 +941,7 @@ export default function SettingsPage() {
                           Restore Database
                         </h4>
                         <p className="mt-1 text-xs text-[#6B7280]">
-                          Select a valid backup file to replace existing database
-                          records. Confirmation is required before restoring.
+                          Replace existing records from a valid JSON backup file.
                         </p>
                       </div>
 

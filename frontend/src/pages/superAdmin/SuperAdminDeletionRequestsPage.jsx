@@ -232,10 +232,6 @@ function ApproveDeletionModal({
                       </option>
                     ))}
                   </select>
-                  <p className="text-[11px] text-[#6B7280]">
-                    Ownership transfer and account deactivation execute together
-                    atomically.
-                  </p>
                 </div>
               )
             ) : (
@@ -536,11 +532,7 @@ export default function SuperAdminDeletionRequestsPage() {
   return (
     <SuperAdminLayout title="Account Deletion Requests">
       <div className={APP_UI.pageContainer}>
-        <div className={APP_UI.pageHeaderBar}>
-          <p className="text-xs text-[#6B7280]">
-            Review Company Admin account deactivation requests and enforce
-            Primary Admin ownership transfer before approval.
-          </p>
+        <div className="flex min-h-10 flex-wrap items-center justify-end gap-3">
           <button
             type="button"
             onClick={() => loadRequests()}

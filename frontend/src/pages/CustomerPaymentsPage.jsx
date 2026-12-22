@@ -229,10 +229,6 @@ export default function CustomerPaymentsPage() {
                     Upcoming Payments
                   </h3>
                 </div>
-                <p className="text-xs text-[#6B7280]">
-                  Online Pay Now is unavailable until a payment gateway is
-                  configured.
-                </p>
               </div>
 
               {upcomingInstallments.length === 0 ? (

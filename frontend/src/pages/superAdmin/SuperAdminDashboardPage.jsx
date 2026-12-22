@@ -72,12 +72,7 @@ export default function SuperAdminDashboardPage() {
   return (
     <SuperAdminLayout title="Platform Dashboard">
       <div className={APP_UI.pageContainer}>
-        <div className={APP_UI.pageHeaderBar}>
-          <div>
-            <p className="text-xs text-[#6B7280]">
-              Registered companies overview across Loan Pro
-            </p>
-          </div>
+        <div className="flex min-h-10 flex-wrap items-center justify-end gap-3">
           <button
             type="button"
             onClick={() => loadDashboard(undefined, true)}

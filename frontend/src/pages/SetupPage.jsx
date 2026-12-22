@@ -230,7 +230,6 @@ export default function SetupPage() {
   return (
     <AuthLayout
       title="First-Time Setup"
-      subtitle="Configure your finance company details and create the initial administrator account."
       maxWidthClass="max-w-[540px]"
     >
       {/* 3-Step Progress Indicator */}
@@ -327,7 +326,6 @@ export default function SetupPage() {
             onChange={handleChange('companyMobile')}
             onBlur={handleBlur('companyMobile')}
             error={errors.companyMobile}
-            hint="10-digit Indian mobile number (starts with 6–9)."
             required
             autoComplete="tel"
             enterKeyHint="next"
@@ -429,7 +427,6 @@ export default function SetupPage() {
             onChange={handleChange('adminUsername')}
             onBlur={handleBlur('adminUsername')}
             error={errors.adminUsername}
-            hint="3–30 characters; letters, numbers, '.', '_', or '-'."
             required
             autoComplete="username"
             autoCapitalize="none"
@@ -449,7 +446,6 @@ export default function SetupPage() {
             onChange={handleChange('adminMobile')}
             onBlur={handleBlur('adminMobile')}
             error={errors.adminMobile}
-            hint="10-digit Indian mobile number (starts with 6–9)."
             required
             autoComplete="tel"
             enterKeyHint="next"

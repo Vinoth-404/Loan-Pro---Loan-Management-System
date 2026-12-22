@@ -184,18 +184,10 @@ export default function AccountDeletionDangerZone() {
           />
         ) : (
           <>
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-              <div className="max-w-2xl">
-                <h4 className="text-sm font-semibold text-[#111111]">
-                  Request Account Deletion
-                </h4>
-                <p className="mt-1 text-xs leading-relaxed text-[#4B5563]">
-                  Submit a formal request to Super Admin to deactivate your own
-                  Admin login account. Your account stays active until reviewed,
-                  and all company customers, KYC records, loans, collections,
-                  and financial accounts remain preserved.
-                </p>
-              </div>
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <h4 className="text-sm font-semibold text-[#111111]">
+                Request Account Deletion
+              </h4>
 
               {!isPending && !isApproved ? (
                 <button
@@ -236,8 +228,7 @@ export default function AccountDeletionDangerZone() {
                   {isPending ? (
                     <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 border-t border-[#E5E7EB] pt-3">
                       <p className="text-[#4B5563]">
-                        Status: Pending Super Admin review. Your Admin login
-                        remains active until approved.
+                        Pending Super Admin review.
                       </p>
                       <button
                         type="button"

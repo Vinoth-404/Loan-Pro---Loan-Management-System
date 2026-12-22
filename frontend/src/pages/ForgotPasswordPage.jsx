@@ -138,18 +138,11 @@ export default function ForgotPasswordPage() {
       ? 'Detected: 10-digit Indian mobile number.'
       : identifierTouched && identifierType === 'username'
         ? 'Detected: Username.'
-        : 'Enter your username or 10-digit Indian mobile number.'
+        : undefined
     : undefined
 
-  const stageSubtitle =
-    stage === 1
-      ? 'Enter your username or registered 10-digit Indian mobile number.'
-      : stage === 2
-        ? 'Create a strong new password for your account.'
-        : 'Your frontend password reset preview is complete.'
-
   return (
-    <AuthLayout title="Forgot password" subtitle={stageSubtitle}>
+    <AuthLayout title="Forgot password">
       {/* 2-Stage Stepper */}
       <nav aria-label="Password reset progress" className="mb-5">
         <ol className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">

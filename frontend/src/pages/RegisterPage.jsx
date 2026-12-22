@@ -100,10 +100,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <AuthLayout
-      title="Create company account"
-      subtitle="Register an independent company workspace and owner Admin account."
-    >
+    <AuthLayout title="Create company account">
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
         {apiError ? (
           <StatusBanner
@@ -157,7 +154,6 @@ export default function RegisterPage() {
           onChange={handleChange('username')}
           onBlur={handleBlur('username')}
           error={errors.username}
-          hint="3–30 characters; letters, numbers, '.', '_', or '-'."
           required
           autoComplete="username"
           autoCapitalize="none"
@@ -177,7 +173,6 @@ export default function RegisterPage() {
           onChange={handleChange('mobile')}
           onBlur={handleBlur('mobile')}
           error={errors.mobile}
-          hint="10-digit Indian mobile number (starts with 6–9)."
           required
           autoComplete="tel"
           enterKeyHint="next"
@@ -192,7 +187,6 @@ export default function RegisterPage() {
           onChange={handleChange('password')}
           onBlur={handleBlur('password')}
           error={errors.password}
-          hint="Minimum 8 characters with uppercase, lowercase, number, and special character."
           required
           autoComplete="new-password"
           enterKeyHint="next"

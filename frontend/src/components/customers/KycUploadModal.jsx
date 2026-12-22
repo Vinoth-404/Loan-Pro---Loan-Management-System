@@ -112,7 +112,7 @@ export default function KycUploadModal({
     <ModalShell
       isOpen={isOpen}
       title="Upload KYC Document"
-      subtitle="Select an active Document Type from Master Data and upload JPG, PNG, WEBP, or PDF files (max 5 MB)."
+      subtitle="JPG, PNG, WEBP, or PDF (max 5 MB)"
       size="md"
       disabled={isUploading}
       closeLabel="Close KYC upload modal"

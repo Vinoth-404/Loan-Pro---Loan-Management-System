@@ -105,10 +105,7 @@ export default function SuperAdminLoginPage() {
   }
 
   return (
-    <AuthLayout
-      title="Super Admin Login"
-      subtitle="Platform-level company administration portal."
-    >
+    <AuthLayout title="Super Admin Login">
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
         {(noticeMessage || sessionNotice) && !apiError ? (
           <StatusBanner

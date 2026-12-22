@@ -146,10 +146,7 @@ export default function SuperAdminCompaniesPage() {
   return (
     <SuperAdminLayout title="Companies">
       <div className={APP_UI.pageContainer}>
-        <div className={APP_UI.pageHeaderBar}>
-          <p className="text-xs text-[#6B7280]">
-            Manage registered company workspaces, primary Admins, and account status.
-          </p>
+        <div className="flex min-h-10 flex-wrap items-center justify-end gap-3">
           <button
             type="button"
             onClick={() => loadCompanies()}

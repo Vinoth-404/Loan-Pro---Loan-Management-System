@@ -584,7 +584,6 @@ export function ManageCollectorModal({
       isOpen={isOpen}
       onClose={onClose}
       title="Manage Loan Collector"
-      subtitle="Assign, change, or remove the active Collector responsible for this loan."
     >
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         {errorMsg ? (
