@@ -24,16 +24,16 @@ export const ACCOUNTS_UI = {
   tableCell: 'truncate px-4 py-3 text-center text-[#4B5563]',
   tableCellStrong: 'truncate px-4 py-3 text-center font-medium text-[#111111]',
   tableCellAmount:
-    'truncate px-4 py-3 text-center font-semibold tabular-nums text-[#111111]',
+    'whitespace-nowrap px-4 py-3 text-center font-semibold tabular-nums text-[#111111]',
   tableCellBadge: 'px-4 py-3 text-center',
   tableCellActions: 'px-4 py-3 text-center',
   stateBox: APP_UI.stateBox,
   modalLabel: APP_UI.modalLabel,
   modalInput: APP_UI.modalInput,
   modalBtnCancel:
-    'inline-flex h-10 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white px-4 text-xs font-medium text-[#111111] transition-colors hover:border-[#111111] disabled:cursor-not-allowed disabled:opacity-50',
+    'inline-flex h-11 sm:h-10 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white px-4 text-xs font-medium text-[#111111] transition-colors hover:border-[#111111] disabled:cursor-not-allowed disabled:opacity-50',
   modalBtnPrimary:
-    'inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[#111111] px-4 text-xs font-medium text-white transition-colors hover:bg-[#262626] disabled:cursor-not-allowed disabled:opacity-50',
+    'inline-flex h-11 sm:h-10 items-center justify-center gap-1.5 rounded-lg bg-[#111111] px-4 text-xs font-medium text-white transition-colors hover:bg-[#262626] disabled:cursor-not-allowed disabled:opacity-50',
   rowBtn: APP_UI.rowBtn,
 }
 

@@ -240,8 +240,72 @@ export default function CustomerPaymentsPage() {
                   No upcoming unpaid installments found.
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[880px] border-collapse text-left">
+                <>
+                  <div className={APP_UI.mobileCardList}>
+                    {upcomingInstallments.map((item) => (
+                      <div key={item.key} className={APP_UI.mobileCardItem}>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <Link
+                              to={`/dashboard/loans/${item.loanId}`}
+                              className="font-mono text-sm font-semibold text-[#111111] hover:underline"
+                            >
+                              {item.loanCode}
+                            </Link>
+                            <p className="mt-0.5 text-xs text-[#6B7280]">
+                              Installment #{item.installmentNumber} · Due{' '}
+                              {formatLoanDate(item.dueDate)}
+                            </p>
+                          </div>
+                          <span
+                            className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${getScheduleStatusBadgeClass(
+                              item.status,
+                            )}`}
+                          >
+                            {item.status}
+                          </span>
+                        </div>
+                        <dl className="grid grid-cols-3 gap-2 text-xs">
+                          <div>
+                            <dt className="text-[11px] text-[#6B7280]">
+                              Amount
+                            </dt>
+                            <dd className="mt-0.5 whitespace-nowrap font-semibold tabular-nums text-[#111111]">
+                              {INR_FORMATTER.format(item.installmentAmount)}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[11px] text-[#6B7280]">Paid</dt>
+                            <dd className="mt-0.5 whitespace-nowrap tabular-nums text-[#4B5563]">
+                              {INR_FORMATTER.format(item.paidAmount)}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[11px] text-[#6B7280]">
+                              Remaining
+                            </dt>
+                            <dd className="mt-0.5 whitespace-nowrap font-semibold tabular-nums text-[#111111]">
+                              {INR_FORMATTER.format(item.remainingAmount)}
+                            </dd>
+                          </div>
+                        </dl>
+                        <div className="flex justify-end border-t border-[#F3F4F6] pt-2.5">
+                          <button
+                            type="button"
+                            disabled
+                            aria-disabled="true"
+                            title="Online payments are unavailable because no payment gateway is configured"
+                            className={APP_UI.rowBtn}
+                          >
+                            Pay Now (Unavailable)
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="w-full min-w-[880px] border-collapse text-left">
                     <thead>
                       <tr className={APP_UI.tableHeadRow}>
                         <th className={APP_UI.tableHeadCell}>Loan ID</th>
@@ -322,6 +386,7 @@ export default function CustomerPaymentsPage() {
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </section>
 
@@ -344,8 +409,51 @@ export default function CustomerPaymentsPage() {
                   No payment receipts recorded yet.
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[760px] border-collapse text-left">
+                <>
+                  <div className={APP_UI.mobileCardList}>
+                    {payments.map((pmt) => (
+                      <div key={pmt.id} className={APP_UI.mobileCardItem}>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="font-mono text-sm font-semibold text-[#111111]">
+                              {pmt.receiptNumber}
+                            </p>
+                            <p className="mt-0.5 font-mono text-xs text-[#6B7280]">
+                              <Link
+                                to={`/dashboard/loans/${pmt.loanId}`}
+                                className="hover:underline"
+                              >
+                                {pmt.loanCode}
+                              </Link>{' '}
+                              · {formatLoanDate(pmt.paymentDate)}
+                            </p>
+                          </div>
+                          <span className="shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums text-[#111111]">
+                            {INR_FORMATTER.format(pmt.totalPaid)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 border-t border-[#F3F4F6] pt-2.5 text-xs">
+                          <span className="text-[#6B7280]">
+                            Method: {pmt.paymentMethodName || '—'}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={loadingReceiptId === pmt.id}
+                            onClick={() => handleOpenReceipt(pmt)}
+                            className={APP_UI.rowBtn}
+                          >
+                            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                            {loadingReceiptId === pmt.id
+                              ? 'Loading...'
+                              : 'View / Print Receipt'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="w-full min-w-[760px] border-collapse text-left">
                     <thead>
                       <tr className={APP_UI.tableHeadRow}>
                         <th className={APP_UI.tableHeadCell}>Payment Date</th>
@@ -404,6 +512,7 @@ export default function CustomerPaymentsPage() {
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </section>
           </>

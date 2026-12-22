@@ -9,19 +9,19 @@ export default function AuthLayout({
   children,
 }) {
   return (
-    <div className="min-h-screen bg-white text-[#111111] flex flex-col justify-between px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
+    <div className="min-h-dvh overflow-x-clip bg-white text-[#111111] flex flex-col justify-between px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
       <div
         className={`mx-auto flex w-full ${maxWidthClass} flex-1 flex-col justify-center`}
       >
         {/* Company Brand Header */}
-        <header className="mb-5 flex flex-col items-center text-center">
+        <header className="mb-4 flex flex-col items-center text-center sm:mb-5">
           <div
-            className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-[#111111] bg-[#111111] text-white"
+            className="mb-2.5 flex h-11 w-11 items-center justify-center rounded-xl border border-[#111111] bg-[#111111] text-white sm:mb-3"
             aria-hidden="true"
           >
             <Landmark className="h-5 w-5 stroke-[1.75]" />
           </div>
-          <p className="text-lg font-semibold tracking-tight text-[#111111]">
+          <p className="text-base font-semibold tracking-tight text-[#111111] sm:text-lg">
             Loan Pro Management
           </p>
           <p className="mt-0.5 text-[11px] font-medium uppercase tracking-widest text-[#6B7280]">
@@ -30,9 +30,9 @@ export default function AuthLayout({
         </header>
 
         {/* Auth Card */}
-        <main className="w-full rounded-xl border border-[#E5E7EB] bg-white p-5 sm:p-7">
-          <div className="mb-5 border-b border-[#E5E7EB] pb-3.5">
-            <h1 className="text-xl font-semibold tracking-tight text-[#111111]">
+        <main className="w-full rounded-xl border border-[#E5E7EB] bg-white p-4 sm:p-7">
+          <div className="mb-4 border-b border-[#E5E7EB] pb-3.5 sm:mb-5">
+            <h1 className="text-lg font-semibold tracking-tight text-[#111111] sm:text-xl">
               {title}
             </h1>
             {subtitle ? (

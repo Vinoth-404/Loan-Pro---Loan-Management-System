@@ -216,7 +216,64 @@ export default function CustomerDashboardPage() {
                 </Link>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className={APP_UI.mobileCardList}>
+                {derived.upcomingInstallments.length === 0 ? (
+                  <AppEmptyState
+                    icon={Wallet}
+                    message="No installments due for active loans."
+                  />
+                ) : (
+                  derived.upcomingInstallments.map((item) => (
+                    <div key={item.key} className={APP_UI.mobileCardItem}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <Link
+                            to={`/dashboard/loans/${item.loanId}`}
+                            className="font-mono text-sm font-semibold text-[#111111] hover:underline"
+                          >
+                            {item.loanCode}
+                          </Link>
+                          <p className="mt-0.5 text-xs text-[#6B7280]">
+                            Installment #{item.installmentNumber} · Due{' '}
+                            {formatLoanDate(item.dueDate)}
+                          </p>
+                        </div>
+                        <span
+                          className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${getScheduleStatusBadgeClass(
+                            item.status,
+                          )}`}
+                        >
+                          {item.status}
+                        </span>
+                      </div>
+                      <dl className="grid grid-cols-3 gap-2 text-xs">
+                        <div>
+                          <dt className="text-[11px] text-[#6B7280]">Amount</dt>
+                          <dd className="mt-0.5 whitespace-nowrap font-semibold tabular-nums text-[#111111]">
+                            {INR_FORMATTER.format(item.installmentAmount)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] text-[#6B7280]">Paid</dt>
+                          <dd className="mt-0.5 whitespace-nowrap tabular-nums text-[#4B5563]">
+                            {INR_FORMATTER.format(item.paidAmount)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] text-[#6B7280]">
+                            Remaining
+                          </dt>
+                          <dd className="mt-0.5 whitespace-nowrap font-semibold tabular-nums text-[#111111]">
+                            {INR_FORMATTER.format(item.remainingAmount)}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto md:block">
                 <table className="w-full min-w-[780px] border-collapse text-left">
                   <thead>
                     <tr className={APP_UI.tableHeadRow}>

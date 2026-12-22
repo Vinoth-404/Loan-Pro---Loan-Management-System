@@ -64,7 +64,7 @@ export function AppErrorState({ message, onRetry }) {
         <button
           type="button"
           onClick={onRetry}
-          className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#111111] px-3 text-xs font-medium text-white hover:bg-[#262626]"
+          className="mt-3 inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#111111] px-4 text-xs font-medium text-white hover:bg-[#262626] sm:h-9 sm:px-3"
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
           Retry

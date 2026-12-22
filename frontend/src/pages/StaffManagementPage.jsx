@@ -330,7 +330,7 @@ export default function StaffManagementPage() {
 
         {/* Search & Filters */}
         <div className={APP_UI.filterBar}>
-          <div className="relative w-full min-w-[200px] sm:flex-1">
+          <div className="relative w-full sm:min-w-[200px] sm:flex-1">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
               aria-hidden="true"
@@ -415,7 +415,86 @@ export default function StaffManagementPage() {
 
         {/* Staff Table */}
         <section className={APP_UI.sectionCard}>
-          <div className="overflow-x-auto">
+          <div className={APP_UI.mobileCardList}>
+            {isLoading ? (
+              <AppLoadingState message="Loading staff records..." />
+            ) : errorMessage && staffRows.length === 0 ? (
+              <AppErrorState
+                message={errorMessage}
+                onRetry={() => {
+                  setIsLoading(true)
+                  loadStaff()
+                }}
+              />
+            ) : staffRows.length === 0 ? (
+              <AppEmptyState icon={UserCog} message="No staff members found" />
+            ) : (
+              staffRows.map((staff) => {
+                const isActive = staff.status === 'Active'
+                return (
+                  <div key={staff.id} className={APP_UI.mobileCardItem}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words text-sm font-semibold text-[#111111]">
+                          {staff.fullName}
+                        </p>
+                        <p className="mt-0.5 font-mono text-[11px] font-medium text-[#6B7280]">
+                          {staff.staffCode} · {staff.mobileNumber}
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                          isActive
+                            ? 'bg-[#111111] text-white'
+                            : 'border border-[#E5E7EB] bg-[#F3F4F6] text-[#4B5563]'
+                        }`}
+                      >
+                        {staff.status}
+                      </span>
+                    </div>
+
+                    <dl className="grid grid-cols-1 gap-2 text-xs min-[420px]:grid-cols-2">
+                      <div>
+                        <dt className="text-[11px] text-[#6B7280]">Role</dt>
+                        <dd className="mt-0.5 font-medium text-[#111111]">
+                          {staff.role}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[11px] text-[#6B7280]">Email</dt>
+                        <dd className="mt-0.5 break-all text-[#111111]">
+                          {staff.email || '—'}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#F3F4F6] pt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => openViewModal(staff)}
+                        className={APP_UI.rowBtn}
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        View
+                      </button>
+                      {permissions.canEdit && !staff.isPermanentAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(staff)}
+                          className={APP_UI.rowBtn}
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          Edit
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[910px] table-fixed border-collapse text-center">
               <colgroup>
                 {Array.from({ length: TABLE_COLUMN_COUNT }, (_, idx) => (

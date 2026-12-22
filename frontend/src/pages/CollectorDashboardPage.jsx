@@ -257,8 +257,62 @@ export default function CollectorDashboardPage() {
                   message="No due-today or overdue installments in your queue."
                 />
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[820px] border-collapse text-left">
+                <>
+                  <div className={APP_UI.mobileCardList}>
+                    {dashboard.dueAndOverdueQueue.slice(0, 10).map((item) => (
+                      <div key={item.scheduleId} className={APP_UI.mobileCardItem}>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="break-words text-sm font-semibold text-[#111111]">
+                              {item.customerName}
+                            </p>
+                            <p className="mt-0.5 font-mono text-[11px] text-[#6B7280]">
+                              {item.customerMobile || '—'} ·{' '}
+                              <Link
+                                to={`/dashboard/loans/${item.loanId}`}
+                                className="font-medium text-[#111111] underline"
+                              >
+                                {item.loanCode}
+                              </Link>{' '}
+                              · #{item.installmentNumber}
+                            </p>
+                          </div>
+                          <span
+                            className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${getScheduleStatusBadgeClass(
+                              item.status,
+                            )}`}
+                          >
+                            {item.status}
+                          </span>
+                        </div>
+                        <dl className="grid grid-cols-2 gap-2 text-xs">
+                          <div>
+                            <dt className="text-[11px] text-[#6B7280]">Due Date</dt>
+                            <dd className="mt-0.5 text-[#111111]">
+                              {formatLoanDate(item.dueDate)}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[11px] text-[#6B7280]">Balance</dt>
+                            <dd className="mt-0.5 whitespace-nowrap font-semibold tabular-nums text-[#111111]">
+                              {INR_FORMATTER.format(item.balanceAmount)}
+                            </dd>
+                          </div>
+                        </dl>
+                        <div className="flex justify-end border-t border-[#F3F4F6] pt-2.5">
+                          <Link
+                            to="/dashboard/collections"
+                            className={APP_UI.rowBtn}
+                          >
+                            Collect
+                          </Link>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="w-full min-w-[820px] border-collapse text-left">
                     <thead>
                       <tr className={APP_UI.tableHeadRow}>
                         <th className={APP_UI.tableHeadCell}>Customer Name</th>
@@ -323,6 +377,7 @@ export default function CollectorDashboardPage() {
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </section>
 
@@ -353,8 +408,53 @@ export default function CollectorDashboardPage() {
                   message="No collection receipts recorded yet."
                 />
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[760px] border-collapse text-left">
+                <>
+                  <div className={APP_UI.mobileCardList}>
+                    {dashboard.recentReceipts.map((pmt) => (
+                      <div key={pmt.id} className={APP_UI.mobileCardItem}>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="break-words text-sm font-semibold text-[#111111]">
+                              {pmt.customerName || '—'}
+                            </p>
+                            <p className="mt-0.5 font-mono text-[11px] text-[#6B7280]">
+                              {pmt.receiptNumber} · {pmt.loanCode}
+                            </p>
+                          </div>
+                          <span className="shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums text-[#111111]">
+                            {INR_FORMATTER.format(pmt.totalPaid)}
+                          </span>
+                        </div>
+                        <dl className="grid grid-cols-2 gap-2 text-xs">
+                          <div>
+                            <dt className="text-[11px] text-[#6B7280]">Date</dt>
+                            <dd className="mt-0.5 text-[#111111]">
+                              {formatLoanDate(pmt.paymentDate)}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[11px] text-[#6B7280]">Method</dt>
+                            <dd className="mt-0.5 text-[#111111]">
+                              {pmt.paymentMethodName || '—'}
+                            </dd>
+                          </div>
+                        </dl>
+                        <div className="flex justify-end border-t border-[#F3F4F6] pt-2.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenReceipt(pmt)}
+                            className={APP_UI.rowBtn}
+                          >
+                            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                            View Receipt
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="w-full min-w-[760px] border-collapse text-left">
                     <thead>
                       <tr className={APP_UI.tableHeadRow}>
                         <th className={APP_UI.tableHeadCell}>Payment Date</th>
@@ -407,6 +507,7 @@ export default function CollectorDashboardPage() {
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </section>
           </>

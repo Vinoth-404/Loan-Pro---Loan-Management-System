@@ -31,7 +31,7 @@ function OverviewCard({ label, value, icon: Icon, isLoading }) {
           <p className="text-xs font-medium uppercase tracking-wider text-[#6B7280]">
             {label}
           </p>
-          <p className="mt-3 text-2xl font-semibold tracking-tight tabular-nums text-[#111111]">
+          <p className="mt-2.5 break-words text-xl font-semibold tracking-tight tabular-nums text-[#111111] sm:mt-3 sm:text-2xl">
             {isLoading ? '—' : value}
           </p>
         </div>
@@ -278,7 +278,41 @@ export default function AdminDashboardPage() {
             </h2>
           </div>
 
-          <div className="w-full overflow-x-auto">
+          <div className="md:hidden">
+            {isLoading && !dashboardData ? (
+              <AppLoadingState message="Loading recent activity..." />
+            ) : recentActivity.length === 0 ? (
+              <AppEmptyState icon={Clock} message="No recent activity" />
+            ) : (
+              <div className="divide-y divide-[#E5E7EB]">
+                {recentActivity.map((item) => (
+                  <div key={item.id} className="flex flex-col gap-2 p-4 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-semibold text-[#111111]">
+                        {item.activity}
+                      </span>
+                      <span className="inline-flex shrink-0 items-center rounded-md border border-[#E5E7EB] bg-[#FAFAFA] px-2 py-0.5 text-[11px] font-medium text-[#111111]">
+                        {item.role}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[#4B5563]">
+                      <span>
+                        {item.actorName}{' '}
+                        <span className="text-[#6B7280]">
+                          (@{item.actorUsername})
+                        </span>
+                      </span>
+                      <span className="tabular-nums text-[#6B7280]">
+                        {formatDateTime(item.timestamp)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="hidden w-full overflow-x-auto md:block">
             <table className="w-full min-w-[680px] table-fixed border-collapse text-left">
               <colgroup>
                 <col className="w-[24%]" />

@@ -109,7 +109,7 @@ export default function SuperAdminDashboardPage() {
                     aria-hidden="true"
                   />
                 </div>
-                <p className="mt-3 text-2xl font-semibold tabular-nums text-[#111111]">
+                <p className="mt-2.5 text-xl font-semibold tabular-nums text-[#111111] sm:mt-3 sm:text-2xl">
                   {summary.totalCompanies ?? 0}
                 </p>
               </article>
@@ -124,7 +124,7 @@ export default function SuperAdminDashboardPage() {
                     aria-hidden="true"
                   />
                 </div>
-                <p className="mt-3 text-2xl font-semibold tabular-nums text-[#111111]">
+                <p className="mt-2.5 text-xl font-semibold tabular-nums text-[#111111] sm:mt-3 sm:text-2xl">
                   {summary.activeCompanies ?? 0}
                 </p>
               </article>
@@ -139,7 +139,7 @@ export default function SuperAdminDashboardPage() {
                     aria-hidden="true"
                   />
                 </div>
-                <p className="mt-3 text-2xl font-semibold tabular-nums text-[#111111]">
+                <p className="mt-2.5 text-xl font-semibold tabular-nums text-[#111111] sm:mt-3 sm:text-2xl">
                   {summary.suspendedCompanies ?? 0}
                 </p>
               </article>
@@ -155,7 +155,7 @@ export default function SuperAdminDashboardPage() {
                   />
                 </div>
                 <div>
-                  <p className="mt-3 text-2xl font-semibold tabular-nums text-[#111111]">
+                  <p className="mt-2.5 text-xl font-semibold tabular-nums text-[#111111] sm:mt-3 sm:text-2xl">
                     {summary.newRegistrations ?? 0}
                   </p>
                   <p className="mt-1 text-[11px] text-[#6B7280]">{periodHint}</p>
@@ -183,44 +183,82 @@ export default function SuperAdminDashboardPage() {
                   message="No registered companies found."
                 />
               ) : (
-                <div className="overflow-x-auto">
-                  <table className={APP_UI.table}>
-                    <thead>
-                      <tr className={APP_UI.tableHeadRow}>
-                        <th className={APP_UI.tableHeadCell}>Company Name</th>
-                        <th className={APP_UI.tableHeadCell}>
-                          Registered Admin
-                        </th>
-                        <th className={APP_UI.tableHeadCell}>Mobile</th>
-                        <th className={APP_UI.tableHeadCell}>Registered On</th>
-                        <th className={APP_UI.tableHeadCell}>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className={APP_UI.tableBody}>
-                      {recentCompanies.map((company) => (
-                        <tr key={company.id} className={APP_UI.tableBodyRow}>
-                          <td className={APP_UI.tableCellStrong}>
-                            {company.companyName}
-                          </td>
-                          <td className={APP_UI.tableCell}>
-                            {company.primaryAdmin?.fullName || '-'}
-                          </td>
-                          <td className={APP_UI.tableCell}>
-                            {company.primaryAdmin?.mobileNumber ||
-                              company.mobileNumber ||
-                              '-'}
-                          </td>
-                          <td className={APP_UI.tableCell}>
-                            {formatDate(company.createdAt)}
-                          </td>
-                          <td className="px-4 py-3">
-                            <CompanyStatusBadge status={company.status} />
-                          </td>
+                <>
+                  <div className={APP_UI.mobileCardList}>
+                    {recentCompanies.map((company) => (
+                      <div key={company.id} className={APP_UI.mobileCardItem}>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="break-words text-sm font-semibold text-[#111111]">
+                              {company.companyName}
+                            </p>
+                            <p className="mt-0.5 text-xs text-[#6B7280]">
+                              {company.primaryAdmin?.fullName || '-'}
+                            </p>
+                          </div>
+                          <CompanyStatusBadge status={company.status} />
+                        </div>
+                        <dl className="grid grid-cols-1 gap-2 text-xs min-[420px]:grid-cols-2">
+                          <div>
+                            <dt className="text-[11px] text-[#6B7280]">Mobile</dt>
+                            <dd className="mt-0.5 font-mono text-[#111111]">
+                              {company.primaryAdmin?.mobileNumber ||
+                                company.mobileNumber ||
+                                '-'}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[11px] text-[#6B7280]">
+                              Registered On
+                            </dt>
+                            <dd className="mt-0.5 text-[#111111]">
+                              {formatDate(company.createdAt)}
+                            </dd>
+                          </div>
+                        </dl>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className={APP_UI.table}>
+                      <thead>
+                        <tr className={APP_UI.tableHeadRow}>
+                          <th className={APP_UI.tableHeadCell}>Company Name</th>
+                          <th className={APP_UI.tableHeadCell}>
+                            Registered Admin
+                          </th>
+                          <th className={APP_UI.tableHeadCell}>Mobile</th>
+                          <th className={APP_UI.tableHeadCell}>Registered On</th>
+                          <th className={APP_UI.tableHeadCell}>Status</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className={APP_UI.tableBody}>
+                        {recentCompanies.map((company) => (
+                          <tr key={company.id} className={APP_UI.tableBodyRow}>
+                            <td className={APP_UI.tableCellStrong}>
+                              {company.companyName}
+                            </td>
+                            <td className={APP_UI.tableCell}>
+                              {company.primaryAdmin?.fullName || '-'}
+                            </td>
+                            <td className={APP_UI.tableCell}>
+                              {company.primaryAdmin?.mobileNumber ||
+                                company.mobileNumber ||
+                                '-'}
+                            </td>
+                            <td className={APP_UI.tableCell}>
+                              {formatDate(company.createdAt)}
+                            </td>
+                            <td className="px-4 py-3">
+                              <CompanyStatusBadge status={company.status} />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </section>
           </>

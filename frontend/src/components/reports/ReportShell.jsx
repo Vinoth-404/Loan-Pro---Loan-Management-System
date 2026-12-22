@@ -53,10 +53,10 @@ export function ReportPageShell({
       <div className={APP_UI.pageContainer}>
         {/* Navigation & Export Toolbar */}
         <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 print:hidden">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <Link
               to={reportsHomePath}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#111111] transition-colors hover:border-[#111111] hover:bg-[#FAFAFA]"
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#111111] transition-colors hover:border-[#111111] hover:bg-[#FAFAFA] sm:h-9"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Back to Reports</span>
@@ -245,7 +245,7 @@ export function ReportMetricGrid({ metrics = [], isLoading = false }) {
           <p className="text-xs font-medium uppercase tracking-wider text-[#6B7280]">
             {metric.label}
           </p>
-          <p className="mt-3 text-2xl font-semibold tracking-tight tabular-nums text-[#111111]">
+          <p className="mt-2.5 break-words text-xl font-semibold tracking-tight tabular-nums text-[#111111] sm:mt-3 sm:text-2xl">
             {isLoading ? '—' : metric.value}
           </p>
         </div>
@@ -278,7 +278,53 @@ export function ReportEqualTable({
         </div>
       ) : null}
 
-      <div className="overflow-x-auto">
+      {/* Mobile stacked cards (hidden in print so Print uses full table) */}
+      <div className="md:hidden print:hidden">
+        {isLoading ? (
+          <AppLoadingState message="Loading report data..." />
+        ) : errorMessage && rows.length === 0 ? (
+          <AppErrorState message={errorMessage} onRetry={onRetry} />
+        ) : rows.length === 0 ? (
+          <AppEmptyState message={emptyMessage} />
+        ) : (
+          <div className="divide-y divide-[#E5E7EB]">
+            {rows.map((row, idx) => (
+              <div
+                key={row.id ?? row.monthKey ?? row.collectorId ?? idx}
+                onClick={onRowClick ? () => onRowClick(row) : undefined}
+                className={`flex flex-col gap-2 p-4 text-xs ${
+                  onRowClick ? 'cursor-pointer hover:bg-[#FAFAFA]' : ''
+                }`}
+              >
+                <dl className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
+                  {columns.map((col, colIdx) => (
+                    <div
+                      key={col.key}
+                      className={colIdx === 0 ? 'min-[420px]:col-span-2' : ''}
+                    >
+                      <dt className="text-[11px] font-medium text-[#6B7280]">
+                        {col.label}
+                      </dt>
+                      <dd
+                        className={`mt-0.5 break-words ${
+                          colIdx === 0
+                            ? 'text-sm font-semibold text-[#111111]'
+                            : 'font-medium tabular-nums text-[#111111]'
+                        }`}
+                      >
+                        {col.render ? col.render(row) : (row[col.key] ?? '—')}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Tablet, Desktop & Print table */}
+      <div className="hidden overflow-x-auto md:block print:block">
         <table
           className={`w-full ${minWidthClass} table-fixed border-collapse text-center`}
         >

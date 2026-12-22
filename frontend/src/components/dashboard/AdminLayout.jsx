@@ -12,6 +12,8 @@ import {
   Loader2,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   UserCheck,
   UserCog,
@@ -104,7 +106,14 @@ const ACCOUNTS_SUBNAV_PATHS = [
   { label: 'Profit & Loss', slug: 'profit-loss' },
 ]
 
-function SidebarNav({ onNavigate, companyName, user }) {
+function SidebarNav({
+  onNavigate,
+  companyName,
+  user,
+  onLogout = null,
+  isLoggingOut = false,
+  showMobileFooter = false,
+}) {
   const { pathname } = useLocation()
   const userRole = user?.role
   const isCollector = userRole === 'Collector'
@@ -174,7 +183,7 @@ function SidebarNav({ onNavigate, companyName, user }) {
                   const active =
                     isActive ||
                     (activePrefix ? pathname.startsWith(activePrefix) : false)
-                  return `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
+                  return `flex min-h-[44px] lg:min-h-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
                     active
                       ? 'bg-[#111111] text-white'
                       : 'text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111111]'
@@ -194,7 +203,7 @@ function SidebarNav({ onNavigate, companyName, user }) {
                           to={subPath}
                           onClick={onNavigate}
                           className={({ isActive }) =>
-                            `block rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                            `flex min-h-[40px] lg:min-h-0 items-center rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
                               isActive
                                 ? 'bg-[#F3F4F6] text-[#111111]'
                                 : 'text-[#6B7280] hover:bg-[#FAFAFA] hover:text-[#111111]'
@@ -212,12 +221,44 @@ function SidebarNav({ onNavigate, companyName, user }) {
           ))}
         </ul>
       </nav>
+
+      {showMobileFooter && onLogout ? (
+        <div className="border-t border-[#E5E7EB] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+          {user ? (
+            <div className="mb-2.5 flex items-center justify-between gap-2 rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] px-3 py-2">
+              <span className="min-w-0 truncate text-xs font-semibold text-[#111111]">
+                {user.fullName}
+              </span>
+              <span className="shrink-0 rounded bg-[#111111] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white">
+                {user.role}
+              </span>
+            </div>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => {
+              onNavigate?.()
+              onLogout()
+            }}
+            disabled={isLoggingOut}
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-[#111111] bg-white px-3 text-xs font-medium text-[#111111] transition-colors hover:bg-[#F3F4F6] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isLoggingOut ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>{isLoggingOut ? 'Signing out...' : 'Logout'}</span>
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 }
 
 function AdminShellFrame({ title, companyName, children }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [tabletSidebarCollapsed, setTabletSidebarCollapsed] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const { user, signOut } = useAuth()
   const { preferences } = useSettings()
@@ -227,13 +268,18 @@ function AdminShellFrame({ title, companyName, children }) {
 
   useEffect(() => {
     if (!mobileMenuOpen) return undefined
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
         setMobileMenuOpen(false)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', handleKeyDown)
+    }
   }, [mobileMenuOpen])
 
   const handleLogout = async () => {
@@ -248,32 +294,41 @@ function AdminShellFrame({ title, companyName, children }) {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-[#111111] lg:flex">
-      {/* Desktop Sidebar */}
-      <aside className="hidden print:hidden lg:block lg:w-64 lg:shrink-0 lg:border-r lg:border-[#E5E7EB] lg:bg-white">
-        <div className="sticky top-0 h-screen">
+    <div className="min-h-dvh overflow-x-clip bg-[#FAFAFA] text-[#111111] lg:flex">
+      {/* Desktop / Tablet-Landscape Sidebar */}
+      <aside
+        className={`hidden print:hidden ${
+          tabletSidebarCollapsed ? 'xl:block' : 'lg:block'
+        } lg:w-64 lg:shrink-0 lg:border-r lg:border-[#E5E7EB] lg:bg-white`}
+      >
+        <div className="sticky top-0 h-dvh">
           <SidebarNav companyName={resolvedCompanyName} user={user} />
         </div>
       </aside>
 
-      {/* Mobile Sidebar Drawer */}
+      {/* Mobile & Tablet Drawer */}
       {mobileMenuOpen ? (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
+        <div
+          className="fixed inset-0 z-40 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
           <div
-            className="fixed inset-0 bg-black/30"
+            className="fixed inset-0 bg-black/40"
             aria-hidden="true"
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside
             id="mobile-admin-sidebar"
             aria-label="Mobile navigation"
-            className="relative z-50 flex w-64 max-w-[80vw] flex-col border-r border-[#E5E7EB] bg-white"
+            className="relative z-50 flex w-[min(85vw,300px)] flex-col border-r border-[#E5E7EB] bg-white shadow-xl"
           >
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
               aria-label="Close navigation menu"
-              className="absolute right-3 top-4 flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111111] hover:bg-[#F3F4F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
+              className="absolute right-3 top-2.5 flex h-11 w-11 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111111] hover:bg-[#F3F4F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111]"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -281,6 +336,9 @@ function AdminShellFrame({ title, companyName, children }) {
               companyName={resolvedCompanyName}
               user={user}
               onNavigate={() => setMobileMenuOpen(false)}
+              onLogout={handleLogout}
+              isLoggingOut={isLoggingOut}
+              showMobileFooter
             />
           </aside>
         </div>
@@ -289,25 +347,41 @@ function AdminShellFrame({ title, companyName, children }) {
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Header */}
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-[#E5E7EB] bg-white px-4 print:hidden sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 border-b border-[#E5E7EB] bg-white px-3 pt-[env(safe-area-inset-top)] print:hidden sm:gap-4 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
               aria-expanded={mobileMenuOpen}
               aria-controls="mobile-admin-sidebar"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111111] hover:bg-[#F3F4F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] lg:hidden"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111111] hover:bg-[#F3F4F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] lg:hidden"
             >
-              <Menu className="h-4 w-4" aria-hidden="true" />
+              <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
 
-            <h1 className="truncate text-lg font-semibold tracking-tight text-[#111111]">
+            <button
+              type="button"
+              onClick={() => setTabletSidebarCollapsed((prev) => !prev)}
+              aria-label={
+                tabletSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
+              }
+              aria-pressed={tabletSidebarCollapsed}
+              className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111111] hover:bg-[#F3F4F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] lg:inline-flex xl:hidden"
+            >
+              {tabletSidebarCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+
+            <h1 className="truncate text-base font-semibold tracking-tight text-[#111111] sm:text-lg">
               {title}
             </h1>
           </div>
 
-          <div className="flex shrink-0 items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             {user ? (
               <div className="hidden items-center gap-2 rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] px-3 py-1.5 sm:flex">
                 <span className="max-w-[140px] truncate text-xs font-semibold text-[#111111]">
@@ -323,20 +397,22 @@ function AdminShellFrame({ title, companyName, children }) {
               type="button"
               onClick={handleLogout}
               disabled={isLoggingOut}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[#111111] bg-white px-3 text-xs font-medium text-[#111111] transition-colors hover:bg-[#F3F4F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] disabled:cursor-not-allowed disabled:border-[#E5E7EB] disabled:text-[#9CA3AF]"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-[#111111] bg-white px-2.5 text-xs font-medium text-[#111111] transition-colors hover:bg-[#F3F4F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] disabled:cursor-not-allowed disabled:border-[#E5E7EB] disabled:text-[#9CA3AF] sm:h-9 sm:px-3"
             >
               {isLoggingOut ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               ) : (
                 <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              <span>{isLoggingOut ? 'Signing out...' : 'Logout'}</span>
+              <span className="hidden min-[380px]:inline">
+                {isLoggingOut ? 'Signing out...' : 'Logout'}
+              </span>
             </button>
           </div>
         </header>
 
         {/* Main Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="min-w-0 flex-1 p-3 sm:p-6 lg:p-8">{children}</main>
       </div>
     </div>
   )

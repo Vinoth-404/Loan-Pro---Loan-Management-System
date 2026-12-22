@@ -624,10 +624,10 @@ export default function LoanFormModal({
         e.preventDefault()
         onClose()
       }}
-      className="m-auto w-[min(960px,calc(100vw-2rem))] max-h-[92vh] overflow-y-auto rounded-xl border border-[#E5E7EB] bg-white p-0 text-[#111111] shadow-xl backdrop:bg-black/40"
+      className="m-auto max-h-[92dvh] w-[calc(100vw-1rem)] max-w-[960px] overflow-y-auto overscroll-contain rounded-xl border border-[#E5E7EB] bg-white p-0 text-[#111111] shadow-xl backdrop:bg-black/40 sm:max-h-[92vh] sm:w-[min(960px,calc(100vw-2rem))]"
     >
-      <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#E5E7EB] bg-white px-6 py-4">
-        <h2 id={titleId} className="text-base font-semibold text-[#111111]">
+      <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-[#E5E7EB] bg-white px-4 py-3 sm:px-6 sm:py-4">
+        <h2 id={titleId} className="truncate text-sm font-semibold text-[#111111] sm:text-base">
           {isEdit
             ? `Edit Draft Loan (${existingLoan?.loan?.loanCode})`
             : 'Create New Loan'}
@@ -636,7 +636,7 @@ export default function LoanFormModal({
           type="button"
           onClick={onClose}
           aria-label="Close modal"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#4B5563] hover:border-[#111111] hover:text-[#111111]"
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#4B5563] hover:border-[#111111] hover:text-[#111111] sm:h-8 sm:w-8"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -648,7 +648,7 @@ export default function LoanFormModal({
           e.preventDefault()
           handleSaveLoan(!isEdit)
         }}
-        className="flex flex-col gap-5 p-6"
+        className="flex flex-col gap-4 p-4 sm:gap-5 sm:p-6"
       >
         {formError ? (
           <StatusBanner

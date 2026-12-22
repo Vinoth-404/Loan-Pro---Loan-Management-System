@@ -7,6 +7,8 @@ import {
   Loader2,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   UserX,
   X,
@@ -77,7 +79,7 @@ function SidebarContent({ onNavigate, onLogout, isLoggingOut }) {
                 onMouseEnter={() => prefetchRouteByPath(to)}
                 onFocus={() => prefetchRouteByPath(to)}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
+                  `flex min-h-[44px] lg:min-h-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111111] ${
                     isActive
                       ? 'bg-[#111111] text-white'
                       : 'text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111111]'
@@ -92,12 +94,15 @@ function SidebarContent({ onNavigate, onLogout, isLoggingOut }) {
         </ul>
       </nav>
 
-      <div className="border-t border-[#E5E7EB] p-3">
+      <div className="border-t border-[#E5E7EB] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
         <button
           type="button"
-          onClick={onLogout}
+          onClick={() => {
+            onNavigate?.()
+            onLogout()
+          }}
           disabled={isLoggingOut}
-          className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-[#4B5563] transition-colors hover:bg-[#F3F4F6] hover:text-[#111111] disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex h-11 w-full items-center gap-3 rounded-lg px-3 text-sm font-medium text-[#4B5563] transition-colors hover:bg-[#F3F4F6] hover:text-[#111111] disabled:cursor-not-allowed disabled:opacity-50 lg:h-auto lg:py-2.5"
         >
           {isLoggingOut ? (
             <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
@@ -115,17 +120,23 @@ function SidebarContent({ onNavigate, onLogout, isLoggingOut }) {
 
 function SuperAdminShellFrame({ title, children }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [tabletSidebarCollapsed, setTabletSidebarCollapsed] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const { superAdmin, signOutSuperAdmin } = useSuperAdminAuth()
   const navigate = useNavigate()
 
   useEffect(() => {
     if (!mobileMenuOpen) return undefined
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
     const handleKey = (e) => {
       if (e.key === 'Escape') setMobileMenuOpen(false)
     }
     window.addEventListener('keydown', handleKey)
-    return () => window.removeEventListener('keydown', handleKey)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', handleKey)
+    }
   }, [mobileMenuOpen])
 
   const handleLogout = async () => {
@@ -140,9 +151,13 @@ function SuperAdminShellFrame({ title, children }) {
   }
 
   return (
-    <div className="flex min-h-screen bg-[#FAFAFA] text-[#111111]">
-      <aside className="hidden w-64 shrink-0 border-r border-[#E5E7EB] bg-white lg:block">
-        <div className="sticky top-0 h-screen">
+    <div className="flex min-h-dvh overflow-x-clip bg-[#FAFAFA] text-[#111111]">
+      <aside
+        className={`hidden ${
+          tabletSidebarCollapsed ? 'xl:block' : 'lg:block'
+        } lg:w-64 lg:shrink-0 lg:border-r lg:border-[#E5E7EB] lg:bg-white`}
+      >
+        <div className="sticky top-0 h-dvh">
           <SidebarContent
             onLogout={handleLogout}
             isLoggingOut={isLoggingOut}
@@ -161,12 +176,12 @@ function SuperAdminShellFrame({ title, children }) {
             className="fixed inset-0 bg-black/40"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative z-10 flex w-64 max-w-[80vw] flex-col border-r border-[#E5E7EB] bg-white">
+          <div className="relative z-10 flex w-[min(85vw,300px)] flex-col border-r border-[#E5E7EB] bg-white shadow-xl">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
               aria-label="Close navigation menu"
-              className="absolute top-4 right-3 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#4B5563] hover:text-[#111111]"
+              className="absolute top-2.5 right-3 inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#4B5563] hover:text-[#111111]"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -180,22 +195,37 @@ function SuperAdminShellFrame({ title, children }) {
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-[#E5E7EB] bg-white px-4 sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-[#E5E7EB] bg-white px-3 pt-[env(safe-area-inset-top)] sm:gap-4 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111111] hover:bg-[#F3F4F6] lg:hidden"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111111] hover:bg-[#F3F4F6] lg:hidden"
             >
-              <Menu className="h-4 w-4" aria-hidden="true" />
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setTabletSidebarCollapsed((prev) => !prev)}
+              aria-label={
+                tabletSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
+              }
+              aria-pressed={tabletSidebarCollapsed}
+              className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111111] hover:bg-[#F3F4F6] lg:inline-flex xl:hidden"
+            >
+              {tabletSidebarCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+              )}
             </button>
             <h1 className="truncate text-base font-semibold text-[#111111] sm:text-lg">
               {title}
             </h1>
           </div>
 
-          <div className="flex shrink-0 items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <div className="hidden text-right sm:block">
               <p className="text-xs font-medium text-[#111111]">
                 {superAdmin?.fullName || 'Platform Super Admin'}
@@ -204,13 +234,13 @@ function SuperAdminShellFrame({ title, children }) {
                 {superAdmin?.username ? `@${superAdmin.username}` : 'Super Admin'}
               </p>
             </div>
-            <span className="inline-flex items-center rounded-md border border-[#111111] bg-[#111111] px-2 py-0.5 text-[11px] font-medium text-white">
+            <span className="inline-flex items-center rounded-md border border-[#111111] bg-[#111111] px-2 py-0.5 text-[10px] font-medium text-white sm:text-[11px]">
               SUPER ADMIN
             </span>
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="min-w-0 flex-1 p-3 sm:p-6 lg:p-8">{children}</main>
       </div>
     </div>
   )

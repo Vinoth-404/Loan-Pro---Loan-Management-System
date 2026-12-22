@@ -447,7 +447,7 @@ export default function CollectionsPage() {
 
         {/* Search & Filters (independent per frequency tab) */}
         <div className={APP_UI.filterBar}>
-          <div className="relative w-full min-w-[200px] sm:flex-1">
+          <div className="relative w-full sm:min-w-[200px] sm:flex-1">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
               aria-hidden="true"
@@ -549,8 +549,133 @@ export default function CollectionsPage() {
 
         {/* Installment Collection Table */}
         <section className={APP_UI.sectionCard}>
-          <div className="overflow-x-auto">
-            <table className={APP_UI.table}>
+          <div className={APP_UI.mobileCardList}>
+            {isLoadingList ? (
+              <AppLoadingState message="Loading collection installments..." />
+            ) : loadError ? (
+              <AppErrorState message={loadError} onRetry={retryLoad} />
+            ) : rows.length === 0 ? (
+              <AppEmptyState
+                icon={Wallet}
+                message="No collection installments found."
+              />
+            ) : (
+              rows.map((row) => (
+                <div key={row.scheduleId} className={APP_UI.mobileCardItem}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-semibold text-[#111111]">
+                        {row.customerName}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11px] text-[#6B7280]">
+                        {row.customerMobile} ·{' '}
+                        <Link
+                          to={`${basePath}/loans/${row.loanId}`}
+                          className="font-medium text-[#111111] underline decoration-[#D1D5DB] underline-offset-2"
+                        >
+                          {row.loanCode}
+                        </Link>{' '}
+                        · #{row.installmentNumber}
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${getScheduleStatusBadgeClass(
+                        row.status,
+                      )}`}
+                    >
+                      {row.status}
+                    </span>
+                  </div>
+
+                  <dl className="grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <dt className="text-[11px] text-[#6B7280]">Due Date</dt>
+                      <dd className="mt-0.5 text-[#111111]">
+                        {formatLoanDate(row.dueDate)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-[#6B7280]">
+                        Installment Amt
+                      </dt>
+                      <dd className="mt-0.5 whitespace-nowrap font-semibold tabular-nums text-[#111111]">
+                        {INR_FORMATTER.format(row.installmentAmount)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-[#6B7280]">Paid Amt</dt>
+                      <dd className="mt-0.5 whitespace-nowrap tabular-nums text-[#111111]">
+                        {INR_FORMATTER.format(row.paidAmount)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-[#6B7280]">
+                        Balance Amt
+                      </dt>
+                      <dd className="mt-0.5 whitespace-nowrap font-semibold tabular-nums text-[#111111]">
+                        {INR_FORMATTER.format(row.balanceAmount)}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {row.status === 'Paid in Advance' && row.actualPaymentDate ? (
+                    <p className="text-[11px] text-[#6B7280]">
+                      Paid in advance on {formatLoanDate(row.actualPaymentDate)}
+                    </p>
+                  ) : null}
+
+                  {(isStaff && row.loanStatus === 'Active' && row.balanceAmount > 0) ||
+                  (isAdmin && row.loanStatus === 'Active') ? (
+                    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#F3F4F6] pt-2.5">
+                      {isStaff &&
+                      row.loanStatus === 'Active' &&
+                      row.balanceAmount > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCollectModal((p) => ({
+                              open: true,
+                              item: row,
+                              seq: p.seq + 1,
+                            }))
+                          }
+                          className={APP_UI.rowBtnPrimary}
+                        >
+                          Collect Payment
+                        </button>
+                      ) : null}
+                      {isAdmin && row.loanStatus === 'Active' ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAssignModal((p) => ({
+                              open: true,
+                              item: row,
+                              seq: p.seq + 1,
+                            }))
+                          }
+                          className={APP_UI.rowBtn}
+                        >
+                          <UserCheck
+                            className="h-3.5 w-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {row.assignedCollectorId
+                              ? row.assignedCollectorName
+                              : 'Assign'}
+                          </span>
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[1040px] table-fixed border-collapse text-left">
               <thead>
                 <tr className={APP_UI.tableHeadRow}>
                   <th className={APP_UI.tableHeadCell}>Customer Name</th>
@@ -723,7 +848,7 @@ export default function CollectionsPage() {
                       page: Math.max(1, currentFilters.page - 1),
                     })
                   }
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 font-medium text-[#111111] hover:border-[#111111] disabled:opacity-40"
+                  className={APP_UI.rowBtn}
                 >
                   <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
                   Previous
@@ -742,7 +867,7 @@ export default function CollectionsPage() {
                       ),
                     })
                   }
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 font-medium text-[#111111] hover:border-[#111111] disabled:opacity-40"
+                  className={APP_UI.rowBtn}
                 >
                   Next
                   <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -786,8 +911,84 @@ export default function CollectionsPage() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className={APP_UI.table}>
+          <div className={APP_UI.mobileCardList}>
+            {isLoadingHistory ? (
+              <AppLoadingState message="Loading payment history..." />
+            ) : historyError ? (
+              <AppErrorState message={historyError} onRetry={retryLoad} />
+            ) : historyRows.length === 0 ? (
+              <AppEmptyState
+                icon={FileText}
+                message="No payment records found."
+              />
+            ) : (
+              historyRows.map((item) => (
+                <div key={item.id} className={APP_UI.mobileCardItem}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-semibold text-[#111111]">
+                        {item.customerName}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11px] font-medium text-[#6B7280]">
+                        {item.receiptNumber} ·{' '}
+                        <Link
+                          to={`${basePath}/loans/${item.loanId}`}
+                          className="text-[#111111] underline decoration-[#D1D5DB] underline-offset-2"
+                        >
+                          {item.loanCode}
+                        </Link>
+                      </p>
+                    </div>
+                    <span className="shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums text-[#111111]">
+                      {INR_FORMATTER.format(item.paymentAmount)}
+                    </span>
+                  </div>
+
+                  <dl className="grid grid-cols-1 gap-2 text-xs min-[420px]:grid-cols-3">
+                    <div>
+                      <dt className="text-[11px] text-[#6B7280]">
+                        Payment Date
+                      </dt>
+                      <dd className="mt-0.5 text-[#111111]">
+                        {formatLoanDate(item.paymentDate)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-[#6B7280]">Method</dt>
+                      <dd className="mt-0.5 text-[#111111]">
+                        {item.paymentMethod}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-[#6B7280]">
+                        Recorded By
+                      </dt>
+                      <dd className="mt-0.5 text-[#111111]">
+                        {item.recordedByName}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="flex justify-end border-t border-[#F3F4F6] pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleViewReceipt(item)}
+                      className={APP_UI.rowBtn}
+                    >
+                      <FileText
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      View Receipt
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[880px] table-fixed border-collapse text-left">
               <thead>
                 <tr className={APP_UI.tableHeadRow}>
                   <th className={APP_UI.tableHeadCell}>Receipt Number</th>

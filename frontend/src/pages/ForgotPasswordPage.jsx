@@ -152,7 +152,7 @@ export default function ForgotPasswordPage() {
     <AuthLayout title="Forgot password" subtitle={stageSubtitle}>
       {/* 2-Stage Stepper */}
       <nav aria-label="Password reset progress" className="mb-5">
-        <ol className="grid grid-cols-2 gap-2">
+        <ol className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
           {STAGES.map(({ step, label }) => {
             const isActive = stage === step
             const isDone = stage > step

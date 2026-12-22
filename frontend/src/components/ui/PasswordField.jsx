@@ -58,7 +58,7 @@ export default function PasswordField({
           aria-describedby={describedBy}
           className={`w-full rounded-lg border bg-white text-[#111111] placeholder:text-[#9CA3AF] transition-colors focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[#111111] disabled:cursor-not-allowed disabled:bg-[#F9FAFB] disabled:text-[#9CA3AF] ${
             compact
-              ? 'h-10 pl-3 pr-10 text-sm'
+              ? 'h-11 sm:h-10 pl-3 pr-11 sm:pr-10 text-base sm:text-sm'
               : 'h-11 py-2 pl-3.5 pr-11 text-base sm:text-sm'
           } ${
             error

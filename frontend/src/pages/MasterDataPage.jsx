@@ -361,7 +361,7 @@ export default function MasterDataPage() {
 
             {/* Search & Filter Toolbar */}
             <div className={APP_UI.filterBar}>
-              <div className="relative w-full min-w-[200px] sm:flex-1">
+              <div className="relative w-full sm:min-w-[200px] sm:flex-1">
                 <Search
                   className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
                   aria-hidden="true"
@@ -427,7 +427,131 @@ export default function MasterDataPage() {
 
             {/* Table Card */}
             <section className={APP_UI.sectionCard}>
-              <div className="overflow-x-auto">
+              <div className={APP_UI.mobileCardList}>
+                {isLoading ? (
+                  <AppLoadingState
+                    message={`Loading ${activeCategory.label.toLowerCase()}...`}
+                  />
+                ) : records.length === 0 ? (
+                  <AppEmptyState
+                    icon={Database}
+                    message={`No ${activeCategory.label.toLowerCase()} found`}
+                    action={
+                      !debouncedSearch && statusFilter === 'all' ? (
+                        <button
+                          type="button"
+                          onClick={openAddModal}
+                          className={`mt-4 ${APP_UI.btnOutlineDark}`}
+                        >
+                          <Plus className="h-4 w-4" aria-hidden="true" />
+                          Add {activeCategory.singularLabel}
+                        </button>
+                      ) : null
+                    }
+                  />
+                ) : (
+                  records.map((item) => {
+                    const isToggling = togglingId === item.id
+                    return (
+                      <div key={item.id} className={APP_UI.mobileCardItem}>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="break-words text-sm font-semibold text-[#111111]">
+                              {item.name}
+                            </p>
+                            <p className="mt-0.5 font-mono text-[11px] text-[#6B7280]">
+                              {item.code}
+                            </p>
+                          </div>
+                          <span
+                            className={`inline-flex shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                              item.isActive
+                                ? 'border-[#111111] bg-[#111111] text-white'
+                                : 'border-[#E5E7EB] bg-[#F3F4F6] text-[#6B7280]'
+                            }`}
+                          >
+                            {item.isActive ? 'Active' : 'Inactive'}
+                          </span>
+                        </div>
+
+                        <dl className="grid grid-cols-1 gap-2 text-xs min-[420px]:grid-cols-2">
+                          {showCategoryExtraCol ? (
+                            <div>
+                              <dt className="text-[11px] text-[#6B7280]">
+                                {activeCategoryKey === 'loan-types'
+                                  ? 'Default Terms'
+                                  : activeCategoryKey ===
+                                      'repayment-frequencies'
+                                    ? 'Interval'
+                                    : 'KYC Rule'}
+                              </dt>
+                              <dd className="mt-0.5 text-[#111111]">
+                                {activeCategoryKey === 'loan-types'
+                                  ? `${item.defaultInterestTypeName || 'No default interest'} · ${item.defaultRepaymentFrequencyName || 'No default frequency'}`
+                                  : activeCategoryKey ===
+                                      'repayment-frequencies'
+                                    ? item.intervalDays
+                                      ? `${item.intervalDays} ${item.intervalDays === 1 ? 'day' : 'days'}`
+                                      : '—'
+                                    : item.isMandatory
+                                      ? 'Mandatory'
+                                      : 'Optional'}
+                              </dd>
+                            </div>
+                          ) : null}
+                          <div>
+                            <dt className="text-[11px] text-[#6B7280]">
+                              Updated
+                            </dt>
+                            <dd className="mt-0.5 text-[#111111]">
+                              {formatTimestamp(item.updatedAt)}
+                              {item.updatedBy?.username
+                                ? ` (@${item.updatedBy.username})`
+                                : ''}
+                            </dd>
+                          </div>
+                        </dl>
+
+                        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#F3F4F6] pt-2.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item)}
+                            disabled={isToggling}
+                            className={APP_UI.rowBtn}
+                          >
+                            <Pencil
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStatus(item)}
+                            disabled={isToggling}
+                            className={APP_UI.rowBtn}
+                          >
+                            {isToggling ? (
+                              <Loader2
+                                className="h-3.5 w-3.5 animate-spin"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Power
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                            )}
+                            {item.isActive ? 'Deactivate' : 'Activate'}
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto md:block">
                 <table className={APP_UI.table}>
                   <thead>
                     <tr className={APP_UI.tableHeadRow}>
@@ -616,7 +740,7 @@ export default function MasterDataPage() {
                   type="button"
                   disabled={pagination.page <= 1 || isLoading}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 font-medium text-[#111111] hover:border-[#111111] disabled:cursor-not-allowed disabled:text-[#9CA3AF]"
+                  className={APP_UI.rowBtn}
                 >
                   <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
                   Previous
@@ -628,7 +752,7 @@ export default function MasterDataPage() {
                   type="button"
                   disabled={pagination.page >= pagination.totalPages || isLoading}
                   onClick={() => setPage((p) => p + 1)}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 font-medium text-[#111111] hover:border-[#111111] disabled:cursor-not-allowed disabled:text-[#9CA3AF]"
+                  className={APP_UI.rowBtn}
                 >
                   Next
                   <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />

@@ -197,7 +197,7 @@ function StaffLoansPage() {
 
         {/* Search & Filters */}
         <div className={APP_UI.filterBar}>
-          <div className="relative w-full min-w-[200px] sm:flex-1">
+          <div className="relative w-full sm:min-w-[200px] sm:flex-1">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
               aria-hidden="true"
@@ -294,7 +294,82 @@ function StaffLoansPage() {
 
         {/* Loan Records Table */}
         <section className={APP_UI.sectionCard}>
-          <div className="w-full overflow-x-auto">
+          <div className={APP_UI.mobileCardList}>
+            {isLoading ? (
+              <AppLoadingState message="Loading loans..." />
+            ) : loans.length === 0 ? (
+              <AppEmptyState icon={Wallet} message="No loan records found" />
+            ) : (
+              loans.map((loan) => (
+                <div key={loan.id} className={APP_UI.mobileCardItem}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-semibold text-[#111111]">
+                        {loan.customerName}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11px] font-semibold text-[#6B7280]">
+                        {loan.loanCode} · {loan.loanTypeName}
+                      </p>
+                    </div>
+                    <span className="shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums text-[#111111]">
+                      {INR_FORMATTER.format(loan.principalAmount)}
+                    </span>
+                  </div>
+
+                  <dl className="grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <dt className="text-[11px] text-[#6B7280]">Total Paid</dt>
+                      <dd className="mt-0.5 whitespace-nowrap font-medium tabular-nums text-[#111111]">
+                        {INR_FORMATTER.format(loan.totalPaid)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-[#6B7280]">Balance</dt>
+                      <dd className="mt-0.5 whitespace-nowrap font-semibold tabular-nums text-[#111111]">
+                        {INR_FORMATTER.format(loan.outstandingAmount)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-[#6B7280]">Overdue</dt>
+                      <dd className="mt-0.5 whitespace-nowrap font-medium tabular-nums text-[#111111]">
+                        {INR_FORMATTER.format(loan.overdueAmount)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-[#6B7280]">
+                        Installments · Date
+                      </dt>
+                      <dd className="mt-0.5 tabular-nums text-[#111111]">
+                        {loan.numberOfInstallments} ·{' '}
+                        {formatLoanDate(loan.loanStartDate)}
+                      </dd>
+                    </div>
+                    <div className="col-span-2">
+                      <dt className="text-[11px] text-[#6B7280]">
+                        Assigned Collector
+                      </dt>
+                      <dd className="mt-0.5 text-[#111111]">
+                        {loan.assignedCollectorName || 'Unassigned'}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="flex justify-end border-t border-[#F3F4F6] pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() => navigate(`${basePath}/loans/${loan.id}`)}
+                      className={APP_UI.rowBtn}
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      View
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden w-full overflow-x-auto md:block">
             <table className="w-full min-w-[1380px] table-fixed border-collapse text-center">
               <colgroup>
                 <col className="w-[14%]" />
@@ -446,7 +521,7 @@ function StaffLoansPage() {
                   type="button"
                   disabled={pagination.page <= 1}
                   onClick={() => setPage((prev) => Math.max(1, prev - 1))}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 font-medium text-[#111111] hover:border-[#111111] disabled:cursor-not-allowed disabled:opacity-40"
+                  className={APP_UI.rowBtn}
                 >
                   <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
                   Previous
@@ -460,7 +535,7 @@ function StaffLoansPage() {
                   onClick={() =>
                     setPage((prev) => Math.min(pagination.totalPages, prev + 1))
                   }
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 font-medium text-[#111111] hover:border-[#111111] disabled:cursor-not-allowed disabled:opacity-40"
+                  className={APP_UI.rowBtn}
                 >
                   Next
                   <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />

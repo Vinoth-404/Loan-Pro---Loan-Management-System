@@ -175,7 +175,7 @@ export default function SuperAdminCompaniesPage() {
         <section className={APP_UI.sectionCard}>
           <div className="border-b border-[#E5E7EB] p-4">
             <form onSubmit={handleSearchSubmit} className={APP_UI.filterBar}>
-              <div className="relative min-w-[240px] flex-1">
+              <div className="relative w-full sm:min-w-[220px] sm:flex-1">
                 <Search
                   className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#9CA3AF]"
                   aria-hidden="true"
@@ -233,7 +233,75 @@ export default function SuperAdminCompaniesPage() {
             />
           ) : (
             <>
-              <div className="overflow-x-auto">
+              <div className={APP_UI.mobileCardList}>
+                {companies.map((company) => {
+                  const isArchived = company.status === 'Archived'
+                  const isSuspended = company.status === 'Suspended'
+                  return (
+                    <div key={company.id} className={APP_UI.mobileCardItem}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="break-words text-sm font-semibold text-[#111111]">
+                            {company.companyName}
+                          </p>
+                          <p className="mt-0.5 text-xs text-[#6B7280]">
+                            Admin: {company.primaryAdmin?.fullName || '-'}
+                          </p>
+                        </div>
+                        <CompanyStatusBadge status={company.status} />
+                      </div>
+
+                      <dl className="grid grid-cols-1 gap-2 text-xs min-[420px]:grid-cols-2">
+                        <div>
+                          <dt className="text-[11px] text-[#6B7280]">Mobile</dt>
+                          <dd className="mt-0.5 font-mono text-[#111111]">
+                            {company.primaryAdmin?.mobileNumber ||
+                              company.mobileNumber ||
+                              '-'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] text-[#6B7280]">
+                            Registered On
+                          </dt>
+                          <dd className="mt-0.5 text-[#111111]">
+                            {formatDate(company.createdAt)}
+                          </dd>
+                        </div>
+                      </dl>
+
+                      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#F3F4F6] pt-2.5">
+                        <button
+                          type="button"
+                          onClick={() => openDetails(company.id)}
+                          className={APP_UI.rowBtn}
+                        >
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          View
+                        </button>
+                        {!isArchived ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmState({
+                                kind: 'status',
+                                company,
+                                nextStatus: isSuspended ? 'Active' : 'Suspended',
+                              })
+                            }
+                            className={APP_UI.rowBtn}
+                          >
+                            <Power className="h-3.5 w-3.5" aria-hidden="true" />
+                            {isSuspended ? 'Activate' : 'Deactivate'}
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              <div className="hidden overflow-x-auto md:block">
                 <table className={APP_UI.table}>
                   <thead>
                     <tr className={APP_UI.tableHeadRow}>

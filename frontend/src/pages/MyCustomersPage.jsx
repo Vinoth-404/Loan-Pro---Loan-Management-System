@@ -172,7 +172,7 @@ export default function MyCustomersPage() {
 
         {/* Search & Filters */}
         <div className={APP_UI.filterBar}>
-          <div className="relative w-full min-w-[200px] sm:flex-1">
+          <div className="relative w-full sm:min-w-[200px] sm:flex-1">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
               aria-hidden="true"
@@ -256,7 +256,53 @@ export default function MyCustomersPage() {
 
         {/* Assigned Customer List */}
         <section className={APP_UI.sectionCard}>
-          <div className="overflow-x-auto">
+          <div className={APP_UI.mobileCardList}>
+            {isLoading ? (
+              <AppLoadingState message="Loading assigned customers..." />
+            ) : errorMessage && customers.length === 0 ? (
+              <AppErrorState
+                message={errorMessage}
+                onRetry={() => {
+                  setIsLoading(true)
+                  setReloadTick((t) => t + 1)
+                }}
+              />
+            ) : customers.length === 0 ? (
+              <AppEmptyState icon={Users} message="No assigned customers found" />
+            ) : (
+              customers.map((customer) => (
+                <div key={customer.id} className={APP_UI.mobileCardItem}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-semibold text-[#111111]">
+                        {customer.fullName}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11px] font-medium text-[#6B7280]">
+                        {customer.customerCode} · {customer.mobileNumber}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 border-t border-[#F3F4F6] pt-2.5 text-xs">
+                    <span className="text-[#6B7280]">
+                      Assigned: {formatDate(customer.assignedAt || customer.createdAt)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(`/dashboard/customers/${customer.id}`)
+                      }
+                      className={APP_UI.rowBtn}
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      View
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[780px] table-fixed border-collapse text-center">
               <colgroup>
                 {Array.from({ length: COLUMN_COUNT }, (_, idx) => (

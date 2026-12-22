@@ -376,7 +376,7 @@ export default function SuperAdminSettingsPage() {
                 ) : null}
               </div>
 
-              <div className="flex flex-col gap-5 p-5">
+              <div className="flex flex-col gap-5 p-4 sm:p-5">
                 {profileSuccess ? (
                   <StatusBanner
                     tone="success"
@@ -392,7 +392,7 @@ export default function SuperAdminSettingsPage() {
                   />
                 ) : null}
 
-                <div className="grid grid-cols-2 gap-4 rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] p-4 sm:grid-cols-4">
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] p-4 min-[380px]:grid-cols-2 sm:grid-cols-4 sm:gap-4">
                   <ReadOnlyDetailItem
                     label="Account ID"
                     value={profile?.id ? `SA-${profile.id}` : '—'}

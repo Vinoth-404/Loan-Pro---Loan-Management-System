@@ -555,28 +555,28 @@ export default function SuperAdminDeletionRequestsPage() {
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 min-[400px]:grid-cols-2 sm:grid-cols-4">
           <article className={APP_UI.metricCard}>
             <p className="text-xs font-medium text-[#6B7280]">Pending</p>
-            <p className="mt-2 text-2xl font-semibold tabular-nums text-[#111111]">
+            <p className="mt-2 text-xl font-semibold tabular-nums text-[#111111] sm:text-2xl">
               {counts.pending}
             </p>
           </article>
           <article className={APP_UI.metricCard}>
             <p className="text-xs font-medium text-[#6B7280]">Approved</p>
-            <p className="mt-2 text-2xl font-semibold tabular-nums text-[#111111]">
+            <p className="mt-2 text-xl font-semibold tabular-nums text-[#111111] sm:text-2xl">
               {counts.approved}
             </p>
           </article>
           <article className={APP_UI.metricCard}>
             <p className="text-xs font-medium text-[#6B7280]">Rejected</p>
-            <p className="mt-2 text-2xl font-semibold tabular-nums text-[#111111]">
+            <p className="mt-2 text-xl font-semibold tabular-nums text-[#111111] sm:text-2xl">
               {counts.rejected}
             </p>
           </article>
           <article className={APP_UI.metricCard}>
             <p className="text-xs font-medium text-[#6B7280]">Cancelled</p>
-            <p className="mt-2 text-2xl font-semibold tabular-nums text-[#111111]">
+            <p className="mt-2 text-xl font-semibold tabular-nums text-[#111111] sm:text-2xl">
               {counts.cancelled}
             </p>
           </article>
@@ -589,7 +589,7 @@ export default function SuperAdminDeletionRequestsPage() {
         <section className={APP_UI.sectionCard}>
           <div className="border-b border-[#E5E7EB] p-4">
             <form onSubmit={handleSearchSubmit} className={APP_UI.filterBar}>
-              <div className="relative min-w-[240px] flex-1">
+              <div className="relative w-full sm:min-w-[220px] sm:flex-1">
                 <Search
                   className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#9CA3AF]"
                   aria-hidden="true"
@@ -649,8 +649,102 @@ export default function SuperAdminDeletionRequestsPage() {
             />
           ) : (
             <>
-              <div className="overflow-x-auto">
-                <table className={APP_UI.table}>
+              <div className={APP_UI.mobileCardList}>
+                {requests.map((item) => {
+                  const isPending = item.status === 'Pending'
+                  return (
+                    <div key={item.id} className={APP_UI.mobileCardItem}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="break-words text-sm font-semibold text-[#111111]">
+                            {item.requestedAdmin?.fullName || '-'}
+                          </p>
+                          <p className="mt-0.5 font-mono text-[11px] text-[#6B7280]">
+                            @{item.requestedAdmin?.username || '-'}
+                            {item.isPrimaryAdmin ? ' • Primary' : ''}
+                          </p>
+                        </div>
+                        <StatusBadge status={item.status} />
+                      </div>
+
+                      <dl className="grid grid-cols-1 gap-2 text-xs min-[420px]:grid-cols-2">
+                        <div>
+                          <dt className="text-[11px] text-[#6B7280]">Company</dt>
+                          <dd className="mt-0.5 break-words font-medium text-[#111111]">
+                            {item.company?.companyName || '-'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] text-[#6B7280]">Mobile</dt>
+                          <dd className="mt-0.5 font-mono text-[#111111]">
+                            {item.requestedAdmin?.mobileNumber || '-'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] text-[#6B7280]">Email</dt>
+                          <dd className="mt-0.5 break-all text-[#111111]">
+                            {item.requestedAdmin?.email || 'No email'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] text-[#6B7280]">
+                            Requested Date
+                          </dt>
+                          <dd className="mt-0.5 text-[#111111]">
+                            {formatDateTime(item.requestedAt)}
+                          </dd>
+                        </div>
+                        <div className="min-[420px]:col-span-2">
+                          <dt className="text-[11px] text-[#6B7280]">Reason</dt>
+                          <dd className="mt-0.5 break-words text-[#4B5563]">
+                            {item.requestReason}
+                          </dd>
+                        </div>
+                      </dl>
+
+                      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#F3F4F6] pt-2.5">
+                        <button
+                          type="button"
+                          onClick={() => openDetails(item.id)}
+                          className={APP_UI.rowBtn}
+                        >
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          View Details
+                        </button>
+                        {isPending ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setApproveRequestId(item.id)}
+                              className={APP_UI.rowBtnPrimary}
+                            >
+                              <CheckCircle2
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRejectTarget(item)}
+                              className={APP_UI.rowBtn}
+                            >
+                              <XCircle
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              Reject
+                            </button>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[960px] table-fixed border-collapse text-left">
                   <thead>
                     <tr className={APP_UI.tableHeadRow}>
                       <th className={APP_UI.tableHeadCell}>Requesting Admin</th>

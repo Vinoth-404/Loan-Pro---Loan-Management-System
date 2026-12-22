@@ -104,20 +104,20 @@ function DocumentPreviewDialog({ preview, onClose }) {
       ref={dialogRef}
       aria-labelledby={titleId}
       onClose={onClose}
-      className="m-auto w-[calc(100%-2rem)] max-w-3xl rounded-xl border border-[#E5E7EB] bg-white p-0 text-[#111111] shadow-2xl backdrop:bg-black/60"
+      className="m-auto max-h-[92dvh] w-[calc(100vw-1rem)] max-w-3xl overflow-y-auto overscroll-contain rounded-xl border border-[#E5E7EB] bg-white p-0 text-[#111111] shadow-2xl backdrop:bg-black/60 sm:max-h-[90vh] sm:w-[calc(100%-2rem)]"
     >
-      <div className="flex items-center justify-between border-b border-[#E5E7EB] px-6 py-4">
-        <div>
-          <h2 id={titleId} className="text-sm font-semibold text-[#111111]">
+      <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-[#E5E7EB] bg-white px-4 py-3 sm:px-6 sm:py-4">
+        <div className="min-w-0">
+          <h2 id={titleId} className="truncate text-sm font-semibold text-[#111111]">
             {preview.documentTypeName} — {preview.fileName}
           </h2>
-          <p className="text-xs text-[#6B7280]">{preview.mimeType}</p>
+          <p className="truncate text-xs text-[#6B7280]">{preview.mimeType}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <a
             href={preview.url}
             download={preview.fileName}
-            className="inline-flex h-8 items-center rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#111111] hover:border-[#111111]"
+            className="inline-flex h-10 items-center rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#111111] hover:border-[#111111] sm:h-8"
           >
             Download
           </a>
@@ -125,7 +125,7 @@ function DocumentPreviewDialog({ preview, onClose }) {
             type="button"
             onClick={onClose}
             aria-label="Close document preview"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#4B5563] hover:border-[#111111] hover:text-[#111111]"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#4B5563] hover:border-[#111111] hover:text-[#111111] sm:h-8 sm:w-8"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -597,7 +597,7 @@ export default function CustomerProfilePage({ selfMode = false }) {
                   Financial Overview
                 </h3>
               </div>
-              <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+              <dl className="mt-4 grid grid-cols-1 gap-4 min-[400px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
                 {[
                   {
                     label: 'Total Loans',

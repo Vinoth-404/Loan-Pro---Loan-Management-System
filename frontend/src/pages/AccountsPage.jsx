@@ -70,7 +70,7 @@ function ProfitLossBreakdownCard({ title, items, emptyMessage }) {
         <h2 className="text-sm font-semibold text-[#111111]">{title}</h2>
       </div>
       <div className="overflow-x-auto">
-        <table className={ACCOUNTS_UI.table}>
+        <table className={`${ACCOUNTS_UI.table} min-w-[440px]`}>
           <AccountsEqualColGroup columns={2} />
           <thead>
             <tr className={ACCOUNTS_UI.tableHeadRow}>
@@ -439,7 +439,7 @@ export default function AccountsPage({ sectionOverride = null }) {
 
   const pageFilterBar = isListSection ? (
     <>
-      <div className="relative w-full min-w-[200px] sm:flex-1">
+      <div className="relative w-full sm:min-w-[200px] sm:flex-1">
         <Search
           className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
           aria-hidden="true"

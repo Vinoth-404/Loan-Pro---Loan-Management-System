@@ -144,8 +144,75 @@ export function AccountsTransactionTable({
     colSpan === 6 ? ACCOUNTS_UI.tableMin6 : ACCOUNTS_UI.tableMin7
 
   return (
-    <div className="overflow-x-auto">
-      <table className={`${ACCOUNTS_UI.table} ${minWidthClass}`}>
+    <>
+      <div className="md:hidden">
+        {isLoading ? (
+          <AccountsLoadingState message="Loading transactions..." />
+        ) : errorMessage ? (
+          <AccountsErrorState message={errorMessage} onRetry={onRetry} />
+        ) : rows.length === 0 ? (
+          <AccountsEmptyState message={emptyMessage} />
+        ) : (
+          <div className="divide-y divide-[#E5E7EB]">
+            {rows.map((txn) => (
+              <div key={txn.id} className="flex flex-col gap-3 p-4 text-xs">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-[#111111]">{txn.category}</p>
+                    <p className="mt-0.5 text-[11px] text-[#6B7280]">
+                      {formatLoanDate(txn.date)}
+                    </p>
+                  </div>
+                  <p className="shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums text-[#111111]">
+                    {INR_FORMATTER.format(txn.amount)}
+                  </p>
+                </div>
+
+                <dl className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
+                  {!(isIncome || isExpense) ? (
+                    <div>
+                      <dt className="text-[11px] text-[#6B7280]">Type</dt>
+                      <dd className="mt-0.5 font-medium text-[#111111]">
+                        {txn.transactionType}
+                      </dd>
+                    </div>
+                  ) : null}
+                  <div>
+                    <dt className="text-[11px] text-[#6B7280]">Payment Method</dt>
+                    <dd className="mt-0.5 text-[#111111]">{txn.paymentMethod}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-[#6B7280]">
+                      {isIncome
+                        ? 'Received Into'
+                        : isExpense
+                          ? 'Paid From'
+                          : 'Account'}
+                    </dt>
+                    <dd className="mt-0.5 break-words text-[#111111]">
+                      {formatTxnAccount(txn)}
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className="flex justify-end border-t border-[#F3F4F6] pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onViewDetail(txn)}
+                    className={ACCOUNTS_UI.rowBtn}
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    View
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="hidden overflow-x-auto md:block">
+        <table className={`${ACCOUNTS_UI.table} ${minWidthClass}`}>
         <AccountsEqualColGroup columns={colSpan} />
         <thead>
           <tr className={ACCOUNTS_UI.tableHeadRow}>
@@ -252,5 +319,6 @@ export function AccountsTransactionTable({
         </tbody>
       </table>
     </div>
+    </>
   )
 }
