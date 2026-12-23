@@ -43,6 +43,7 @@ import {
   SettingsPage,
   SetupPage,
   StaffManagementPage,
+  SuperAdminClosureRequestsPage,
   SuperAdminCompaniesPage,
   SuperAdminDashboardPage,
   SuperAdminDeletionRequestsPage,
@@ -112,6 +113,10 @@ function SuperAdminRoutesView() {
               <Route
                 path="deletion-requests"
                 element={<SuperAdminDeletionRequestsPage />}
+              />
+              <Route
+                path="closure-requests"
+                element={<SuperAdminClosureRequestsPage />}
               />
               <Route path="settings" element={<SuperAdminSettingsPage />} />
             </Route>

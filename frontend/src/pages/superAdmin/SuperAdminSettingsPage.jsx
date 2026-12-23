@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { KeyRound, Loader2, Pencil, UserCheck } from 'lucide-react'
+import { KeyRound, Loader2, Pencil, ShieldAlert, UserCheck } from 'lucide-react'
 import PasswordStrengthMeter from '../../components/auth/forgot-password/PasswordStrengthMeter'
 import SuperAdminLayout from '../../components/superAdmin/SuperAdminLayout'
 import {
@@ -16,7 +16,9 @@ import { extractSuperAdminApiError } from '../../services/superAdminApi'
 import {
   changeSuperAdminPassword,
   fetchSuperAdminProfile,
+  fetchSuperAdminRetentionPolicy,
   updateSuperAdminProfile,
+  updateSuperAdminRetentionPolicy,
 } from '../../services/superAdminService'
 import {
   evaluatePasswordStrength,
@@ -133,11 +135,21 @@ export default function SuperAdminSettingsPage() {
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false)
   const [passwordError, setPasswordError] = useState('')
 
+  // Section C — Retention Policy state
+  const [retentionDaysInput, setRetentionDaysInput] = useState('')
+  const [savedRetentionDays, setSavedRetentionDays] = useState(null)
+  const [isSavingRetention, setIsSavingRetention] = useState(false)
+  const [retentionError, setRetentionError] = useState('')
+  const [retentionSuccess, setRetentionSuccess] = useState('')
+
   const loadProfile = useCallback(async (signal) => {
     setLoading(true)
     setLoadError('')
     try {
-      const res = await fetchSuperAdminProfile(signal)
+      const [res, retentionRes] = await Promise.all([
+        fetchSuperAdminProfile(signal),
+        fetchSuperAdminRetentionPolicy(signal).catch(() => null),
+      ])
       const nextProfile = res?.profile || null
       setProfile(nextProfile)
       if (nextProfile) {
@@ -147,6 +159,11 @@ export default function SuperAdminSettingsPage() {
           mobileNumber: nextProfile.mobileNumber || '',
           email: nextProfile.email || '',
         })
+      }
+      if (retentionRes) {
+        const days = retentionRes.retentionDays ?? null
+        setSavedRetentionDays(days)
+        setRetentionDaysInput(days != null ? String(days) : '')
       }
     } catch (err) {
       if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return
@@ -331,6 +348,49 @@ export default function SuperAdminSettingsPage() {
       )
     } finally {
       setIsUpdatingPassword(false)
+    }
+  }
+
+  const handleRetentionSubmit = async (event) => {
+    event.preventDefault()
+    if (isSavingRetention) return
+
+    setRetentionError('')
+    setRetentionSuccess('')
+
+    const parsed = Number.parseInt(retentionDaysInput.trim(), 10)
+    if (
+      !/^\d+$/.test(retentionDaysInput.trim()) ||
+      Number.isNaN(parsed) ||
+      parsed < 1 ||
+      parsed > 3650
+    ) {
+      setRetentionError(
+        'Retention period must be a whole number between 1 and 3650 days.'
+      )
+      return
+    }
+
+    setIsSavingRetention(true)
+    try {
+      const res = await updateSuperAdminRetentionPolicy({
+        retentionDays: parsed,
+      })
+      setSavedRetentionDays(res.retentionDays)
+      setRetentionDaysInput(String(res.retentionDays))
+      setRetentionSuccess(
+        res.message ||
+          `Company closure retention policy set to ${res.retentionDays} days.`
+      )
+    } catch (err) {
+      setRetentionError(
+        extractSuperAdminApiError(
+          err,
+          'Unable to save data retention policy.'
+        )
+      )
+    } finally {
+      setIsSavingRetention(false)
     }
   }
 
@@ -600,6 +660,88 @@ export default function SuperAdminSettingsPage() {
                       </>
                     ) : (
                       'Update Password'
+                    )}
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            {/* Section C: Company Closure Data Retention Policy */}
+            <section className={APP_UI.sectionCard}>
+              <div className={APP_UI.sectionCardHeader}>
+                <div className="flex items-center gap-2">
+                  <ShieldAlert
+                    className="h-4 w-4 text-[#111111]"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#111111]">
+                      Company Closure Retention Policy
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[#6B7280]">
+                      Closed companies are retained before permanent deletion is
+                      permitted. Permanent deletion stays disabled until
+                      configured.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-medium text-[#111111]">
+                  {savedRetentionDays != null
+                    ? `${savedRetentionDays} days`
+                    : 'Not configured'}
+                </span>
+              </div>
+
+              <form
+                onSubmit={handleRetentionSubmit}
+                className="flex flex-col gap-4 p-4 sm:p-5"
+              >
+                {retentionSuccess ? (
+                  <StatusBanner
+                    tone="info"
+                    title="Retention policy updated"
+                    message={retentionSuccess}
+                  />
+                ) : null}
+
+                {retentionError ? (
+                  <StatusBanner
+                    tone="error"
+                    title="Validation error"
+                    message={retentionError}
+                  />
+                ) : null}
+
+                <FormField
+                  id="sa-retention-days"
+                  name="retentionDays"
+                  label="Retention Period (Days)"
+                  type="number"
+                  min={1}
+                  max={3650}
+                  value={retentionDaysInput}
+                  onChange={(e) => setRetentionDaysInput(e.target.value)}
+                  placeholder="Enter retention days (1–3650)"
+                  helperText="Allowed range: 1 to 3650 days. Updating this policy applies to newly approved closures and recalculates open retention windows."
+                  required
+                />
+
+                <div className="flex justify-end border-t border-[#E5E7EB] pt-4">
+                  <button
+                    type="submit"
+                    disabled={isSavingRetention}
+                    className={APP_UI.btnPrimary}
+                  >
+                    {isSavingRetention ? (
+                      <>
+                        <Loader2
+                          className="h-3.5 w-3.5 animate-spin"
+                          aria-hidden="true"
+                        />
+                        Saving Policy...
+                      </>
+                    ) : (
+                      'Save Retention Policy'
                     )}
                   </button>
                 </div>

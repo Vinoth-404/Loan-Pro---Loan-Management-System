@@ -6,11 +6,13 @@ import {
   Loader2,
   Lock,
   Save,
+  ShieldAlert,
   SlidersHorizontal,
   Upload,
 } from 'lucide-react'
 import AdminLayout from '../components/dashboard/AdminLayout'
 import AccountDeletionDangerZone from '../components/settings/AccountDeletionDangerZone'
+import CompanyClosureSection from '../components/settings/CompanyClosureSection'
 import { AppErrorState, AppLoadingState } from '../components/ui/DataStates'
 import { APP_UI } from '../components/ui/layoutTokens'
 import ModalShell from '../components/ui/ModalShell'
@@ -34,6 +36,7 @@ const SETTINGS_TABS = [
   { key: 'business', label: 'Business Settings', icon: SlidersHorizontal },
   { key: 'security', label: 'Security', icon: Lock },
   { key: 'backup', label: 'Backup & Restore', icon: DatabaseBackup },
+  { key: 'closure', label: 'Close Company Account', icon: ShieldAlert },
 ]
 
 const FALLBACK_CURRENCY_OPTIONS = [
@@ -88,7 +91,9 @@ export default function SettingsPage() {
   const isAdmin = user?.role === 'Admin'
   const visibleTabs = isAdmin
     ? SETTINGS_TABS
-    : SETTINGS_TABS.filter((tab) => tab.key !== 'backup')
+    : SETTINGS_TABS.filter(
+        (tab) => tab.key !== 'backup' && tab.key !== 'closure'
+      )
   const [canEditSettings, setCanEditSettings] = useState(isAdmin)
   const canEdit = isAdmin || canEditSettings
   const { applyPreferences, refreshPreferences } = useSettings()
@@ -986,6 +991,11 @@ export default function SettingsPage() {
                   </div>
                 </div>
               </section>
+            ) : null}
+
+            {/* Tab 5: Close Company Account (Primary Admin only — Company Closure workflow) */}
+            {isAdmin && activeTab === 'closure' ? (
+              <CompanyClosureSection />
             ) : null}
           </>
         )}

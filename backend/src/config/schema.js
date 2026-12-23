@@ -32,7 +32,7 @@ const SCHEMA_STATEMENTS = [
     logo_data MEDIUMTEXT NULL,
     logo_mime_type VARCHAR(64) NULL,
     primary_admin_user_id BIGINT UNSIGNED NULL,
-    status ENUM('Active', 'Suspended', 'Archived') NOT NULL DEFAULT 'Active',
+    status ENUM('Active', 'Suspended', 'Archived', 'Closed', 'Permanently Deleted') NOT NULL DEFAULT 'Active',
     suspended_at TIMESTAMP NULL DEFAULT NULL,
     archived_at TIMESTAMP NULL DEFAULT NULL,
     archive_recovery_until TIMESTAMP NULL DEFAULT NULL,
@@ -1009,6 +1009,57 @@ const SCHEMA_STATEMENTS = [
     CONSTRAINT fk_notif_schedule FOREIGN KEY (repayment_schedule_id) REFERENCES loan_repayment_schedules (id) ON DELETE RESTRICT,
     CONSTRAINT fk_notif_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE RESTRICT
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS company_closure_requests (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NOT NULL,
+    requested_by_user_id BIGINT UNSIGNED NULL DEFAULT NULL,
+    request_reason TEXT NOT NULL,
+    confirmed_company_name VARCHAR(150) NOT NULL,
+    status ENUM('Pending', 'Approved', 'Rejected', 'Cancelled') NOT NULL DEFAULT 'Pending',
+    pending_company_id BIGINT UNSIGNED NULL DEFAULT NULL,
+    reviewed_by_super_admin_id BIGINT UNSIGNED NULL DEFAULT NULL,
+    approval_note VARCHAR(500) NULL DEFAULT NULL,
+    rejection_reason VARCHAR(500) NULL DEFAULT NULL,
+    active_users_snapshot INT UNSIGNED NOT NULL DEFAULT 0,
+    customers_count_snapshot INT UNSIGNED NOT NULL DEFAULT 0,
+    loans_count_snapshot INT UNSIGNED NOT NULL DEFAULT 0,
+    collections_count_snapshot INT UNSIGNED NOT NULL DEFAULT 0,
+    outstanding_amount_snapshot DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_at TIMESTAMP NULL DEFAULT NULL,
+    cancelled_at TIMESTAMP NULL DEFAULT NULL,
+    notification_acknowledged_at TIMESTAMP NULL DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_company_closure_pending (pending_company_id),
+    KEY idx_ccr_company_status (company_id, status, requested_at),
+    KEY idx_ccr_status_time (status, requested_at),
+    CONSTRAINT fk_ccr_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_ccr_user FOREIGN KEY (requested_by_user_id) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_ccr_reviewer FOREIGN KEY (reviewed_by_super_admin_id) REFERENCES super_admins (id) ON DELETE RESTRICT
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS company_closure_audit_logs (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NOT NULL,
+    action VARCHAR(64) NOT NULL,
+    actor_user_id BIGINT UNSIGNED NULL DEFAULT NULL,
+    actor_super_admin_id BIGINT UNSIGNED NULL DEFAULT NULL,
+    actor_role VARCHAR(40) NOT NULL,
+    previous_status VARCHAR(40) NULL DEFAULT NULL,
+    next_status VARCHAR(40) NULL DEFAULT NULL,
+    summary VARCHAR(255) NOT NULL,
+    details_json JSON NULL,
+    ip_address VARCHAR(45) NULL DEFAULT NULL,
+    user_agent VARCHAR(255) NULL DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_cc_audit_company_time (company_id, created_at, id),
+    KEY idx_cc_audit_action_time (action, created_at),
+    CONSTRAINT fk_cc_audit_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE RESTRICT
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 const DEFAULT_COMPANY_SETTINGS_ENTRIES = [
@@ -1786,6 +1837,79 @@ async function migrateSuperAdminSchema(targetPool, dbName) {
   }
 }
 
+async function migrateCompanyClosureSchema(targetPool, dbName) {
+  const [[statusCol]] = await targetPool.query(
+    `SELECT COLUMN_TYPE AS columnType
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'companies' AND COLUMN_NAME = 'status'
+     LIMIT 1`,
+    [dbName]
+  );
+  if (
+    statusCol?.columnType &&
+    (!statusCol.columnType.includes("'Closed'") ||
+      !statusCol.columnType.includes("'Permanently Deleted'"))
+  ) {
+    await targetPool.query(
+      "ALTER TABLE companies MODIFY COLUMN status ENUM('Active', 'Suspended', 'Archived', 'Closed', 'Permanently Deleted') NOT NULL DEFAULT 'Active'"
+    );
+  }
+
+  const closureColumns = [
+    [
+      'closed_at',
+      'ALTER TABLE companies ADD COLUMN closed_at TIMESTAMP NULL DEFAULT NULL AFTER status_reason',
+    ],
+    [
+      'closed_by_super_admin_id',
+      'ALTER TABLE companies ADD COLUMN closed_by_super_admin_id BIGINT UNSIGNED NULL DEFAULT NULL AFTER closed_at',
+    ],
+    [
+      'retention_days',
+      'ALTER TABLE companies ADD COLUMN retention_days INT UNSIGNED NULL DEFAULT NULL AFTER closed_by_super_admin_id',
+    ],
+    [
+      'retention_expires_at',
+      'ALTER TABLE companies ADD COLUMN retention_expires_at TIMESTAMP NULL DEFAULT NULL AFTER retention_days',
+    ],
+    [
+      'legal_hold',
+      'ALTER TABLE companies ADD COLUMN legal_hold TINYINT(1) NOT NULL DEFAULT 0 AFTER retention_expires_at',
+    ],
+    [
+      'legal_hold_reason',
+      'ALTER TABLE companies ADD COLUMN legal_hold_reason VARCHAR(500) NULL DEFAULT NULL AFTER legal_hold',
+    ],
+    [
+      'last_export_generated_at',
+      'ALTER TABLE companies ADD COLUMN last_export_generated_at TIMESTAMP NULL DEFAULT NULL AFTER legal_hold_reason',
+    ],
+    [
+      'last_export_verified_at',
+      'ALTER TABLE companies ADD COLUMN last_export_verified_at TIMESTAMP NULL DEFAULT NULL AFTER last_export_generated_at',
+    ],
+    [
+      'last_export_checksum',
+      'ALTER TABLE companies ADD COLUMN last_export_checksum CHAR(64) NULL DEFAULT NULL AFTER last_export_verified_at',
+    ],
+    [
+      'permanently_deleted_at',
+      'ALTER TABLE companies ADD COLUMN permanently_deleted_at TIMESTAMP NULL DEFAULT NULL AFTER last_export_checksum',
+    ],
+    [
+      'permanently_deleted_by_super_admin_id',
+      'ALTER TABLE companies ADD COLUMN permanently_deleted_by_super_admin_id BIGINT UNSIGNED NULL DEFAULT NULL AFTER permanently_deleted_at',
+    ],
+  ];
+
+  for (const [colName, ddl] of closureColumns) {
+    const existing = await getColumnType(targetPool, dbName, 'companies', colName);
+    if (!existing) {
+      await targetPool.query(ddl);
+    }
+  }
+}
+
 async function migratePerformanceIndexes(targetPool, dbName) {
   const indexSpecs = [
     {
@@ -2181,6 +2305,7 @@ async function initializeDatabaseSchema(targetPool = pool, dbConfig = env.db) {
     await migrateMultiTenantSchema(targetPool, dbConfig.name);
     await migratePerformanceIndexes(targetPool, dbConfig.name);
     await migrateSuperAdminSchema(targetPool, dbConfig.name);
+    await migrateCompanyClosureSchema(targetPool, dbConfig.name);
     await seedEssentialMasterData(targetPool, { onlyIfUnownedEmpty: true });
     await backfillExistingCustomers(targetPool);
     await syncHistoricalLoansAndCollections(targetPool);

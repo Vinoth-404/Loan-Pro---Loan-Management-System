@@ -23,6 +23,7 @@ export default function CompanyDetailsModal({
   loading = false,
   error = '',
   onRetry,
+  onManageDeletion,
   onClose,
 }) {
   return (
@@ -50,7 +51,9 @@ export default function CompanyDetailsModal({
                   <h3 className="text-sm font-semibold text-[#111111]">
                     Company Details
                   </h3>
-                  <CompanyStatusBadge status={company.status} />
+                  <CompanyStatusBadge
+                    status={company.effectiveStatus || company.status}
+                  />
                 </div>
                 <dl className="mt-3 grid grid-cols-1 gap-2.5 text-xs">
                   <div>
@@ -93,7 +96,64 @@ export default function CompanyDetailsModal({
                       </dd>
                     </div>
                   ) : null}
+                  {company.closedAt ? (
+                    <div>
+                      <dt className="text-[#6B7280]">Closed At</dt>
+                      <dd className="mt-0.5 font-medium text-[#111111]">
+                        {formatDateTime(company.closedAt)}
+                      </dd>
+                    </div>
+                  ) : null}
+                  {company.retentionExpiresAt ? (
+                    <div>
+                      <dt className="text-[#6B7280]">Retention Expires</dt>
+                      <dd className="mt-0.5 font-medium text-[#111111]">
+                        {formatDateTime(company.retentionExpiresAt)}
+                      </dd>
+                    </div>
+                  ) : null}
+                  {company.legalHold ? (
+                    <div>
+                      <dt className="text-[#6B7280]">Legal Hold</dt>
+                      <dd className="mt-0.5 font-medium text-[#92400E]">
+                        Active
+                        {company.legalHoldReason
+                          ? ` — ${company.legalHoldReason}`
+                          : ''}
+                      </dd>
+                    </div>
+                  ) : null}
+                  {company.lastExportVerifiedAt ? (
+                    <div>
+                      <dt className="text-[#6B7280]">Last Verified Export</dt>
+                      <dd className="mt-0.5 font-medium text-[#111111]">
+                        {formatDateTime(company.lastExportVerifiedAt)}
+                      </dd>
+                    </div>
+                  ) : null}
+                  {company.permanentlyDeletedAt ? (
+                    <div>
+                      <dt className="text-[#6B7280]">Permanently Deleted</dt>
+                      <dd className="mt-0.5 font-medium text-[#991B1B]">
+                        {formatDateTime(company.permanentlyDeletedAt)}
+                      </dd>
+                    </div>
+                  ) : null}
                 </dl>
+                {company.status === 'Closed' && onManageDeletion ? (
+                  <div className="mt-3 border-t border-[#E5E7EB] pt-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose()
+                        onManageDeletion(company)
+                      }}
+                      className={APP_UI.btnSecondary}
+                    >
+                      Manage Export, Hold & Permanent Deletion
+                    </button>
+                  </div>
+                ) : null}
               </section>
 
               <section className={APP_UI.detailSectionCard}>

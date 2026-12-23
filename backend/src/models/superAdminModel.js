@@ -152,6 +152,13 @@ async function revokeSuperAdminRefreshTokenByHash(tokenHash, conn = pool) {
 }
 
 function mapCompanySummaryRow(row) {
+  const baseStatus = row.status || 'Active';
+  const hasPendingClosure = Boolean(row.pending_closure_request_id);
+  const effectiveStatus =
+    baseStatus === 'Active' && hasPendingClosure
+      ? 'Closure Requested'
+      : baseStatus;
+
   return {
     id: row.id,
     companyName: row.company_name,
@@ -159,9 +166,22 @@ function mapCompanySummaryRow(row) {
     mobileNumber: row.mobile_number,
     email: row.email || '',
     address: row.address || '',
-    status: row.status || 'Active',
+    status: baseStatus,
+    effectiveStatus,
+    hasPendingClosure,
+    pendingClosureRequestId: row.pending_closure_request_id || null,
     statusReason: row.status_reason || '',
     suspendedAt: row.suspended_at || null,
+    closedAt: row.closed_at || null,
+    retentionDays:
+      row.retention_days !== null && row.retention_days !== undefined
+        ? Number(row.retention_days)
+        : null,
+    retentionExpiresAt: row.retention_expires_at || null,
+    legalHold: Boolean(row.legal_hold),
+    legalHoldReason: row.legal_hold_reason || '',
+    lastExportVerifiedAt: row.last_export_verified_at || null,
+    permanentlyDeletedAt: row.permanently_deleted_at || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at || null,
     primaryAdmin: row.primary_admin_user_id
@@ -182,13 +202,16 @@ async function getPlatformDashboardStats(conn = pool) {
     conn.query(
       `SELECT
          COUNT(*) AS totalCompanies,
-         COALESCE(SUM(CASE WHEN status = 'Active' THEN 1 ELSE 0 END), 0) AS activeCompanies,
-         COALESCE(SUM(CASE WHEN status = 'Suspended' THEN 1 ELSE 0 END), 0) AS suspendedCompanies,
+         COALESCE(SUM(CASE WHEN c.status = 'Active' AND ccr.id IS NULL THEN 1 ELSE 0 END), 0) AS activeCompanies,
+         COALESCE(SUM(CASE WHEN c.status = 'Active' AND ccr.id IS NOT NULL THEN 1 ELSE 0 END), 0) AS closureRequestedCompanies,
+         COALESCE(SUM(CASE WHEN c.status = 'Suspended' THEN 1 ELSE 0 END), 0) AS suspendedCompanies,
+         COALESCE(SUM(CASE WHEN c.status = 'Closed' THEN 1 ELSE 0 END), 0) AS closedCompanies,
+         COALESCE(SUM(CASE WHEN c.status = 'Permanently Deleted' THEN 1 ELSE 0 END), 0) AS permanentlyDeletedCompanies,
          COALESCE(
            SUM(
              CASE
-               WHEN created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00')
-                AND created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00'), INTERVAL 1 MONTH)
+               WHEN c.created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00')
+                AND c.created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01 00:00:00'), INTERVAL 1 MONTH)
                THEN 1
                ELSE 0
              END
@@ -197,7 +220,9 @@ async function getPlatformDashboardStats(conn = pool) {
          ) AS newRegistrations,
          DATE_FORMAT(CURDATE(), '%Y-%m-01') AS periodStart,
          LAST_DAY(CURDATE()) AS periodEnd
-       FROM companies`
+       FROM companies c
+       LEFT JOIN company_closure_requests ccr
+         ON ccr.pending_company_id = c.id AND ccr.status = 'Pending'`
     ),
     conn.query(
       `SELECT
@@ -211,14 +236,24 @@ async function getPlatformDashboardStats(conn = pool) {
          c.status,
          c.status_reason,
          c.suspended_at,
+         c.closed_at,
+         c.retention_days,
+         c.retention_expires_at,
+         c.legal_hold,
+         c.legal_hold_reason,
+         c.last_export_verified_at,
+         c.permanently_deleted_at,
          c.created_at,
          c.updated_at,
+         ccr.id AS pending_closure_request_id,
          au.full_name AS admin_full_name,
          au.username AS admin_username,
          au.mobile_number AS admin_mobile_number,
          au.email AS admin_email,
          au.status AS admin_status
        FROM companies c
+       LEFT JOIN company_closure_requests ccr
+         ON ccr.pending_company_id = c.id AND ccr.status = 'Pending'
        LEFT JOIN users au ON au.id = c.primary_admin_user_id
        ORDER BY c.created_at DESC, c.id DESC
        LIMIT 8`
@@ -232,7 +267,10 @@ async function getPlatformDashboardStats(conn = pool) {
     summary: {
       totalCompanies: Number(aggRow?.totalCompanies || 0),
       activeCompanies: Number(aggRow?.activeCompanies || 0),
+      closureRequestedCompanies: Number(aggRow?.closureRequestedCompanies || 0),
       suspendedCompanies: Number(aggRow?.suspendedCompanies || 0),
+      closedCompanies: Number(aggRow?.closedCompanies || 0),
+      permanentlyDeletedCompanies: Number(aggRow?.permanentlyDeletedCompanies || 0),
       newRegistrations: Number(aggRow?.newRegistrations || 0),
     },
     reportingPeriod: {
@@ -256,8 +294,14 @@ async function listRegisteredCompanies(
   const params = [];
 
   if (status && status !== 'all') {
-    whereParts.push('c.status = ?');
-    params.push(status);
+    if (status === 'Closure Requested') {
+      whereParts.push("c.status = 'Active' AND ccr.id IS NOT NULL");
+    } else if (status === 'Active') {
+      whereParts.push("c.status = 'Active' AND ccr.id IS NULL");
+    } else {
+      whereParts.push('c.status = ?');
+      params.push(status);
+    }
   }
 
   const trimmedSearch = String(search || '').trim();
@@ -273,6 +317,8 @@ async function listRegisteredCompanies(
     whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';
   const baseFrom = `
     FROM companies c
+    LEFT JOIN company_closure_requests ccr
+      ON ccr.pending_company_id = c.id AND ccr.status = 'Pending'
     LEFT JOIN users au ON au.id = c.primary_admin_user_id
   `;
 
@@ -290,8 +336,16 @@ async function listRegisteredCompanies(
          c.status,
          c.status_reason,
          c.suspended_at,
+         c.closed_at,
+         c.retention_days,
+         c.retention_expires_at,
+         c.legal_hold,
+         c.legal_hold_reason,
+         c.last_export_verified_at,
+         c.permanently_deleted_at,
          c.created_at,
          c.updated_at,
+         ccr.id AS pending_closure_request_id,
          au.full_name AS admin_full_name,
          au.username AS admin_username,
          au.mobile_number AS admin_mobile_number,
@@ -338,14 +392,24 @@ async function findRegisteredCompanyById(
        c.status,
        c.status_reason,
        c.suspended_at,
+       c.closed_at,
+       c.retention_days,
+       c.retention_expires_at,
+       c.legal_hold,
+       c.legal_hold_reason,
+       c.last_export_verified_at,
+       c.permanently_deleted_at,
        c.created_at,
        c.updated_at,
+       ccr.id AS pending_closure_request_id,
        au.full_name AS admin_full_name,
        au.username AS admin_username,
        au.mobile_number AS admin_mobile_number,
        au.email AS admin_email,
        au.status AS admin_status
      FROM companies c
+     LEFT JOIN company_closure_requests ccr
+       ON ccr.pending_company_id = c.id AND ccr.status = 'Pending'
      LEFT JOIN users au ON au.id = c.primary_admin_user_id
      WHERE c.id = ?
      LIMIT 1${lockClause}`,

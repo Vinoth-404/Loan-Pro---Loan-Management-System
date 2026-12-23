@@ -36,6 +36,34 @@ router.get('/dashboard', superAdminController.getDashboard);
 router.get('/companies', superAdminController.listCompanies);
 router.get('/companies/:id', superAdminController.getCompanyDetail);
 router.patch('/companies/:id/status', superAdminController.updateCompanyStatus);
+router.get(
+  '/companies/:id/deletion-eligibility',
+  superAdminController.getCompanyDeletionEligibility
+);
+router.get('/companies/:id/export', superAdminController.exportClosedCompanyData);
+router.patch(
+  '/companies/:id/legal-hold',
+  superAdminController.updateCompanyLegalHold
+);
+router.post(
+  '/companies/:id/permanent-delete',
+  superAdminController.permanentlyDeleteCompany
+);
+
+// Platform Super Admin Company Closure Requests endpoints
+router.get('/closure-requests', superAdminController.listClosureRequests);
+router.get(
+  '/closure-requests/:id',
+  superAdminController.getClosureRequestDetail
+);
+router.post(
+  '/closure-requests/:id/approve',
+  superAdminController.approveClosureRequest
+);
+router.post(
+  '/closure-requests/:id/reject',
+  superAdminController.rejectClosureRequest
+);
 
 // Platform Super Admin Account Deletion Requests review endpoints
 router.get('/deletion-requests', superAdminController.listDeletionRequests);
@@ -55,6 +83,14 @@ router.post(
 // Platform Super Admin Settings endpoints
 router.get('/settings/profile', superAdminController.getSettingsProfile);
 router.put('/settings/profile', superAdminController.updateSettingsProfile);
+router.get(
+  '/settings/retention-policy',
+  superAdminController.getRetentionPolicy
+);
+router.put(
+  '/settings/retention-policy',
+  superAdminController.updateRetentionPolicy
+);
 router.patch(
   '/settings/password',
   superAdminPasswordLimiter,

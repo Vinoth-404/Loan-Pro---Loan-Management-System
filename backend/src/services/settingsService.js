@@ -476,6 +476,8 @@ function buildScopedTableQuery(tableName, companyId) {
     'company_settings',
     'company_role_permissions',
     'admin_account_deletion_requests',
+    'company_closure_requests',
+    'company_closure_audit_logs',
     'users',
     'customers',
     'loans',
@@ -621,6 +623,18 @@ async function deleteScopedCompanyRows(conn, schemaTables, companyId) {
   if (schemaSet.has('admin_account_deletion_requests')) {
     await conn.query(
       'DELETE FROM admin_account_deletion_requests WHERE company_id = ?',
+      [companyId]
+    );
+  }
+  if (schemaSet.has('company_closure_audit_logs')) {
+    await conn.query(
+      'DELETE FROM company_closure_audit_logs WHERE company_id = ?',
+      [companyId]
+    );
+  }
+  if (schemaSet.has('company_closure_requests')) {
+    await conn.query(
+      'DELETE FROM company_closure_requests WHERE company_id = ?',
       [companyId]
     );
   }

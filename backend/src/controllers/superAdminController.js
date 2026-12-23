@@ -1,4 +1,5 @@
 const accountDeletionRequestService = require('../services/accountDeletionRequestService');
+const companyClosureService = require('../services/companyClosureService');
 const superAdminAuthService = require('../services/superAdminAuthService');
 const superAdminService = require('../services/superAdminService');
 const {
@@ -171,6 +172,117 @@ async function rejectDeletionRequest(req, res) {
   res.status(200).json(data);
 }
 
+async function listClosureRequests(req, res) {
+  const data = await companyClosureService.listClosureRequestsForSuperAdmin(
+    req.query
+  );
+  res.status(200).json(data);
+}
+
+async function getClosureRequestDetail(req, res) {
+  const data =
+    await companyClosureService.getClosureRequestDetailForSuperAdmin(
+      req.params.id
+    );
+  res.status(200).json(data);
+}
+
+async function approveClosureRequest(req, res) {
+  const request = await companyClosureService.approveClosureRequest({
+    requestId: req.params.id,
+    superAdmin: req.superAdmin,
+    payload: req.body,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.status(200).json({
+    message: `Company "${request.company.companyName}" closure approved and access disabled.`,
+    request,
+  });
+}
+
+async function rejectClosureRequest(req, res) {
+  const request = await companyClosureService.rejectClosureRequest({
+    requestId: req.params.id,
+    superAdmin: req.superAdmin,
+    payload: req.body,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.status(200).json({
+    message: `Company closure request #${request.id} rejected.`,
+    request,
+  });
+}
+
+async function getRetentionPolicy(_req, res) {
+  const data = await companyClosureService.getRetentionPolicy();
+  res.status(200).json(data);
+}
+
+async function updateRetentionPolicy(req, res) {
+  const data = await companyClosureService.updateRetentionPolicy({
+    superAdmin: req.superAdmin,
+    payload: req.body,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.status(200).json({
+    message: `Company data retention period updated to ${data.retentionDays} day(s).`,
+    ...data,
+  });
+}
+
+async function getCompanyDeletionEligibility(req, res) {
+  const data = await companyClosureService.inspectCompanyDeletionEligibility(
+    req.params.id
+  );
+  res.status(200).json(data);
+}
+
+async function exportClosedCompanyData(req, res) {
+  const result = await companyClosureService.exportCompanyDataForSuperAdmin({
+    companyId: req.params.id,
+    superAdmin: req.superAdmin,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="${result.fileName}"`
+  );
+  res.setHeader('X-Export-Checksum', result.checksum);
+  res.status(200).send(result.jsonString);
+}
+
+async function updateCompanyLegalHold(req, res) {
+  const data = await companyClosureService.updateCompanyLegalHold({
+    companyId: req.params.id,
+    superAdmin: req.superAdmin,
+    payload: req.body,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.status(200).json({
+    message: data.eligibility.legalHold
+      ? 'Legal hold placed on company.'
+      : 'Legal hold removed from company.',
+    ...data,
+  });
+}
+
+async function permanentlyDeleteCompany(req, res) {
+  const data = await companyClosureService.permanentlyDeleteCompany({
+    companyId: req.params.id,
+    superAdmin: req.superAdmin,
+    payload: req.body,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.status(200).json(data);
+}
+
 module.exports = {
   login,
   refresh,
@@ -183,6 +295,16 @@ module.exports = {
   getDeletionRequestDetail,
   approveDeletionRequest,
   rejectDeletionRequest,
+  listClosureRequests,
+  getClosureRequestDetail,
+  approveClosureRequest,
+  rejectClosureRequest,
+  getRetentionPolicy,
+  updateRetentionPolicy,
+  getCompanyDeletionEligibility,
+  exportClosedCompanyData,
+  updateCompanyLegalHold,
+  permanentlyDeleteCompany,
   getDashboard,
   listCompanies,
   getCompanyDetail,

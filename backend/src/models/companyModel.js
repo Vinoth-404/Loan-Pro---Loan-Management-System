@@ -4,7 +4,10 @@ async function findPrimaryCompany(conn = pool) {
   const [rows] = await conn.query(
     `SELECT id, company_name, branch_name, mobile_number, email, address, logo_mime_type,
             primary_admin_user_id, status, suspended_at, archived_at, archive_recovery_until,
-            status_reason, is_setup_completed
+            status_reason, closed_at, closed_by_super_admin_id, retention_days,
+            retention_expires_at, legal_hold, legal_hold_reason,
+            last_export_generated_at, last_export_verified_at, last_export_checksum,
+            permanently_deleted_at, permanently_deleted_by_super_admin_id, is_setup_completed
      FROM companies
      ORDER BY id ASC
      LIMIT 1`
@@ -17,7 +20,10 @@ async function findCompanyById(companyId, conn = pool) {
   const [rows] = await conn.query(
     `SELECT id, company_name, branch_name, mobile_number, email, address, logo_mime_type,
             primary_admin_user_id, status, suspended_at, archived_at, archive_recovery_until,
-            status_reason, is_setup_completed
+            status_reason, closed_at, closed_by_super_admin_id, retention_days,
+            retention_expires_at, legal_hold, legal_hold_reason,
+            last_export_generated_at, last_export_verified_at, last_export_checksum,
+            permanently_deleted_at, permanently_deleted_by_super_admin_id, is_setup_completed
      FROM companies
      WHERE id = ?
      LIMIT 1`,

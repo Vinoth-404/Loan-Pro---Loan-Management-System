@@ -83,6 +83,22 @@ async function authenticate(req, _res, next) {
         )
       );
     }
+    if (resolvedCompanyStatus === 'Closed') {
+      return next(
+        new AppError(
+          'Your company account has been closed. Access to this workspace is disabled.',
+          403
+        )
+      );
+    }
+    if (resolvedCompanyStatus === 'Permanently Deleted') {
+      return next(
+        new AppError(
+          'Your company account has been permanently deleted.',
+          403
+        )
+      );
+    }
 
     if (Boolean(user.force_password_change)) {
       const isAllowedAuthFlow =

@@ -6,8 +6,10 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Trash2,
 } from 'lucide-react'
 import CompanyConfirmModal from '../../components/superAdmin/CompanyConfirmModal'
+import CompanyDeletionModal from '../../components/superAdmin/CompanyDeletionModal'
 import CompanyDetailsModal from '../../components/superAdmin/CompanyDetailsModal'
 import CompanyStatusBadge from '../../components/superAdmin/CompanyStatusBadge'
 import SuperAdminLayout from '../../components/superAdmin/SuperAdminLayout'
@@ -64,6 +66,7 @@ export default function SuperAdminCompaniesPage() {
 
   // Confirmation modal state
   const [confirmState, setConfirmState] = useState(null)
+  const [deletionCompany, setDeletionCompany] = useState(null)
 
   const loadCompanies = useCallback(
     async (signal) => {
@@ -199,6 +202,9 @@ export default function SuperAdminCompaniesPage() {
                   <option value="all">All Statuses</option>
                   <option value="Active">Active</option>
                   <option value="Suspended">Suspended</option>
+                  <option value="Closure Requested">Closure Requested</option>
+                  <option value="Closed">Closed</option>
+                  <option value="Permanently Deleted">Permanently Deleted</option>
                 </select>
 
                 <button type="submit" className={APP_UI.btnPrimary}>
@@ -232,8 +238,12 @@ export default function SuperAdminCompaniesPage() {
             <>
               <div className={APP_UI.mobileCardList}>
                 {companies.map((company) => {
-                  const isArchived = company.status === 'Archived'
+                  const effectiveStatus =
+                    company.effectiveStatus || company.status
+                  const isStatusToggleable =
+                    company.status === 'Active' || company.status === 'Suspended'
                   const isSuspended = company.status === 'Suspended'
+                  const isClosed = company.status === 'Closed'
                   return (
                     <div key={company.id} className={APP_UI.mobileCardItem}>
                       <div className="flex items-start justify-between gap-3">
@@ -245,7 +255,7 @@ export default function SuperAdminCompaniesPage() {
                             Admin: {company.primaryAdmin?.fullName || '-'}
                           </p>
                         </div>
-                        <CompanyStatusBadge status={company.status} />
+                        <CompanyStatusBadge status={effectiveStatus} />
                       </div>
 
                       <dl className="grid grid-cols-1 gap-2 text-xs min-[420px]:grid-cols-2">
@@ -276,7 +286,7 @@ export default function SuperAdminCompaniesPage() {
                           <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                           View
                         </button>
-                        {!isArchived ? (
+                        {isStatusToggleable ? (
                           <button
                             type="button"
                             onClick={() =>
@@ -290,6 +300,16 @@ export default function SuperAdminCompaniesPage() {
                           >
                             <Power className="h-3.5 w-3.5" aria-hidden="true" />
                             {isSuspended ? 'Activate' : 'Deactivate'}
+                          </button>
+                        ) : null}
+                        {isClosed ? (
+                          <button
+                            type="button"
+                            onClick={() => setDeletionCompany(company)}
+                            className={APP_UI.rowBtn}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            Data & Deletion
                           </button>
                         ) : null}
                       </div>
@@ -312,8 +332,13 @@ export default function SuperAdminCompaniesPage() {
                   </thead>
                   <tbody className={APP_UI.tableBody}>
                     {companies.map((company) => {
-                      const isArchived = company.status === 'Archived'
+                      const effectiveStatus =
+                        company.effectiveStatus || company.status
+                      const isStatusToggleable =
+                        company.status === 'Active' ||
+                        company.status === 'Suspended'
                       const isSuspended = company.status === 'Suspended'
+                      const isClosed = company.status === 'Closed'
                       return (
                         <tr key={company.id} className={APP_UI.tableBodyRow}>
                           <td className={APP_UI.tableCellStrong}>
@@ -331,7 +356,7 @@ export default function SuperAdminCompaniesPage() {
                             {formatDate(company.createdAt)}
                           </td>
                           <td className="px-4 py-3">
-                            <CompanyStatusBadge status={company.status} />
+                            <CompanyStatusBadge status={effectiveStatus} />
                           </td>
                           <td className={APP_UI.tableCellActions}>
                             <div className={APP_UI.tableActionsWrap}>
@@ -346,7 +371,7 @@ export default function SuperAdminCompaniesPage() {
                                 />
                                 View
                               </button>
-                              {!isArchived ? (
+                              {isStatusToggleable ? (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -365,6 +390,19 @@ export default function SuperAdminCompaniesPage() {
                                     aria-hidden="true"
                                   />
                                   {isSuspended ? 'Activate' : 'Deactivate'}
+                                </button>
+                              ) : null}
+                              {isClosed ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletionCompany(company)}
+                                  className={APP_UI.rowBtn}
+                                >
+                                  <Trash2
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
+                                  Data & Deletion
                                 </button>
                               ) : null}
                             </div>
@@ -416,7 +454,20 @@ export default function SuperAdminCompaniesPage() {
         loading={detailState.loading}
         error={detailState.error}
         onRetry={() => openDetails(detailCompanyId)}
+        onManageDeletion={(company) => setDeletionCompany(company)}
         onClose={() => setDetailCompanyId(null)}
+      />
+
+      <CompanyDeletionModal
+        isOpen={Boolean(deletionCompany)}
+        company={deletionCompany}
+        onClose={() => setDeletionCompany(null)}
+        onCompleted={async ({ message, refreshOnly } = {}) => {
+          if (!refreshOnly && message) {
+            setBannerMessage(message)
+          }
+          await loadCompanies()
+        }}
       />
 
       {confirmState ? (

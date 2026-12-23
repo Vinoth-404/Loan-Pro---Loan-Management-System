@@ -10,7 +10,14 @@ const {
 
 const BCRYPT_SALT_ROUNDS = 12;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const ALLOWED_STATUS_FILTERS = new Set(['all', 'Active', 'Suspended']);
+const ALLOWED_STATUS_FILTERS = new Set([
+  'all',
+  'Active',
+  'Suspended',
+  'Closure Requested',
+  'Closed',
+  'Permanently Deleted',
+]);
 
 function buildSuperAdminProfileResponse(sa) {
   return {
@@ -114,9 +121,13 @@ async function updateCompanyStatus({
       throw new AppError('Company not found.', 404);
     }
 
-    if (current.status === 'Archived') {
+    if (
+      current.status === 'Archived' ||
+      current.status === 'Closed' ||
+      current.status === 'Permanently Deleted'
+    ) {
       throw new AppError(
-        'Archived companies cannot be activated or suspended.',
+        `${current.status} companies cannot be activated or suspended.`,
         409
       );
     }

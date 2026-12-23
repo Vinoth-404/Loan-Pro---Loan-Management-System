@@ -23,6 +23,7 @@ function invalidatePlatformAll() {
     'dashboard',
     'companies',
     'deletion-requests',
+    'closure-requests',
     'settings',
   ])
 }
@@ -225,6 +226,174 @@ export async function rejectSuperAdminDeletionRequest(
   const { data } = await superAdminApi.post(
     `/super-admin/deletion-requests/${requestId}/reject`,
     { reason }
+  )
+  invalidatePlatformAll()
+  return data
+}
+
+export async function fetchSuperAdminClosureRequests({
+  status = 'Pending',
+  search = '',
+  page = 1,
+  limit = 15,
+  signal,
+} = {}) {
+  const key = buildCacheKey('closure-requests', {
+    status,
+    search,
+    page,
+    limit,
+  })
+  return cachedQuery({
+    namespace: 'platform',
+    key,
+    ttlMs: 25_000,
+    signal,
+    fetcher: async (requestSignal) => {
+      const { data } = await superAdminApi.get('/super-admin/closure-requests', {
+        params: {
+          status,
+          search: search || undefined,
+          page,
+          limit,
+        },
+        signal: requestSignal,
+      })
+      return data
+    },
+  })
+}
+
+export async function fetchSuperAdminClosureRequestDetails(requestId, signal) {
+  const key = buildCacheKey('closure-requests', { detail: requestId })
+  return cachedQuery({
+    namespace: 'platform',
+    key,
+    ttlMs: 20_000,
+    signal,
+    fetcher: async (requestSignal) => {
+      const { data } = await superAdminApi.get(
+        `/super-admin/closure-requests/${requestId}`,
+        { signal: requestSignal }
+      )
+      return data
+    },
+  })
+}
+
+export async function approveSuperAdminClosureRequest(
+  requestId,
+  { approvalNote, confirmAcknowledged } = {}
+) {
+  const { data } = await superAdminApi.post(
+    `/super-admin/closure-requests/${requestId}/approve`,
+    {
+      approvalNote,
+      confirmAcknowledged: Boolean(confirmAcknowledged),
+    }
+  )
+  invalidatePlatformAll()
+  return data
+}
+
+export async function rejectSuperAdminClosureRequest(
+  requestId,
+  { rejectionReason } = {}
+) {
+  const { data } = await superAdminApi.post(
+    `/super-admin/closure-requests/${requestId}/reject`,
+    { rejectionReason }
+  )
+  invalidatePlatformAll()
+  return data
+}
+
+export async function fetchSuperAdminRetentionPolicy(signal) {
+  const key = buildCacheKey('settings', { kind: 'retention-policy' })
+  return cachedQuery({
+    namespace: 'platform',
+    key,
+    ttlMs: 25_000,
+    signal,
+    fetcher: async (requestSignal) => {
+      const { data } = await superAdminApi.get(
+        '/super-admin/settings/retention-policy',
+        { signal: requestSignal }
+      )
+      return data
+    },
+  })
+}
+
+export async function updateSuperAdminRetentionPolicy({ retentionDays }) {
+  const { data } = await superAdminApi.put(
+    '/super-admin/settings/retention-policy',
+    { retentionDays }
+  )
+  invalidatePlatformAll()
+  return data
+}
+
+export async function fetchSuperAdminDeletionEligibility(companyId, signal) {
+  const { data } = await superAdminApi.get(
+    `/super-admin/companies/${companyId}/deletion-eligibility`,
+    { signal }
+  )
+  return data
+}
+
+export async function updateSuperAdminCompanyLegalHold(
+  companyId,
+  { legalHold, reason } = {}
+) {
+  const { data } = await superAdminApi.patch(
+    `/super-admin/companies/${companyId}/legal-hold`,
+    {
+      legalHold: Boolean(legalHold),
+      reason: reason || '',
+    }
+  )
+  invalidatePlatformAll()
+  return data
+}
+
+export async function exportSuperAdminCompanyData(companyId) {
+  const response = await superAdminApi.get(
+    `/super-admin/companies/${companyId}/export`,
+    { responseType: 'blob' }
+  )
+  const disposition = response.headers?.['content-disposition'] || ''
+  const match = /filename="?([^"]+)"?/i.exec(disposition)
+  const fileName = match ? match[1] : `loan-pro-company-${companyId}-export.json`
+  const checksum = response.headers?.['x-export-checksum'] || null
+
+  const blob =
+    response.data instanceof Blob
+      ? response.data
+      : new Blob([JSON.stringify(response.data)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = fileName
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
+  invalidatePlatformAll()
+  return { fileName, checksum }
+}
+
+export async function permanentlyDeleteSuperAdminCompany(
+  companyId,
+  { confirmedCompanyName, password, finalConfirm } = {}
+) {
+  const { data } = await superAdminApi.post(
+    `/super-admin/companies/${companyId}/permanent-delete`,
+    {
+      confirmedCompanyName,
+      password,
+      finalConfirm: Boolean(finalConfirm),
+    }
   )
   invalidatePlatformAll()
   return data

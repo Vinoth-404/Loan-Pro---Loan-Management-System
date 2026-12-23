@@ -294,6 +294,18 @@ async function assertCompanyActiveForUser(user, conn = pool) {
       403
     );
   }
+  if (company.status === 'Closed') {
+    throw new AppError(
+      'Your company account has been closed. Access to this workspace is disabled.',
+      403
+    );
+  }
+  if (company.status === 'Permanently Deleted') {
+    throw new AppError(
+      'Your company account has been permanently deleted.',
+      403
+    );
+  }
 }
 
 async function loginUser({

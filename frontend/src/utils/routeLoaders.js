@@ -43,6 +43,8 @@ export const loadSuperAdminDashboardPage = () => import('../pages/superAdmin/Sup
 export const loadSuperAdminCompaniesPage = () => import('../pages/superAdmin/SuperAdminCompaniesPage')
 export const loadSuperAdminDeletionRequestsPage = () =>
   import('../pages/superAdmin/SuperAdminDeletionRequestsPage')
+export const loadSuperAdminClosureRequestsPage = () =>
+  import('../pages/superAdmin/SuperAdminClosureRequestsPage')
 export const loadSuperAdminSettingsPage = () => import('../pages/superAdmin/SuperAdminSettingsPage')
 
 export const RegisterPage = lazy(loadRegisterPage)
@@ -86,6 +88,7 @@ export const SuperAdminLoginPage = lazy(loadSuperAdminLoginPage)
 export const SuperAdminDashboardPage = lazy(loadSuperAdminDashboardPage)
 export const SuperAdminCompaniesPage = lazy(loadSuperAdminCompaniesPage)
 export const SuperAdminDeletionRequestsPage = lazy(loadSuperAdminDeletionRequestsPage)
+export const SuperAdminClosureRequestsPage = lazy(loadSuperAdminClosureRequestsPage)
 export const SuperAdminSettingsPage = lazy(loadSuperAdminSettingsPage)
 
 const prefetchedPaths = new Set()
@@ -121,6 +124,7 @@ const ROUTE_PREFETCH_MAP = [
   { match: (p) => p === '/super-admin/dashboard', load: loadSuperAdminDashboardPage },
   { match: (p) => p === '/super-admin/companies', load: loadSuperAdminCompaniesPage },
   { match: (p) => p === '/super-admin/deletion-requests', load: loadSuperAdminDeletionRequestsPage },
+  { match: (p) => p === '/super-admin/closure-requests', load: loadSuperAdminClosureRequestsPage },
   { match: (p) => p === '/super-admin/settings', load: loadSuperAdminSettingsPage },
 ]
 

@@ -10,6 +10,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  ShieldAlert,
   UserX,
   X,
 } from 'lucide-react'
@@ -37,6 +38,11 @@ const SUPER_ADMIN_NAV_ITEMS = [
     label: 'Account Deletion Requests',
     to: '/super-admin/deletion-requests',
     icon: UserX,
+  },
+  {
+    label: 'Company Closure Requests',
+    to: '/super-admin/closure-requests',
+    icon: ShieldAlert,
   },
   {
     label: 'Settings',
