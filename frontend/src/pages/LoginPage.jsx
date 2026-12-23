@@ -26,7 +26,8 @@ export default function LoginPage() {
   const [apiError, setApiError] = useState('')
   const [setupRequired, setSetupRequired] = useState(false)
 
-  const { user, setAuthenticatedUser } = useAuth()
+  const { user, sessionNotice, setAuthenticatedUser, clearSessionNotice } =
+    useAuth()
   const navigate = useNavigate()
 
   const {
@@ -77,6 +78,7 @@ export default function LoginPage() {
     if (isSubmitting) return
 
     setApiError('')
+    clearSessionNotice?.()
     const isValid = validateAll(['username', 'password'])
     if (!isValid) return
 
@@ -93,7 +95,7 @@ export default function LoginPage() {
       setApiError(
         extractApiError(
           error,
-          'Unable to sign in. Please check your credentials and try again.'
+          'Unable to sign in right now. Please try again.'
         )
       )
     } finally {
@@ -121,6 +123,14 @@ export default function LoginPage() {
               Run First-Time Setup
             </Link>
           </div>
+        ) : null}
+
+        {sessionNotice && !apiError ? (
+          <StatusBanner
+            tone="info"
+            title="Session update"
+            message={sessionNotice}
+          />
         ) : null}
 
         {apiError ? (

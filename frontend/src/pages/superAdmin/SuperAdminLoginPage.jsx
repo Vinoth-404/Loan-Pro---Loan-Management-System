@@ -96,7 +96,7 @@ export default function SuperAdminLoginPage() {
       setApiError(
         extractSuperAdminApiError(
           error,
-          'Unable to sign in. Verify your Super Admin credentials and try again.'
+          'Unable to sign in right now. Please try again.'
         )
       )
     } finally {
@@ -109,8 +109,20 @@ export default function SuperAdminLoginPage() {
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
         {(noticeMessage || sessionNotice) && !apiError ? (
           <StatusBanner
-            tone="success"
-            title="Password updated"
+            tone={
+              String(noticeMessage || sessionNotice)
+                .toLowerCase()
+                .includes('password')
+                ? 'success'
+                : 'info'
+            }
+            title={
+              String(noticeMessage || sessionNotice)
+                .toLowerCase()
+                .includes('password')
+                ? 'Password updated'
+                : 'Session update'
+            }
             message={noticeMessage || sessionNotice}
           />
         ) : null}

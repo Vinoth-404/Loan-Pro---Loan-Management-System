@@ -1,16 +1,20 @@
 import superAdminApi, {
+  advanceSuperAdminSession,
+  broadcastSuperAdminAuthEvent,
   clearSuperAdminAccessToken,
   hasSuperAdminSessionHint,
   markSuperAdminSessionHint,
   performSuperAdminTokenRefresh,
   setSuperAdminAccessToken,
-} from './superAdminApi'
+} from './superAdminApi.js'
 import {
   buildCacheKey,
+  buildPlatformScopeKey,
   cachedQuery,
   clearCacheNamespace,
   invalidateCachePrefixes,
-} from '../utils/queryCache'
+  setCacheScope,
+} from '../utils/queryCache.js'
 
 export { hasSuperAdminSessionHint }
 
@@ -29,14 +33,22 @@ export async function loginSuperAdmin({
   password,
   rememberMe = false,
 }) {
+  advanceSuperAdminSession({ abortPending: true })
+  clearCacheNamespace('platform')
+  markSuperAdminSessionHint(false)
+
   const { data } = await superAdminApi.post('/super-admin/auth/login', {
     identifier: identifier ?? username,
     password,
     rememberMe,
   })
-  clearCacheNamespace('platform')
   setSuperAdminAccessToken(data.accessToken)
   markSuperAdminSessionHint(true)
+  setCacheScope('platform', buildPlatformScopeKey(data.user))
+  broadcastSuperAdminAuthEvent('LOGIN', {
+    userId: data.user?.id || null,
+    role: 'Super Admin',
+  })
   return data
 }
 
@@ -45,12 +57,15 @@ export function refreshSuperAdminSession() {
 }
 
 export async function logoutSuperAdmin() {
+  advanceSuperAdminSession({ abortPending: true })
+  clearSuperAdminAccessToken()
+  markSuperAdminSessionHint(false)
+  clearCacheNamespace('platform')
+  broadcastSuperAdminAuthEvent('LOGOUT')
   try {
     await superAdminApi.post('/super-admin/auth/logout')
-  } finally {
-    clearCacheNamespace('platform')
-    clearSuperAdminAccessToken()
-    markSuperAdminSessionHint(false)
+  } catch {
+    // Best-effort server cookie revocation; client session is already cleared
   }
 }
 

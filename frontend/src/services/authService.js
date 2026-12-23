@@ -1,14 +1,22 @@
 import api, {
+  advanceTenantSession,
+  broadcastTenantAuthEvent,
   clearAccessToken,
   hasSessionHint,
   markSessionHint,
   performTokenRefresh,
   setAccessToken,
-} from './api'
+} from './api.js'
+import { buildTenantScopeKey, clearCacheNamespace, setCacheScope } from '../utils/queryCache.js'
 
 export { hasSessionHint }
 
 export async function login({ identifier, password, rememberMe = false }) {
+  // End any prior session's pending requests and cached data before authenticating new user
+  advanceTenantSession({ abortPending: true })
+  clearCacheNamespace('tenant')
+  markSessionHint(false)
+
   const { data } = await api.post('/auth/login', {
     identifier,
     password,
@@ -16,6 +24,12 @@ export async function login({ identifier, password, rememberMe = false }) {
   })
   setAccessToken(data.accessToken)
   markSessionHint(true)
+  setCacheScope('tenant', buildTenantScopeKey(data.user))
+  broadcastTenantAuthEvent('LOGIN', {
+    userId: data.user?.id || null,
+    companyId: data.user?.companyId || null,
+    role: data.user?.role || null,
+  })
   return data
 }
 
@@ -53,10 +67,14 @@ export async function changePassword({
 }
 
 export async function logout() {
+  advanceTenantSession({ abortPending: true })
+  clearAccessToken()
+  markSessionHint(false)
+  clearCacheNamespace('tenant')
+  broadcastTenantAuthEvent('LOGOUT')
   try {
     await api.post('/auth/logout')
-  } finally {
-    clearAccessToken()
-    markSessionHint(false)
+  } catch {
+    // Best-effort server cookie revocation; client session is already cleared
   }
 }

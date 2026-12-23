@@ -8,6 +8,7 @@ import { AuthProvider } from './context/AuthContext'
 import { SettingsProvider } from './context/SettingsContext'
 import { SuperAdminAuthProvider } from './context/SuperAdminAuthContext'
 import { useAuth } from './hooks/useAuth'
+import { useSuperAdminAuth } from './hooks/useSuperAdminAuth'
 import LoginPage from './pages/LoginPage'
 import {
   AccountsPage,
@@ -49,6 +50,10 @@ import {
   SuperAdminSettingsPage,
 } from './utils/routeLoaders'
 import { getManagerDefaultRoute } from './utils/portalPaths'
+import {
+  buildPlatformScopeKey,
+  buildTenantScopeKey,
+} from './utils/queryCache'
 
 function RouteScreenFallback() {
   return (
@@ -63,7 +68,16 @@ function AuthenticatedTenantShell() {
   if (!isAuthReady || !user) {
     return <Outlet />
   }
-  return <PersistentAdminShell />
+  return <PersistentAdminShell key={buildTenantScopeKey(user) || 'tenant'} />
+}
+
+function AuthenticatedSuperAdminShell() {
+  const { superAdmin } = useSuperAdminAuth()
+  return (
+    <PersistentSuperAdminShell
+      key={buildPlatformScopeKey(superAdmin) || 'platform'}
+    />
+  )
 }
 
 function CustomersRouteView() {
@@ -92,7 +106,7 @@ function SuperAdminRoutesView() {
         <Routes>
           <Route path="login" element={<SuperAdminLoginPage />} />
           <Route element={<SuperAdminProtectedRoute />}>
-            <Route element={<PersistentSuperAdminShell />}>
+            <Route element={<AuthenticatedSuperAdminShell />}>
               <Route path="dashboard" element={<SuperAdminDashboardPage />} />
               <Route path="companies" element={<SuperAdminCompaniesPage />} />
               <Route

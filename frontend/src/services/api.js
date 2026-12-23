@@ -1,73 +1,67 @@
 import axios from 'axios'
+import {
+  classifyApiError,
+  combineAbortSignals,
+  createSessionCoordinator,
+  createStaleSessionError,
+  isJwtExpiringSoon,
+  isStaleSessionError,
+} from '../utils/sessionRuntime.js'
 
-const SESSION_HINT_KEY = 'lpm_has_session'
-
-let accessToken = null
-let refreshPromise = null
-const sessionExpiredListeners = new Set()
+const coordinator = createSessionCoordinator({
+  hintKey: 'lpm_has_session',
+  syncStorageKey: 'lpm_has_session_sync',
+  broadcastChannelName: 'lpm_tenant_auth_channel',
+  eventStorageKey: 'lpm_tenant_auth_event',
+  lockName: 'lpm_tenant_refresh_lock',
+})
 
 export function markSessionHint(active) {
-  try {
-    if (active) {
-      sessionStorage.setItem(SESSION_HINT_KEY, '1')
-    } else {
-      sessionStorage.removeItem(SESSION_HINT_KEY)
-    }
-  } catch {
-    // Ignore storage access errors
-  }
+  coordinator.markHint(active)
 }
 
 export function hasSessionHint() {
-  try {
-    return sessionStorage.getItem(SESSION_HINT_KEY) === '1'
-  } catch {
-    return false
-  }
+  return coordinator.hasHint()
 }
 
 export function getAccessToken() {
-  return accessToken
+  return coordinator.getToken()
 }
 
 export function setAccessToken(token) {
-  accessToken = token || null
+  coordinator.setToken(token)
 }
 
 export function clearAccessToken() {
-  accessToken = null
+  coordinator.clearToken()
+}
+
+export function getTenantSessionEpoch() {
+  return coordinator.getEpoch()
+}
+
+export function advanceTenantSession(options) {
+  coordinator.clearToken()
+  return coordinator.advanceSession(options)
 }
 
 export function onSessionExpired(listener) {
-  sessionExpiredListeners.add(listener)
-  return () => {
-    sessionExpiredListeners.delete(listener)
-  }
+  return coordinator.onExpired(listener)
 }
 
-function notifySessionExpired() {
-  clearAccessToken()
-  markSessionHint(false)
-  for (const listener of sessionExpiredListeners) {
-    try {
-      listener()
-    } catch {
-      // Ignore listener errors
-    }
-  }
+export function subscribeTenantAuthEvents(listener) {
+  return coordinator.subscribeCrossTabEvents(listener)
+}
+
+export function broadcastTenantAuthEvent(type, payload) {
+  coordinator.broadcastEvent(type, payload)
 }
 
 export function extractApiError(
   error,
   fallbackMessage = 'Something went wrong. Please try again.'
 ) {
-  if (error?.response?.data?.message) {
-    return error.response.data.message
-  }
-  if (error?.code === 'ERR_NETWORK') {
-    return 'Unable to reach the server. Please check if the backend is running.'
-  }
-  return fallbackMessage
+  return classifyApiError(error, fallbackMessage)
 }
 
 function setAuthHeader(headers, token) {
@@ -87,69 +81,118 @@ function hasAuthHeader(headers) {
   return Boolean(headers.Authorization || headers.authorization)
 }
 
+function isAuthLifecycleUrl(url = '') {
+  return (
+    url.includes('/auth/login') ||
+    url.includes('/auth/refresh') ||
+    url.includes('/auth/logout') ||
+    url.includes('/auth/register')
+  )
+}
+
 const api = axios.create({
   baseURL: import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000/api',
-  timeout: 10000,
+  timeout: 15000,
   withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
 })
 
-/**
- * Single-flight refresh lock shared across AuthContext session restoration
- * and automatic 401 retry interceptors to prevent refresh-token rotation races.
- */
-export async function performTokenRefresh() {
-  if (!refreshPromise) {
-    refreshPromise = api
-      .post('/auth/refresh')
-      .then(({ data }) => {
-        setAccessToken(data.accessToken)
-        markSessionHint(true)
-        return data
-      })
-      .catch((error) => {
-        const status = error?.response?.status
-        if (status === 401 || status === 403) {
-          notifySessionExpired()
-        } else {
-          clearAccessToken()
-        }
-        throw error
-      })
-      .finally(() => {
-        refreshPromise = null
-      })
-  }
-  return refreshPromise
+export async function performTokenRefresh(options = {}) {
+  return coordinator.executeSingleFlightRefresh(async () => {
+    const { data } = await api.post('/auth/refresh')
+    return data
+  }, options)
 }
 
-api.interceptors.request.use((config) => {
-  if (accessToken && !hasAuthHeader(config.headers)) {
-    setAuthHeader(config.headers, accessToken)
+export async function ensureFreshAccessToken() {
+  const token = coordinator.getToken()
+  if (!token || isJwtExpiringSoon(token, 60)) {
+    return performTokenRefresh({ bypassCooldown: true })
+  }
+  return { accessToken: token }
+}
+
+api.interceptors.request.use(async (config) => {
+  const requestUrl = config?.url || ''
+  if (config._sessionEpoch === undefined) {
+    config._sessionEpoch = coordinator.getEpoch()
+  }
+
+  const isAuthEndpoint = isAuthLifecycleUrl(requestUrl)
+
+  if (!isAuthEndpoint) {
+    if (config._sessionEpoch !== coordinator.getEpoch()) {
+      throw createStaleSessionError()
+    }
+
+    const currentToken = coordinator.getToken()
+    if (
+      currentToken &&
+      !hasAuthHeader(config.headers) &&
+      isJwtExpiringSoon(currentToken, 45) &&
+      !config._retry
+    ) {
+      try {
+        const refreshed = await performTokenRefresh()
+        if (config._sessionEpoch !== coordinator.getEpoch()) {
+          throw createStaleSessionError()
+        }
+        if (refreshed?.accessToken) {
+          setAuthHeader(config.headers, refreshed.accessToken)
+        }
+      } catch (err) {
+        if (isStaleSessionError(err) || err?.response?.status === 401 || err?.response?.status === 403) {
+          throw err
+        }
+        // On transient network errors before retry, allow request with current token
+      }
+    }
+
+    config.signal = combineAbortSignals(config.signal, coordinator.getAbortSignal())
+  }
+
+  const latestToken = coordinator.getToken()
+  if (latestToken && !hasAuthHeader(config.headers) && !isAuthEndpoint) {
+    setAuthHeader(config.headers, latestToken)
   }
   return config
 })
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const reqEpoch = response?.config?._sessionEpoch
+    const requestUrl = response?.config?.url || ''
+    if (
+      reqEpoch !== undefined &&
+      !isAuthLifecycleUrl(requestUrl) &&
+      reqEpoch !== coordinator.getEpoch()
+    ) {
+      return Promise.reject(createStaleSessionError())
+    }
+    return response
+  },
   async (error) => {
-    const originalRequest = error.config
+    const originalRequest = error?.config
     const requestUrl = originalRequest?.url || ''
+    const isAuthEndpoint = isAuthLifecycleUrl(requestUrl)
 
-    const isAuthEndpoint =
-      requestUrl.includes('/auth/login') ||
-      requestUrl.includes('/auth/refresh') ||
-      requestUrl.includes('/auth/logout')
+    if (
+      originalRequest?._sessionEpoch !== undefined &&
+      !isAuthEndpoint &&
+      originalRequest._sessionEpoch !== coordinator.getEpoch()
+    ) {
+      return Promise.reject(createStaleSessionError())
+    }
 
-    const errorMsg = String(error.response?.data?.message || '').toLowerCase()
+    const errorMsg = String(error?.response?.data?.message || '').toLowerCase()
     const isPasswordVerificationFailure =
       requestUrl.includes('/account-deletion-requests') &&
       !errorMsg.includes('token')
 
     if (
-      error.response?.status === 401 &&
+      error?.response?.status === 401 &&
       originalRequest &&
       !originalRequest._retry &&
       !isAuthEndpoint &&
@@ -158,6 +201,9 @@ api.interceptors.response.use(
       originalRequest._retry = true
       try {
         const refreshed = await performTokenRefresh()
+        if (originalRequest._sessionEpoch !== coordinator.getEpoch()) {
+          return Promise.reject(createStaleSessionError())
+        }
         setAuthHeader(originalRequest.headers, refreshed.accessToken)
         return api(originalRequest)
       } catch (refreshError) {
