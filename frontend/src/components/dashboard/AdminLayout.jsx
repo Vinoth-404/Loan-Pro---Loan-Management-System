@@ -19,6 +19,7 @@ import {
   UserCog,
   Users,
   Wallet,
+  WifiOff,
   X,
 } from 'lucide-react'
 import { useAuth } from '../../hooks/useAuth'
@@ -260,7 +261,7 @@ function AdminShellFrame({ title, companyName, children }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [tabletSidebarCollapsed, setTabletSidebarCollapsed] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
-  const { user, signOut } = useAuth()
+  const { user, signOut, sessionConnectionIssue, retryConnection } = useAuth()
   const { preferences } = useSettings()
   const navigate = useNavigate()
   const resolvedCompanyName =
@@ -414,7 +415,27 @@ function AdminShellFrame({ title, companyName, children }) {
         </header>
 
         {/* Main Content */}
-        <main className="min-w-0 flex-1 p-3 sm:p-6 lg:p-8">{children}</main>
+        <main className="min-w-0 flex-1 p-3 sm:p-6 lg:p-8">
+          {sessionConnectionIssue ? (
+            <div
+              role="status"
+              className="mx-auto mb-4 flex max-w-7xl flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E7EB] bg-white px-4 py-2.5 text-xs text-[#111111]"
+            >
+              <div className="flex items-center gap-2">
+                <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#4B5563]" aria-hidden="true" />
+                <span>{sessionConnectionIssue}</span>
+              </div>
+              <button
+                type="button"
+                onClick={retryConnection}
+                className="inline-flex h-8 shrink-0 items-center rounded-lg border border-[#111111] bg-white px-3 text-[11px] font-medium text-[#111111] transition-colors hover:bg-[#F3F4F6]"
+              >
+                Retry Now
+              </button>
+            </div>
+          ) : null}
+          {children}
+        </main>
       </div>
     </div>
   )

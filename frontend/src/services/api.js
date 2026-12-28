@@ -14,6 +14,8 @@ const coordinator = createSessionCoordinator({
   broadcastChannelName: 'lpm_tenant_auth_channel',
   eventStorageKey: 'lpm_tenant_auth_event',
   lockName: 'lpm_tenant_refresh_lock',
+  resolveScope: (u) =>
+    u ? `tenant:${u.companyId || 0}:${u.id}:${u.role || ''}` : null,
 })
 
 export function markSessionHint(active) {
@@ -49,6 +51,14 @@ export function onSessionExpired(listener) {
   return coordinator.onExpired(listener)
 }
 
+export function onTenantTokenUpdated(listener) {
+  return coordinator.onTokenUpdated(listener)
+}
+
+export function setTenantSessionScope(user) {
+  coordinator.setScope(user)
+}
+
 export function subscribeTenantAuthEvents(listener) {
   return coordinator.subscribeCrossTabEvents(listener)
 }
@@ -81,6 +91,16 @@ function hasAuthHeader(headers) {
   return Boolean(headers.Authorization || headers.authorization)
 }
 
+function extractBearerToken(headers) {
+  if (!headers) return ''
+  const raw =
+    typeof headers.get === 'function'
+      ? headers.get('Authorization')
+      : headers.Authorization || headers.authorization || ''
+  const str = String(raw || '')
+  return str.startsWith('Bearer ') ? str.slice(7).trim() : ''
+}
+
 function isAuthLifecycleUrl(url = '') {
   return (
     url.includes('/auth/login') ||
@@ -106,10 +126,14 @@ export async function performTokenRefresh(options = {}) {
   }, options)
 }
 
-export async function ensureFreshAccessToken() {
+export async function ensureFreshAccessToken({ force = false } = {}) {
   const token = coordinator.getToken()
-  if (!token || isJwtExpiringSoon(token, 60)) {
-    return performTokenRefresh({ bypassCooldown: true })
+  if (force || !token || isJwtExpiringSoon(token, 65)) {
+    const online = typeof navigator === 'undefined' || navigator.onLine !== false
+    return performTokenRefresh({
+      bypassCooldown: online,
+      forceRefresh: Boolean(force),
+    })
   }
   return { accessToken: token }
 }
@@ -134,8 +158,12 @@ api.interceptors.request.use(async (config) => {
       isJwtExpiringSoon(currentToken, 45) &&
       !config._retry
     ) {
+      const alreadyExpired = isJwtExpiringSoon(currentToken, 0)
+      const online = typeof navigator === 'undefined' || navigator.onLine !== false
       try {
-        const refreshed = await performTokenRefresh()
+        const refreshed = await performTokenRefresh({
+          bypassCooldown: alreadyExpired && online,
+        })
         if (config._sessionEpoch !== coordinator.getEpoch()) {
           throw createStaleSessionError()
         }
@@ -143,10 +171,15 @@ api.interceptors.request.use(async (config) => {
           setAuthHeader(config.headers, refreshed.accessToken)
         }
       } catch (err) {
-        if (isStaleSessionError(err) || err?.response?.status === 401 || err?.response?.status === 403) {
+        if (
+          isStaleSessionError(err) ||
+          err?.response?.status === 401 ||
+          err?.response?.status === 403 ||
+          alreadyExpired
+        ) {
           throw err
         }
-        // On transient network errors before retry, allow request with current token
+        // If current token has remaining validity before expiry, allow request cleanly
       }
     }
 
@@ -188,7 +221,10 @@ api.interceptors.response.use(
 
     const errorMsg = String(error?.response?.data?.message || '').toLowerCase()
     const isPasswordVerificationFailure =
-      requestUrl.includes('/account-deletion-requests') &&
+      (requestUrl.includes('/account-deletion-requests') ||
+        requestUrl.includes('/auth/change-password') ||
+        requestUrl.includes('/settings/security/change-password') ||
+        requestUrl.includes('/company-closure')) &&
       !errorMsg.includes('token')
 
     if (
@@ -200,11 +236,28 @@ api.interceptors.response.use(
     ) {
       originalRequest._retry = true
       try {
-        const refreshed = await performTokenRefresh()
+        const sentToken = extractBearerToken(originalRequest.headers)
+        const currentToken = coordinator.getToken()
+        let nextToken = null
+        if (
+          currentToken &&
+          sentToken &&
+          currentToken !== sentToken &&
+          !isJwtExpiringSoon(currentToken, 15)
+        ) {
+          nextToken = currentToken
+        } else {
+          const online =
+            typeof navigator === 'undefined' || navigator.onLine !== false
+          const refreshed = await performTokenRefresh({ bypassCooldown: online })
+          nextToken = refreshed?.accessToken || coordinator.getToken()
+        }
         if (originalRequest._sessionEpoch !== coordinator.getEpoch()) {
           return Promise.reject(createStaleSessionError())
         }
-        setAuthHeader(originalRequest.headers, refreshed.accessToken)
+        if (nextToken) {
+          setAuthHeader(originalRequest.headers, nextToken)
+        }
         return api(originalRequest)
       } catch (refreshError) {
         return Promise.reject(refreshError)

@@ -6,6 +6,7 @@ import superAdminApi, {
   markSuperAdminSessionHint,
   performSuperAdminTokenRefresh,
   setSuperAdminAccessToken,
+  setSuperAdminSessionScope,
 } from './superAdminApi.js'
 import {
   buildCacheKey,
@@ -43,6 +44,7 @@ export async function loginSuperAdmin({
     password,
     rememberMe,
   })
+  setSuperAdminSessionScope(data.user)
   setSuperAdminAccessToken(data.accessToken)
   markSuperAdminSessionHint(true)
   setCacheScope('platform', buildPlatformScopeKey(data.user))

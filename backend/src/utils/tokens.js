@@ -130,11 +130,24 @@ function parseCookies(cookieHeader) {
   return cookies;
 }
 
+function resolveCookieSecuritySettings() {
+  const isProd = env.nodeEnv === 'production';
+  const configuredSameSite = env.cookieSameSite || 'lax';
+  // Browsers reject SameSite=None unless Secure=true
+  const sameSite =
+    configuredSameSite === 'none' && isProd ? 'none' : configuredSameSite === 'strict' ? 'strict' : 'lax';
+  return {
+    sameSite,
+    secure: isProd,
+  };
+}
+
 function getRefreshCookieOptions(maxAgeMs) {
+  const { sameSite, secure } = resolveCookieSecuritySettings();
   const options = {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: env.nodeEnv === 'production',
+    sameSite,
+    secure,
     path: '/api/auth',
   };
   if (typeof maxAgeMs === 'number' && maxAgeMs > 0) {
@@ -144,10 +157,11 @@ function getRefreshCookieOptions(maxAgeMs) {
 }
 
 function getSuperAdminRefreshCookieOptions(maxAgeMs) {
+  const { sameSite, secure } = resolveCookieSecuritySettings();
   const options = {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: env.nodeEnv === 'production',
+    sameSite,
+    secure,
     path: '/api/super-admin/auth',
   };
   if (typeof maxAgeMs === 'number' && maxAgeMs > 0) {

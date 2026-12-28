@@ -14,6 +14,7 @@ const coordinator = createSessionCoordinator({
   broadcastChannelName: 'lpm_sa_auth_channel',
   eventStorageKey: 'lpm_sa_auth_event',
   lockName: 'lpm_sa_refresh_lock',
+  resolveScope: (u) => (u ? `platform:${u.id}` : null),
 })
 
 export function markSuperAdminSessionHint(active) {
@@ -49,6 +50,14 @@ export function onSuperAdminSessionExpired(listener) {
   return coordinator.onExpired(listener)
 }
 
+export function onSuperAdminTokenUpdated(listener) {
+  return coordinator.onTokenUpdated(listener)
+}
+
+export function setSuperAdminSessionScope(user) {
+  coordinator.setScope(user)
+}
+
 export function subscribeSuperAdminAuthEvents(listener) {
   return coordinator.subscribeCrossTabEvents(listener)
 }
@@ -81,6 +90,16 @@ function hasAuthHeader(headers) {
   return Boolean(headers.Authorization || headers.authorization)
 }
 
+function extractBearerToken(headers) {
+  if (!headers) return ''
+  const raw =
+    typeof headers.get === 'function'
+      ? headers.get('Authorization')
+      : headers.Authorization || headers.authorization || ''
+  const str = String(raw || '')
+  return str.startsWith('Bearer ') ? str.slice(7).trim() : ''
+}
+
 function isSuperAdminAuthLifecycleUrl(url = '') {
   return (
     url.includes('/super-admin/auth/login') ||
@@ -105,10 +124,14 @@ export async function performSuperAdminTokenRefresh(options = {}) {
   }, options)
 }
 
-export async function ensureFreshSuperAdminAccessToken() {
+export async function ensureFreshSuperAdminAccessToken({ force = false } = {}) {
   const token = coordinator.getToken()
-  if (!token || isJwtExpiringSoon(token, 60)) {
-    return performSuperAdminTokenRefresh({ bypassCooldown: true })
+  if (force || !token || isJwtExpiringSoon(token, 65)) {
+    const online = typeof navigator === 'undefined' || navigator.onLine !== false
+    return performSuperAdminTokenRefresh({
+      bypassCooldown: online,
+      forceRefresh: Boolean(force),
+    })
   }
   return { accessToken: token }
 }
@@ -133,8 +156,12 @@ superAdminApi.interceptors.request.use(async (config) => {
       isJwtExpiringSoon(currentToken, 45) &&
       !config._retry
     ) {
+      const alreadyExpired = isJwtExpiringSoon(currentToken, 0)
+      const online = typeof navigator === 'undefined' || navigator.onLine !== false
       try {
-        const refreshed = await performSuperAdminTokenRefresh()
+        const refreshed = await performSuperAdminTokenRefresh({
+          bypassCooldown: alreadyExpired && online,
+        })
         if (config._sessionEpoch !== coordinator.getEpoch()) {
           throw createStaleSessionError()
         }
@@ -142,7 +169,12 @@ superAdminApi.interceptors.request.use(async (config) => {
           setAuthHeader(config.headers, refreshed.accessToken)
         }
       } catch (err) {
-        if (isStaleSessionError(err) || err?.response?.status === 401 || err?.response?.status === 403) {
+        if (
+          isStaleSessionError(err) ||
+          err?.response?.status === 401 ||
+          err?.response?.status === 403 ||
+          alreadyExpired
+        ) {
           throw err
         }
       }
@@ -186,7 +218,8 @@ superAdminApi.interceptors.response.use(
 
     const errorMsg = String(error?.response?.data?.message || '').toLowerCase()
     const isPasswordVerificationFailure =
-      requestUrl.includes('/super-admin/settings/password') &&
+      (requestUrl.includes('/super-admin/settings/password') ||
+        requestUrl.includes('/permanent-delete')) &&
       !errorMsg.includes('token')
 
     if (
@@ -198,11 +231,30 @@ superAdminApi.interceptors.response.use(
     ) {
       originalRequest._retry = true
       try {
-        const refreshed = await performSuperAdminTokenRefresh()
+        const sentToken = extractBearerToken(originalRequest.headers)
+        const currentToken = coordinator.getToken()
+        let nextToken = null
+        if (
+          currentToken &&
+          sentToken &&
+          currentToken !== sentToken &&
+          !isJwtExpiringSoon(currentToken, 15)
+        ) {
+          nextToken = currentToken
+        } else {
+          const online =
+            typeof navigator === 'undefined' || navigator.onLine !== false
+          const refreshed = await performSuperAdminTokenRefresh({
+            bypassCooldown: online,
+          })
+          nextToken = refreshed?.accessToken || coordinator.getToken()
+        }
         if (originalRequest._sessionEpoch !== coordinator.getEpoch()) {
           return Promise.reject(createStaleSessionError())
         }
-        setAuthHeader(originalRequest.headers, refreshed.accessToken)
+        if (nextToken) {
+          setAuthHeader(originalRequest.headers, nextToken)
+        }
         return superAdminApi(originalRequest)
       } catch (refreshError) {
         return Promise.reject(refreshError)

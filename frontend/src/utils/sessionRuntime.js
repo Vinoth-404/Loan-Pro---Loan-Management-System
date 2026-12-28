@@ -34,10 +34,81 @@ export function decodeJwtPayload(token) {
   }
 }
 
-export function isJwtExpiringSoon(token, bufferSeconds = 45) {
+export function getJwtExpiryMs(token) {
   const payload = decodeJwtPayload(token)
-  if (!payload || typeof payload.exp !== 'number') return false
-  return payload.exp * 1000 - Date.now() <= bufferSeconds * 1000
+  if (!payload || typeof payload.exp !== 'number') return null
+  return payload.exp * 1000
+}
+
+export function getJwtIssuedAtMs(token) {
+  const payload = decodeJwtPayload(token)
+  if (!payload || typeof payload.iat !== 'number') return null
+  return payload.iat * 1000
+}
+
+export function isJwtExpiringSoon(token, bufferSeconds = 45) {
+  const expMs = getJwtExpiryMs(token)
+  if (expMs === null) return false
+  if (bufferSeconds <= 0) {
+    return expMs - Date.now() <= 0
+  }
+  const iatMs = getJwtIssuedAtMs(token)
+  let effectiveBufferMs = bufferSeconds * 1000
+  if (iatMs !== null && expMs > iatMs) {
+    const ttlMs = expMs - iatMs
+    // Avoid immediate re-refresh loops for short-lived tokens (e.g., <= 120s in tests)
+    if (ttlMs < effectiveBufferMs * 2) {
+      effectiveBufferMs = Math.max(1000, Math.floor(ttlMs * 0.25))
+    }
+  }
+  return expMs - Date.now() <= effectiveBufferMs
+}
+
+export function getProactiveRefreshDelayMs(token, leadSeconds = 60) {
+  const expMs = getJwtExpiryMs(token)
+  if (expMs === null) return null
+  const iatMs = getJwtIssuedAtMs(token)
+  const ttlMs =
+    iatMs !== null && expMs > iatMs ? expMs - iatMs : 15 * 60 * 1000
+  const leadMs = Math.min(
+    leadSeconds * 1000,
+    Math.max(2000, Math.floor(ttlMs * 0.2))
+  )
+  // Clamp timeout to <= 6 hours to prevent 32-bit timer overflow
+  return Math.min(6 * 60 * 60 * 1000, Math.max(0, expMs - Date.now() - leadMs))
+}
+
+export function executeWakeSessionCheck({
+  isOnline = typeof navigator === 'undefined' || navigator.onLine !== false,
+  hasActiveUser = false,
+  getToken,
+  onOffline,
+  refreshNow,
+  scheduleNext,
+  canRestore = false,
+  restoreSession,
+  leadSeconds = 65,
+}) {
+  if (!isOnline) {
+    if (hasActiveUser) {
+      onOffline?.()
+    }
+    return 'offline'
+  }
+  if (hasActiveUser) {
+    const token = getToken?.()
+    if (!token || isJwtExpiringSoon(token, leadSeconds)) {
+      refreshNow?.()
+      return 'refreshing'
+    }
+    scheduleNext?.()
+    return 'rescheduled'
+  }
+  if (canRestore) {
+    restoreSession?.()
+    return 'restoring'
+  }
+  return 'noop'
 }
 
 export function isStaleSessionError(error) {
@@ -123,16 +194,94 @@ export function createSessionCoordinator({
   broadcastChannelName,
   eventStorageKey,
   lockName,
+  resolveScope = null,
 }) {
   const tabId = getTabId()
+  const metaStorageKey = `${syncStorageKey}_meta`
+  const leaseStorageKey = `${lockName}_lease`
   let accessToken = null
   let sessionEpoch = 0
+  let sessionScope = null
+  let latestSyncedUser = null
   let abortController = new AbortController()
   let refreshPromise = null
   let lastTransientFailureAt = 0
 
   const expiredListeners = new Set()
   const crossTabListeners = new Set()
+  const tokenListeners = new Set()
+
+  function readSharedMeta() {
+    try {
+      if (typeof localStorage === 'undefined') return null
+      const raw = localStorage.getItem(metaStorageKey)
+      return raw ? JSON.parse(raw) : null
+    } catch {
+      return null
+    }
+  }
+
+  function writeSharedMeta(meta) {
+    try {
+      if (typeof localStorage === 'undefined') return
+      if (meta) {
+        localStorage.setItem(metaStorageKey, JSON.stringify(meta))
+      } else {
+        localStorage.removeItem(metaStorageKey)
+      }
+    } catch {
+      // Ignore storage quota/private mode errors
+    }
+  }
+
+  function notifyTokenListeners(payload) {
+    for (const listener of tokenListeners) {
+      try {
+        listener(payload)
+      } catch {
+        // Ignore subscriber errors
+      }
+    }
+  }
+
+  function handleIncomingCrossTabMessage(msg) {
+    if (!msg || msg.tabId === tabId) return
+
+    if (msg.type === 'SESSION_EXPIRED') {
+      if (
+        (msg.scope && sessionScope && msg.scope === sessionScope) ||
+        (!msg.scope && !sessionScope)
+      ) {
+        notifyExpired(msg.payload?.reason || 'expired', { broadcast: false })
+      }
+      return
+    }
+
+    if (msg.type === 'REFRESHED' && msg.accessToken) {
+      // Strictly isolate sessions: adopt refreshed token ONLY for the exact same active session scope
+      if (sessionScope && msg.scope && msg.scope === sessionScope) {
+        accessToken = msg.accessToken
+        if (msg.user) {
+          latestSyncedUser = msg.user
+        }
+        lastTransientFailureAt = 0
+        markHint(true)
+        notifyTokenListeners({
+          accessToken,
+          user: msg.user || null,
+          fromCrossTabSync: true,
+        })
+      }
+    }
+
+    for (const listener of crossTabListeners) {
+      try {
+        listener(msg)
+      } catch {
+        // Ignore subscriber errors
+      }
+    }
+  }
 
   let bc = null
   if (typeof BroadcastChannel !== 'undefined') {
@@ -142,15 +291,7 @@ export function createSessionCoordinator({
         bc.unref()
       }
       bc.onmessage = (event) => {
-        const msg = event?.data
-        if (!msg || msg.tabId === tabId) return
-        for (const listener of crossTabListeners) {
-          try {
-            listener(msg)
-          } catch {
-            // Ignore subscriber errors
-          }
-        }
+        handleIncomingCrossTabMessage(event?.data)
       }
     } catch {
       bc = null
@@ -162,14 +303,7 @@ export function createSessionCoordinator({
       if (event.key !== eventStorageKey || !event.newValue) return
       try {
         const msg = JSON.parse(event.newValue)
-        if (!msg || msg.tabId === tabId) return
-        for (const listener of crossTabListeners) {
-          try {
-            listener(msg)
-          } catch {
-            // Ignore subscriber errors
-          }
-        }
+        handleIncomingCrossTabMessage(msg)
       } catch {
         // Ignore malformed storage events
       }
@@ -214,10 +348,11 @@ export function createSessionCoordinator({
     return false
   }
 
-  function broadcastEvent(type, payload = null) {
+  function broadcastEvent(type, payload = null, { storagePersist = true, extra = null } = {}) {
     const msg = {
       type,
       payload,
+      ...(extra || {}),
       tabId,
       ts: Date.now(),
     }
@@ -226,18 +361,25 @@ export function createSessionCoordinator({
     } catch {
       // Ignore BroadcastChannel errors
     }
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(eventStorageKey, JSON.stringify(msg))
+    if (storagePersist) {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(eventStorageKey, JSON.stringify(msg))
+        }
+      } catch {
+        // Ignore localStorage quota/private mode errors
       }
-    } catch {
-      // Ignore localStorage quota/private mode errors
     }
   }
 
   function subscribeCrossTabEvents(listener) {
     crossTabListeners.add(listener)
     return () => crossTabListeners.delete(listener)
+  }
+
+  function onTokenUpdated(listener) {
+    tokenListeners.add(listener)
+    return () => tokenListeners.delete(listener)
   }
 
   function onExpired(listener) {
@@ -249,6 +391,8 @@ export function createSessionCoordinator({
     sessionEpoch += 1
     refreshPromise = null
     lastTransientFailureAt = 0
+    latestSyncedUser = null
+    sessionScope = null
     if (abortPending) {
       const prevController = abortController
       abortController = new AbortController()
@@ -261,10 +405,21 @@ export function createSessionCoordinator({
     return sessionEpoch
   }
 
-  function notifyExpired(reason = 'expired') {
+  function notifyExpired(reason = 'expired', { broadcast = true } = {}) {
+    const expiredScope = sessionScope
     accessToken = null
+    sessionScope = null
+    latestSyncedUser = null
     markHint(false)
+    writeSharedMeta(null)
     advanceSession({ abortPending: true })
+    if (broadcast) {
+      broadcastEvent(
+        'SESSION_EXPIRED',
+        { reason },
+        { storagePersist: true, extra: { scope: expiredScope } }
+      )
+    }
     for (const listener of expiredListeners) {
       try {
         listener(reason)
@@ -274,14 +429,53 @@ export function createSessionCoordinator({
     }
   }
 
+  async function runWithLocalStorageLease(task) {
+    if (typeof localStorage === 'undefined') {
+      return task()
+    }
+    const deadline = Date.now() + 8000
+    while (Date.now() < deadline) {
+      try {
+        const raw = localStorage.getItem(leaseStorageKey)
+        const current = raw ? JSON.parse(raw) : null
+        if (!current || current.expiresAt <= Date.now() || current.owner === tabId) {
+          localStorage.setItem(
+            leaseStorageKey,
+            JSON.stringify({ owner: tabId, expiresAt: Date.now() + 8000 })
+          )
+          break
+        }
+      } catch {
+        break
+      }
+      await new Promise((r) => setTimeout(r, 40))
+    }
+    try {
+      return await task()
+    } finally {
+      try {
+        const raw = localStorage.getItem(leaseStorageKey)
+        const current = raw ? JSON.parse(raw) : null
+        if (current?.owner === tabId) {
+          localStorage.removeItem(leaseStorageKey)
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+
   async function runWithCrossTabLock(task) {
     if (typeof navigator !== 'undefined' && navigator?.locks?.request) {
       return navigator.locks.request(lockName, async () => task())
     }
-    return task()
+    return runWithLocalStorageLease(task)
   }
 
-  async function executeSingleFlightRefresh(refreshFn, { bypassCooldown = false } = {}) {
+  async function executeSingleFlightRefresh(
+    refreshFn,
+    { bypassCooldown = false, forceRefresh = false } = {}
+  ) {
     if (refreshPromise) {
       return refreshPromise
     }
@@ -294,30 +488,95 @@ export function createSessionCoordinator({
     }
 
     const startedEpoch = sessionEpoch
+    const tokenAtStart = accessToken
+
     refreshPromise = runWithCrossTabLock(async () => {
       if (sessionEpoch !== startedEpoch) {
         throw createStaleSessionError()
       }
-      return refreshFn()
+
+      // If another tab just refreshed this exact session while we waited for the lock, adopt its fresh token
+      if (
+        !forceRefresh &&
+        accessToken &&
+        accessToken !== tokenAtStart &&
+        !isJwtExpiringSoon(accessToken, 30)
+      ) {
+        return {
+          accessToken,
+          user: latestSyncedUser,
+          fromCrossTabSync: true,
+        }
+      }
+
+      const data = await refreshFn()
+      if (sessionEpoch !== startedEpoch) {
+        throw createStaleSessionError()
+      }
+
+      lastTransientFailureAt = 0
+      accessToken = data?.accessToken || null
+      if (data?.user) {
+        latestSyncedUser = data.user
+        if (typeof resolveScope === 'function') {
+          sessionScope = resolveScope(data.user) || sessionScope
+        }
+      }
+
+      if (accessToken) {
+        markHint(true)
+        writeSharedMeta({
+          scope: sessionScope,
+          expMs: getJwtExpiryMs(accessToken),
+          refreshedAt: Date.now(),
+          tabId,
+        })
+        // Share refreshed token purely in-memory via BroadcastChannel (never persist JWT to localStorage)
+        broadcastEvent('REFRESHED', null, {
+          storagePersist: false,
+          extra: {
+            accessToken,
+            user: data?.user || null,
+            scope: sessionScope,
+            expiresIn: data?.expiresIn || null,
+          },
+        })
+        notifyTokenListeners({
+          accessToken,
+          user: data?.user || null,
+          fromCrossTabSync: false,
+        })
+      }
+
+      return data
     })
-      .then((data) => {
-        if (sessionEpoch !== startedEpoch) {
-          throw createStaleSessionError()
-        }
-        lastTransientFailureAt = 0
-        accessToken = data?.accessToken || null
-        if (accessToken) {
-          markHint(true)
-        }
-        return data
-      })
       .catch((error) => {
         if (isStaleSessionError(error) || sessionEpoch !== startedEpoch) {
           throw createStaleSessionError()
         }
         const status = error?.response?.status
         if (status === 401 || status === 403) {
-          notifyExpired(status === 403 ? 'restricted' : 'expired')
+          const sharedMeta = readSharedMeta()
+          const recentlyRefreshedBySibling =
+            status === 401 &&
+            sharedMeta &&
+            sharedMeta.tabId !== tabId &&
+            sessionScope &&
+            sharedMeta.scope === sessionScope &&
+            Date.now() - Number(sharedMeta.refreshedAt || 0) < 3000 &&
+            accessToken &&
+            !isJwtExpiringSoon(accessToken, 30)
+
+          if (recentlyRefreshedBySibling) {
+            return {
+              accessToken,
+              user: latestSyncedUser,
+              fromCrossTabSync: true,
+            }
+          }
+          notifyExpired(status === 403 ? 'restricted' : 'expired', {
+            broadcast: true,
+          })
         } else {
           lastTransientFailureAt = Date.now()
         }
@@ -335,16 +594,34 @@ export function createSessionCoordinator({
     getToken: () => accessToken,
     setToken: (token) => {
       accessToken = token || null
+      if (accessToken) {
+        notifyTokenListeners({
+          accessToken,
+          user: latestSyncedUser,
+          fromCrossTabSync: false,
+        })
+      }
     },
     clearToken: () => {
       accessToken = null
     },
+    setScope: (scopeOrUser) => {
+      if (scopeOrUser && typeof scopeOrUser === 'object') {
+        latestSyncedUser = scopeOrUser
+        sessionScope =
+          typeof resolveScope === 'function' ? resolveScope(scopeOrUser) : null
+      } else {
+        sessionScope = scopeOrUser || null
+      }
+    },
+    getScope: () => sessionScope,
     getEpoch: () => sessionEpoch,
     getAbortSignal: () => abortController.signal,
     advanceSession,
     markHint,
     hasHint,
     onExpired,
+    onTokenUpdated,
     notifyExpired,
     broadcastEvent,
     subscribeCrossTabEvents,

@@ -6,6 +6,7 @@ import api, {
   markSessionHint,
   performTokenRefresh,
   setAccessToken,
+  setTenantSessionScope,
 } from './api.js'
 import { buildTenantScopeKey, clearCacheNamespace, setCacheScope } from '../utils/queryCache.js'
 
@@ -22,6 +23,7 @@ export async function login({ identifier, password, rememberMe = false }) {
     password,
     rememberMe,
   })
+  setTenantSessionScope(data.user)
   setAccessToken(data.accessToken)
   markSessionHint(true)
   setCacheScope('tenant', buildTenantScopeKey(data.user))
@@ -60,6 +62,9 @@ export async function changePassword({
     confirmNewPassword,
   })
   if (data?.accessToken) {
+    if (data?.user) {
+      setTenantSessionScope(data.user)
+    }
     setAccessToken(data.accessToken)
     markSessionHint(true)
   }

@@ -519,3 +519,73 @@ test('4. Pre-existing tokens invalidated after DB refresh revocation', async () 
   });
   assert.equal(refreshRes.status, 401);
 });
+
+test('5. Token version increment invalidates refresh sessions, and Closed / Permanently Deleted companies reject refresh', async () => {
+  // Login Admin A -> rotate once -> bump token_version -> refresh must fail with 401
+  const loginA = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: 'sess_admin_a',
+      password: 'StrongPassword@123',
+    }),
+  });
+  assert.equal(loginA.status, 200);
+  const cookieA = extractCookieValue(
+    loginA.headers.getSetCookie(),
+    REFRESH_COOKIE_NAME
+  );
+  assert.ok(cookieA);
+
+  await dbConn.query(
+    'UPDATE users SET token_version = token_version + 1 WHERE id = ?',
+    [adminAUserId]
+  );
+
+  const staleVersionRefresh = await fetch(`${baseUrl}/auth/refresh`, {
+    method: 'POST',
+    headers: { Cookie: `${REFRESH_COOKIE_NAME}=${cookieA}` },
+  });
+  assert.equal(staleVersionRefresh.status, 401);
+
+  // Restore fresh session for Company A and test Closed and Permanently Deleted blocking
+  const loginA2 = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: 'sess_admin_a',
+      password: 'StrongPassword@123',
+    }),
+  });
+  assert.equal(loginA2.status, 200);
+  const cookieA2 = extractCookieValue(
+    loginA2.headers.getSetCookie(),
+    REFRESH_COOKIE_NAME
+  );
+
+  await dbConn.query(
+    `UPDATE companies SET status = 'Closed', closed_at = NOW() WHERE id = ?`,
+    [companyAId]
+  );
+  const closedRefresh = await fetch(`${baseUrl}/auth/refresh`, {
+    method: 'POST',
+    headers: { Cookie: `${REFRESH_COOKIE_NAME}=${cookieA2}` },
+  });
+  assert.equal(closedRefresh.status, 403);
+
+  await dbConn.query(
+    `UPDATE companies SET status = 'Permanently Deleted', permanently_deleted_at = NOW() WHERE id = ?`,
+    [companyAId]
+  );
+  const deletedRefresh = await fetch(`${baseUrl}/auth/refresh`, {
+    method: 'POST',
+    headers: { Cookie: `${REFRESH_COOKIE_NAME}=${cookieA2}` },
+  });
+  assert.equal(deletedRefresh.status, 403);
+
+  // Restore Company A to Active cleanly
+  await dbConn.query(
+    `UPDATE companies SET status = 'Active', closed_at = NULL, permanently_deleted_at = NULL WHERE id = ?`,
+    [companyAId]
+  );
+});
