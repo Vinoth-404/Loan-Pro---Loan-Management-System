@@ -1,4 +1,5 @@
 import { Landmark } from 'lucide-react'
+import ThemeToggleButton from '../ui/ThemeToggleButton'
 
 const CURRENT_YEAR = new Date().getFullYear()
 
@@ -9,7 +10,11 @@ export default function AuthLayout({
   children,
 }) {
   return (
-    <div className="min-h-dvh overflow-x-clip bg-white text-[#111111] flex flex-col justify-between px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
+    <div className="lp-app-canvas min-h-dvh overflow-x-clip bg-white text-[#111111] flex flex-col justify-between px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
+      <div className="flex w-full justify-end">
+        <ThemeToggleButton />
+      </div>
+
       <div
         className={`mx-auto flex w-full ${maxWidthClass} flex-1 flex-col justify-center`}
       >

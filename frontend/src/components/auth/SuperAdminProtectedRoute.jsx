@@ -15,7 +15,7 @@ export default function SuperAdminProtectedRoute() {
 
   if (!isAuthReady) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-white text-[#111111]">
+      <div className="lp-app-canvas flex min-h-screen items-center justify-center bg-white text-[#111111]">
         <div
           role="status"
           className="flex items-center gap-2 text-sm text-[#4B5563]"
@@ -32,7 +32,7 @@ export default function SuperAdminProtectedRoute() {
 
   if (!superAdmin && sessionRestoreError) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-white px-4 text-[#111111]">
+      <div className="lp-app-canvas flex min-h-screen items-center justify-center bg-white px-4 text-[#111111]">
         <div className="w-full max-w-md rounded-xl border border-[#E5E7EB] bg-white p-8 text-center">
           <div
             className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-[#111111] bg-[#FAFAFA] text-[#111111]"

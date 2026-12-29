@@ -22,6 +22,7 @@ import {
   LayoutPersistenceContext,
   usePersistentLayout,
 } from '../ui/LayoutPersistenceContext'
+import ThemeToggleButton from '../ui/ThemeToggleButton'
 
 const SUPER_ADMIN_NAV_ITEMS = [
   {
@@ -54,7 +55,7 @@ const SUPER_ADMIN_NAV_ITEMS = [
 
 function SidebarContent({ onNavigate, onLogout, isLoggingOut }) {
   return (
-    <div className="flex h-full flex-col bg-white">
+    <div className="lp-app-sidebar flex h-full flex-col bg-white">
       <div className="flex h-16 shrink-0 items-center gap-3 border-b border-[#E5E7EB] px-5">
         <div
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#111111] text-white"
@@ -163,11 +164,11 @@ function SuperAdminShellFrame({ title, children }) {
   }
 
   return (
-    <div className="flex min-h-dvh overflow-x-clip bg-[#FAFAFA] text-[#111111]">
+    <div className="lp-app-canvas flex min-h-dvh overflow-x-clip bg-[#FAFAFA] text-[#111111]">
       <aside
         className={`hidden ${
           tabletSidebarCollapsed ? 'xl:block' : 'lg:block'
-        } lg:w-64 lg:shrink-0 lg:border-r lg:border-[#E5E7EB] lg:bg-white`}
+        } lp-app-sidebar lg:w-64 lg:shrink-0 lg:border-r lg:border-[#E5E7EB] lg:bg-white`}
       >
         <div className="sticky top-0 h-dvh">
           <SidebarContent
@@ -188,7 +189,7 @@ function SuperAdminShellFrame({ title, children }) {
             className="fixed inset-0 bg-black/40"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative z-10 flex w-[min(85vw,300px)] flex-col border-r border-[#E5E7EB] bg-white shadow-xl">
+          <div className="lp-app-sidebar relative z-10 flex w-[min(85vw,300px)] flex-col border-r border-[#E5E7EB] bg-white shadow-xl">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
@@ -238,6 +239,7 @@ function SuperAdminShellFrame({ title, children }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <ThemeToggleButton />
             <div className="hidden text-right sm:block">
               <p className="text-xs font-medium text-[#111111]">
                 {superAdmin?.fullName || 'Platform Super Admin'}

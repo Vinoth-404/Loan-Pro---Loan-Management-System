@@ -1,5 +1,36 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  --lp-bg-main: #ffffff;
+  --lp-bg-canvas: #fafafa;
+  --lp-bg-sidebar: #ffffff;
+  --lp-bg-card: #ffffff;
+  --lp-bg-secondary: #fafafa;
+  --lp-bg-subtle: #f3f4f6;
+  --lp-text-primary: #111111;
+  --lp-text-secondary: #4b5563;
+  --lp-text-muted: #6b7280;
+  --lp-border: #e5e7eb;
+  --lp-border-strong: #111111;
+}
+
+.dark,
+[data-theme="dark"] {
+  --lp-bg-main: #111827;
+  --lp-bg-canvas: #111827;
+  --lp-bg-sidebar: #0b1220;
+  --lp-bg-card: #1f2937;
+  --lp-bg-secondary: #273449;
+  --lp-bg-subtle: #334155;
+  --lp-text-primary: #f9fafb;
+  --lp-text-secondary: #d1d5db;
+  --lp-text-muted: #9ca3af;
+  --lp-border: #374151;
+  --lp-border-strong: #9ca3af;
+}
+
 @layer base {
   html {
     scrollbar-gutter: stable;
@@ -8,14 +39,27 @@
 
   html,
   body {
-    background-color: #ffffff;
-    color: #111111;
+    background-color: var(--lp-bg-main);
+    color: var(--lp-text-primary);
     overflow-x: clip;
     font-family:
       Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
       "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  .dark select option,
+  [data-theme="dark"] select option {
+    background-color: #1f2937;
+    color: #f9fafb;
+  }
+
+  .dark input[type="checkbox"],
+  .dark input[type="radio"],
+  [data-theme="dark"] input[type="checkbox"],
+  [data-theme="dark"] input[type="radio"] {
+    accent-color: #f9fafb;
   }
 
   dialog:modal {
@@ -26,6 +70,247 @@
     overflow: hidden;
     overscroll-behavior: contain;
     background-color: rgba(17, 17, 17, 0.35);
+  }
+
+  .dark dialog::backdrop,
+  [data-theme="dark"] dialog::backdrop {
+    background-color: rgba(3, 7, 18, 0.72);
+  }
+}
+
+/*
+ * Global dark theme surface, text, border, button, and status mappings.
+ * Scoped strictly to .dark / [data-theme="dark"] so Light Mode remains identical.
+ */
+@layer utilities {
+  :where(.dark, [data-theme="dark"]) .bg-white {
+    background-color: #1f2937;
+  }
+
+  :where(.dark, [data-theme="dark"]) .bg-\[\#FAFAFA\] {
+    background-color: #273449;
+  }
+
+  :where(.dark, [data-theme="dark"]) .bg-\[\#F9FAFB\] {
+    background-color: #232f43;
+  }
+
+  :where(.dark, [data-theme="dark"]) .bg-\[\#F3F4F6\] {
+    background-color: #2b384e;
+  }
+
+  :where(.dark, [data-theme="dark"]) .bg-\[\#E5E7EB\] {
+    background-color: #374151;
+  }
+
+  :where(.dark, [data-theme="dark"]) .bg-\[\#D1D5DB\] {
+    background-color: #4b5563;
+  }
+
+  /* Inverted monochrome primary buttons, active tabs, nav pills & dark badges */
+  :where(.dark, [data-theme="dark"]) .bg-\[\#111111\] {
+    background-color: #ffffff;
+  }
+
+  :where(.dark, [data-theme="dark"]) .bg-\[\#111111\].text-white,
+  :where(.dark, [data-theme="dark"]) .bg-\[\#111111\] .text-white {
+    color: #111827;
+  }
+
+  :where(.dark, [data-theme="dark"]) .bg-\[\#111111\] .text-white\/75 {
+    color: #4b5563;
+  }
+
+  :where(.dark, [data-theme="dark"]) .bg-\[\#111111\] .bg-white\/15 {
+    background-color: rgba(17, 24, 39, 0.12);
+    color: #111827;
+  }
+
+  :where(.dark, [data-theme="dark"]) .hover\:bg-\[\#262626\]:hover {
+    background-color: #e5e7eb;
+  }
+
+  :where(.dark, [data-theme="dark"]) .hover\:bg-\[\#111111\]:hover {
+    background-color: #ffffff;
+  }
+
+  :where(.dark, [data-theme="dark"]) .hover\:bg-\[\#111111\]:hover.hover\:text-white:hover {
+    color: #111827;
+  }
+
+  :where(.dark, [data-theme="dark"]) .hover\:bg-\[\#FAFAFA\]:hover {
+    background-color: #273449;
+  }
+
+  :where(.dark, [data-theme="dark"]) .hover\:bg-\[\#F9FAFB\]:hover {
+    background-color: #273449;
+  }
+
+  :where(.dark, [data-theme="dark"]) .hover\:bg-\[\#F3F4F6\]:hover {
+    background-color: #334155;
+  }
+
+  :where(.dark, [data-theme="dark"]) .hover\:bg-\[\#E5E7EB\]:hover {
+    background-color: #475569;
+  }
+
+  /* File input buttons */
+  :where(.dark, [data-theme="dark"]) .file\:bg-\[\#111111\]::file-selector-button {
+    background-color: #ffffff;
+  }
+
+  :where(.dark, [data-theme="dark"]) .file\:text-white::file-selector-button {
+    color: #111827;
+  }
+
+  :where(.dark, [data-theme="dark"]) .hover\:file\:bg-\[\#262626\]:hover::file-selector-button {
+    background-color: #e5e7eb;
+  }
+
+  /* Typography */
+  :where(.dark, [data-theme="dark"]) .text-\[\#111111\] {
+    color: #f9fafb;
+  }
+
+  :where(.dark, [data-theme="dark"]) .text-\[\#1F2937\] {
+    color: #f3f4f6;
+  }
+
+  :where(.dark, [data-theme="dark"]) .text-\[\#374151\] {
+    color: #e5e7eb;
+  }
+
+  :where(.dark, [data-theme="dark"]) .text-\[\#4B5563\] {
+    color: #d1d5db;
+  }
+
+  :where(.dark, [data-theme="dark"]) .text-\[\#6B7280\] {
+    color: #9ca3af;
+  }
+
+  :where(.dark, [data-theme="dark"]) .text-\[\#9CA3AF\] {
+    color: #9ca3af;
+  }
+
+  :where(.dark, [data-theme="dark"]) .hover\:text-\[\#111111\]:hover {
+    color: #ffffff;
+  }
+
+  :where(.dark, [data-theme="dark"]) .placeholder\:text-\[\#9CA3AF\]::placeholder {
+    color: #6b7280;
+  }
+
+  :where(.dark, [data-theme="dark"]) .disabled\:text-\[\#9CA3AF\]:disabled,
+  :where(.dark, [data-theme="dark"]) .disabled\:text-\[\#6B7280\]:disabled {
+    color: #6b7280;
+  }
+
+  :where(.dark, [data-theme="dark"]) .disabled\:bg-\[\#F9FAFB\]:disabled {
+    background-color: #172030;
+  }
+
+  :where(.dark, [data-theme="dark"]) .disabled\:bg-\[\#9CA3AF\]:disabled,
+  :where(.dark, [data-theme="dark"]) .disabled\:bg-\[\#6B7280\]:disabled {
+    background-color: #4b5563;
+    color: #d1d5db;
+  }
+
+  /* Borders & dividers */
+  :where(.dark, [data-theme="dark"]) .border-\[\#E5E7EB\] {
+    border-color: #374151;
+  }
+
+  :where(.dark, [data-theme="dark"]) .border-\[\#D1D5DB\] {
+    border-color: #4b5563;
+  }
+
+  :where(.dark, [data-theme="dark"]) .border-\[\#F3F4F6\] {
+    border-color: #2d3a4f;
+  }
+
+  :where(.dark, [data-theme="dark"]) .border-\[\#4B5563\] {
+    border-color: #6b7280;
+  }
+
+  :where(.dark, [data-theme="dark"]) .border-\[\#111111\] {
+    border-color: #9ca3af;
+  }
+
+  :where(.dark, [data-theme="dark"]) .hover\:border-\[\#111111\]:hover,
+  :where(.dark, [data-theme="dark"]) .focus\:border-\[\#111111\]:focus {
+    border-color: #f9fafb;
+  }
+
+  :where(.dark, [data-theme="dark"]) .hover\:border-\[\#9CA3AF\]:hover {
+    border-color: #9ca3af;
+  }
+
+  :where(.dark, [data-theme="dark"]) .focus-visible\:outline-\[\#111111\]:focus-visible {
+    outline-color: #f9fafb;
+  }
+
+  :where(.dark, [data-theme="dark"]) .ring-\[\#111111\] {
+    --tw-ring-color: #f9fafb;
+  }
+
+  :where(.dark, [data-theme="dark"]) .divide-\[\#E5E7EB\] > :not(:last-child) {
+    border-color: #374151;
+  }
+
+  /* Semantic Status Colors (accessible green, amber, red in Dark Mode) */
+  :where(.dark, [data-theme="dark"]) .bg-\[\#FEE2E2\],
+  :where(.dark, [data-theme="dark"]) .bg-\[\#FEF2F2\] {
+    background-color: rgba(127, 29, 29, 0.35);
+  }
+
+  :where(.dark, [data-theme="dark"]) .bg-\[\#FEF3C7\],
+  :where(.dark, [data-theme="dark"]) .bg-\[\#FFFBEB\] {
+    background-color: rgba(120, 53, 15, 0.35);
+  }
+
+  :where(.dark, [data-theme="dark"]) .border-\[\#FCA5A5\],
+  :where(.dark, [data-theme="dark"]) .border-\[\#991B1B\] {
+    border-color: #f87171;
+  }
+
+  :where(.dark, [data-theme="dark"]) .border-\[\#F59E0B\],
+  :where(.dark, [data-theme="dark"]) .border-\[\#B45309\] {
+    border-color: #fbbf24;
+  }
+
+  :where(.dark, [data-theme="dark"]) .text-\[\#991B1B\],
+  :where(.dark, [data-theme="dark"]) .text-red-600 {
+    color: #fca5a5;
+  }
+
+  :where(.dark, [data-theme="dark"]) .border-red-600,
+  :where(.dark, [data-theme="dark"]) .focus\:border-red-600:focus {
+    border-color: #f87171;
+  }
+
+  :where(.dark, [data-theme="dark"]) .text-\[\#92400E\] {
+    color: #fcd34d;
+  }
+
+  :where(.dark, [data-theme="dark"]) .text-\[\#166534\] {
+    color: #4ade80;
+  }
+
+  :where(.dark, [data-theme="dark"]) .bg-\[\#991B1B\] {
+    background-color: #b91c1c;
+  }
+
+  :where(.dark, [data-theme="dark"]) .hover\:bg-\[\#7F1D1D\]:hover {
+    background-color: #dc2626;
+  }
+
+  /* Explicit layout shell surfaces */
+  :where(.dark, [data-theme="dark"]) .lp-app-canvas {
+    background-color: #111827;
+  }
+
+  :where(.dark, [data-theme="dark"]) .lp-app-sidebar {
+    background-color: #0b1220;
   }
 }
 
@@ -46,7 +331,8 @@
     inset: 0;
     margin: 0;
     padding: 24px;
-    background: #ffffff;
+    background: #ffffff !important;
+    color: #111111 !important;
   }
 
   #printable-report-area {
@@ -56,6 +342,7 @@
     width: 100%;
     margin: 0;
     padding: 16px;
-    background: #ffffff;
+    background: #ffffff !important;
+    color: #111111 !important;
   }
 }

@@ -7,6 +7,7 @@ import { PersistentSuperAdminShell } from './components/superAdmin/SuperAdminLay
 import { AuthProvider } from './context/AuthContext'
 import { SettingsProvider } from './context/SettingsContext'
 import { SuperAdminAuthProvider } from './context/SuperAdminAuthContext'
+import { ThemeProvider } from './context/ThemeContext'
 import { useAuth } from './hooks/useAuth'
 import { useSuperAdminAuth } from './hooks/useSuperAdminAuth'
 import LoginPage from './pages/LoginPage'
@@ -59,7 +60,7 @@ import {
 
 function RouteScreenFallback() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-white text-xs text-[#6B7280]">
+    <div className="lp-app-canvas flex min-h-screen items-center justify-center bg-white text-xs text-[#6B7280]">
       Loading...
     </div>
   )
@@ -131,8 +132,9 @@ function SuperAdminRoutesView() {
 
 function App() {
   return (
-    <BrowserRouter>
-      <Routes>
+    <ThemeProvider>
+      <BrowserRouter>
+        <Routes>
         <Route path="/super-admin/*" element={<SuperAdminRoutesView />} />
         <Route
           path="*"
@@ -459,6 +461,7 @@ function App() {
         />
       </Routes>
     </BrowserRouter>
+    </ThemeProvider>
   )
 }
 

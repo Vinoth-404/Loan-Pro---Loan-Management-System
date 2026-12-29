@@ -37,6 +37,7 @@ import {
   usePersistentLayout,
 } from '../ui/LayoutPersistenceContext'
 import NotificationBellMenu from '../notifications/NotificationBellMenu'
+import ThemeToggleButton from '../ui/ThemeToggleButton'
 
 const MODULE_SIDEBAR_ITEMS = [
   {
@@ -158,7 +159,7 @@ function SidebarNav({
         : 'Admin Console'
 
   return (
-    <div className="flex h-full flex-col bg-white">
+    <div className="lp-app-sidebar flex h-full flex-col bg-white">
       {/* Brand Header */}
       <div className="flex h-16 shrink-0 items-center gap-3 border-b border-[#E5E7EB] px-5">
         <div
@@ -303,12 +304,12 @@ function AdminShellFrame({ title, companyName, children }) {
   }
 
   return (
-    <div className="min-h-dvh overflow-x-clip bg-[#FAFAFA] text-[#111111] lg:flex">
+    <div className="lp-app-canvas min-h-dvh overflow-x-clip bg-[#FAFAFA] text-[#111111] lg:flex">
       {/* Desktop / Tablet-Landscape Sidebar */}
       <aside
         className={`hidden print:hidden ${
           tabletSidebarCollapsed ? 'xl:block' : 'lg:block'
-        } lg:w-64 lg:shrink-0 lg:border-r lg:border-[#E5E7EB] lg:bg-white`}
+        } lp-app-sidebar lg:w-64 lg:shrink-0 lg:border-r lg:border-[#E5E7EB] lg:bg-white`}
       >
         <div className="sticky top-0 h-dvh">
           <SidebarNav companyName={resolvedCompanyName} user={user} />
@@ -331,7 +332,7 @@ function AdminShellFrame({ title, companyName, children }) {
           <aside
             id="mobile-admin-sidebar"
             aria-label="Mobile navigation"
-            className="relative z-50 flex w-[min(85vw,300px)] flex-col border-r border-[#E5E7EB] bg-white shadow-xl"
+            className="lp-app-sidebar relative z-50 flex w-[min(85vw,300px)] flex-col border-r border-[#E5E7EB] bg-white shadow-xl"
           >
             <button
               type="button"
@@ -391,6 +392,7 @@ function AdminShellFrame({ title, companyName, children }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <ThemeToggleButton />
             <NotificationBellMenu />
 
             {user ? (
