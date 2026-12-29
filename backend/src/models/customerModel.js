@@ -1,5 +1,6 @@
 const env = require('../config/env');
 const { pool } = require('../config/db');
+const collectorFieldOpsModel = require('./collectorFieldOpsModel');
 const {
   decryptDocumentNumber,
   getDocumentTypeRule,
@@ -1480,12 +1481,35 @@ async function assignCollectorToCustomer(
     previousCollectorId &&
     Number(nextCollectorId || 0) !== Number(previousCollectorId)
   ) {
+    const [reassignedLoanRows] = await conn.query(
+      `SELECT id, company_id
+       FROM loans
+       WHERE customer_id = ? AND assigned_collector_id = ?
+       FOR UPDATE`,
+      [customerId, previousCollectorId]
+    );
     await conn.query(
       `UPDATE loans
        SET assigned_collector_id = ?
        WHERE customer_id = ? AND assigned_collector_id = ?`,
       [nextCollectorId, customerId, previousCollectorId]
     );
+    if (nextCollectorId && reassignedLoanRows.length > 0) {
+      const byCompany = new Map();
+      for (const lr of reassignedLoanRows) {
+        const compId = Number(lr.company_id || 0);
+        if (!byCompany.has(compId)) byCompany.set(compId, []);
+        byCompany.get(compId).push(lr.id);
+      }
+      for (const [compId, loanIds] of byCompany.entries()) {
+        if (compId > 0) {
+          await collectorFieldOpsModel.syncActivePromisesCollectorInTx(
+            { companyId: compId, loanIds, collectorId: nextCollectorId },
+            conn
+          );
+        }
+      }
+    }
   }
 
   await conn.query(

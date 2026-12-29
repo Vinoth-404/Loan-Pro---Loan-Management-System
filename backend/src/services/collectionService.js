@@ -7,6 +7,7 @@ const customerModel = require('../models/customerModel');
 const loanModel = require('../models/loanModel');
 const notificationModel = require('../models/notificationModel');
 const rolePermissionModel = require('../models/rolePermissionModel');
+const collectorFieldOpsService = require('./collectorFieldOpsService');
 const loanService = require('./loanService');
 const {
   formatPaise,
@@ -588,6 +589,15 @@ async function recordPayment({
     );
 
     const primaryRecord = allocatedRecords[0];
+    await collectorFieldOpsService.applyConfirmedPaymentToPromisesInTx(
+      {
+        companyId: effectiveCompanyId,
+        loanId: row.loan_id,
+        paymentAmountPaise: paymentPaise,
+        primaryCollectionId: primaryRecord.collectionId,
+      },
+      conn
+    );
     const receiptSummaryList = allocatedRecords
       .map((r) => `#${r.installmentNumber} (${r.receiptNumber})`)
       .join(', ');

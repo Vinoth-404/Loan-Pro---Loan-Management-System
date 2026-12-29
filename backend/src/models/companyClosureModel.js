@@ -584,6 +584,11 @@ async function collectSanitizedCompanyExportData(companyId, conn = pool) {
     [accountTransactions],
     [accountAudits],
     [notifications],
+    [collectorFieldVisits],
+    [collectorPromisesToPay],
+    [collectorDailyTargets],
+    [collectorDailySettlements],
+    [collectorSettlementAuditLogs],
     [companySettings],
     [interestTypes],
     [repaymentFrequencies],
@@ -745,6 +750,56 @@ async function collectSanitizedCompanyExportData(companyId, conn = pool) {
       [companyId]
     ),
     conn.query(
+      `SELECT id, collector_id, customer_id, loan_id, schedule_id, visit_at,
+              visit_date, outcome, notes, next_follow_up_date, follow_up_completed,
+              follow_up_completed_at, location_consented, latitude, longitude,
+              location_accuracy_m, location_label, created_by, created_at, updated_at
+       FROM collector_field_visits
+       WHERE company_id = ?
+       ORDER BY id ASC`,
+      [companyId]
+    ),
+    conn.query(
+      `SELECT id, customer_id, loan_id, schedule_id, collector_id, visit_id,
+              promised_amount, promised_date, amount_paid, status, notes,
+              fulfilled_at, last_collection_id, cancelled_by, cancelled_at,
+              cancel_reason, created_by, created_at, updated_at
+       FROM collector_promises_to_pay
+       WHERE company_id = ?
+       ORDER BY id ASC`,
+      [companyId]
+    ),
+    conn.query(
+      `SELECT id, collector_id, effective_date, target_amount,
+              target_collections_count, notes, configured_by, created_at, updated_at
+       FROM collector_daily_targets
+       WHERE company_id = ?
+       ORDER BY id ASC`,
+      [companyId]
+    ),
+    conn.query(
+      `SELECT id, collector_id, business_date, expected_total_amount,
+              expected_cash_amount, expected_non_cash_amount, expected_collections_count,
+              method_breakdown_json, actual_cash_handed_over, actual_non_cash_reconciled,
+              actual_total_submitted, cash_discrepancy, non_cash_discrepancy,
+              total_discrepancy, discrepancy_reason, collector_notes, status,
+              submitted_at, reviewed_by, reviewed_at, review_notes,
+              adjustment_count, last_adjusted_by, last_adjusted_at, adjustment_reason,
+              created_by, created_at, updated_at
+       FROM collector_daily_settlements
+       WHERE company_id = ?
+       ORDER BY id ASC`,
+      [companyId]
+    ),
+    conn.query(
+      `SELECT id, settlement_id, action, actor_user_id, actor_role,
+              previous_status, next_status, summary, details_json, created_at
+       FROM collector_settlement_audit_logs
+       WHERE company_id = ?
+       ORDER BY id ASC`,
+      [companyId]
+    ),
+    conn.query(
       `SELECT setting_key, setting_value, created_at, updated_at
        FROM company_settings
        WHERE company_id = ?
@@ -845,6 +900,11 @@ async function collectSanitizedCompanyExportData(companyId, conn = pool) {
       accountTransactions,
       accountAuditLogs: accountAudits,
       notifications,
+      collectorFieldVisits,
+      collectorPromisesToPay,
+      collectorDailyTargets,
+      collectorDailySettlements,
+      collectorSettlementAuditLogs,
       companySettings,
       masterData: {
         interestTypes,
@@ -930,10 +990,35 @@ async function permanentlyDeleteCompanyDataInTx(
     counts[key] = Number(res?.affectedRows || 0);
   };
 
-  // 1. Notifications
+  // 1. Notifications & Collector field operations leaves
   await execDelete(
     'userNotifications',
     'DELETE FROM user_notifications WHERE company_id = ?',
+    [companyId]
+  );
+  await execDelete(
+    'collectorSettlementAuditLogs',
+    'DELETE FROM collector_settlement_audit_logs WHERE company_id = ?',
+    [companyId]
+  );
+  await execDelete(
+    'collectorDailySettlements',
+    'DELETE FROM collector_daily_settlements WHERE company_id = ?',
+    [companyId]
+  );
+  await execDelete(
+    'collectorDailyTargets',
+    'DELETE FROM collector_daily_targets WHERE company_id = ?',
+    [companyId]
+  );
+  await execDelete(
+    'collectorPromisesToPay',
+    'DELETE FROM collector_promises_to_pay WHERE company_id = ?',
+    [companyId]
+  );
+  await execDelete(
+    'collectorFieldVisits',
+    'DELETE FROM collector_field_visits WHERE company_id = ?',
     [companyId]
   );
 

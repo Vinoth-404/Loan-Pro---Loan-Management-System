@@ -131,6 +131,8 @@ export function isPathAllowedForUser(targetPath, user) {
       raw === '/dashboard/loans' ||
       raw.startsWith('/dashboard/loans/') ||
       raw === '/dashboard/collections' ||
+      raw === '/dashboard/field-operations' ||
+      raw.startsWith('/dashboard/field-operations?') ||
       raw === '/dashboard/reports' ||
       raw === '/dashboard/reports/collections' ||
       raw === '/dashboard/reports/pending-overdue' ||

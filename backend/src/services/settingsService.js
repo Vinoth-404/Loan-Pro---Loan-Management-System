@@ -484,6 +484,11 @@ function buildScopedTableQuery(tableName, companyId) {
     'loan_disbursements',
     'collections',
     'user_notifications',
+    'collector_settlement_audit_logs',
+    'collector_daily_settlements',
+    'collector_daily_targets',
+    'collector_promises_to_pay',
+    'collector_field_visits',
     'financial_accounts',
     'account_transactions',
     'account_audit_logs',
@@ -588,6 +593,21 @@ async function deleteScopedCompanyRows(conn, schemaTables, companyId) {
   }
   if (schemaSet.has('user_notifications')) {
     await conn.query('DELETE FROM user_notifications WHERE company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('collector_settlement_audit_logs')) {
+    await conn.query('DELETE FROM collector_settlement_audit_logs WHERE company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('collector_daily_settlements')) {
+    await conn.query('DELETE FROM collector_daily_settlements WHERE company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('collector_daily_targets')) {
+    await conn.query('DELETE FROM collector_daily_targets WHERE company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('collector_promises_to_pay')) {
+    await conn.query('DELETE FROM collector_promises_to_pay WHERE company_id = ?', [companyId]);
+  }
+  if (schemaSet.has('collector_field_visits')) {
+    await conn.query('DELETE FROM collector_field_visits WHERE company_id = ?', [companyId]);
   }
   if (schemaSet.has('collections')) {
     await conn.query('DELETE FROM collections WHERE company_id = ?', [companyId]);

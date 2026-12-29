@@ -783,6 +783,11 @@ test('4. Sanitized export excludes all secrets/hashes/tokens and Retention Polic
     Array.isArray(parsed.records?.collections) &&
       parsed.records.collections.length >= 1
   );
+  assert.ok(Array.isArray(parsed.records?.collectorFieldVisits));
+  assert.ok(Array.isArray(parsed.records?.collectorPromisesToPay));
+  assert.ok(Array.isArray(parsed.records?.collectorDailyTargets));
+  assert.ok(Array.isArray(parsed.records?.collectorDailySettlements));
+  assert.ok(Array.isArray(parsed.records?.collectorSettlementAuditLogs));
 
   // Strict sanitization assertions: NO password hashes, NO refresh tokens, NO Aadhaar/KYC encrypted blobs or storage keys
   assert.equal(rawText.includes('password_hash'), false);

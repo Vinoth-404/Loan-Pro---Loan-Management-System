@@ -4,6 +4,7 @@ import {
   Bell,
   BookOpen,
   CalendarCheck,
+  ClipboardList,
   Database,
   FileBarChart,
   HelpCircle,
@@ -54,6 +55,12 @@ const MODULE_SIDEBAR_ITEMS = [
     icon: CalendarCheck,
   },
   {
+    moduleKey: 'collections',
+    label: 'Field Operations',
+    to: '/dashboard/field-operations',
+    icon: ClipboardList,
+  },
+  {
     moduleKey: 'accounts',
     label: 'Accounts',
     to: '/dashboard/accounts/transactions',
@@ -77,6 +84,7 @@ const COLLECTOR_SIDEBAR_ITEMS = [
   { label: 'My Customers', to: '/dashboard/my-customers', icon: Users },
   { label: 'Loans', to: '/dashboard/loans', icon: Wallet },
   { label: 'Collections', to: '/dashboard/collections', icon: CalendarCheck },
+  { label: 'Field Operations', to: '/dashboard/field-operations', icon: ClipboardList },
   {
     label: 'Reports',
     to: '/dashboard/reports',

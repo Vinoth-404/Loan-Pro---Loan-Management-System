@@ -11,6 +11,8 @@ export const loadMyCustomersPage = () => import('../pages/MyCustomersPage')
 export const loadLoansPage = () => import('../pages/LoansPage')
 export const loadLoanDetailsPage = () => import('../pages/LoanDetailsPage')
 export const loadCollectionsPage = () => import('../pages/CollectionsPage')
+export const loadCollectorFieldOperationsPage = () =>
+  import('../pages/CollectorFieldOperationsPage')
 export const loadAccountsPage = () => import('../pages/AccountsPage')
 export const loadStaffManagementPage = () => import('../pages/StaffManagementPage')
 export const loadMasterDataPage = () => import('../pages/MasterDataPage')
@@ -58,6 +60,7 @@ export const MyCustomersPage = lazy(loadMyCustomersPage)
 export const LoansPage = lazy(loadLoansPage)
 export const LoanDetailsPage = lazy(loadLoanDetailsPage)
 export const CollectionsPage = lazy(loadCollectionsPage)
+export const CollectorFieldOperationsPage = lazy(loadCollectorFieldOperationsPage)
 export const AccountsPage = lazy(loadAccountsPage)
 export const StaffManagementPage = lazy(loadStaffManagementPage)
 export const MasterDataPage = lazy(loadMasterDataPage)
@@ -108,6 +111,7 @@ const ROUTE_PREFETCH_MAP = [
   { match: (p) => p.endsWith('/customers'), load: loadCustomersPage },
   { match: (p) => p.endsWith('/loans'), load: loadLoansPage },
   { match: (p) => p.endsWith('/collections'), load: loadCollectionsPage },
+  { match: (p) => p.endsWith('/field-operations'), load: loadCollectorFieldOperationsPage },
   { match: (p) => p.includes('/accounts'), load: loadAccountsPage },
   { match: (p) => p.endsWith('/staff'), load: loadStaffManagementPage },
   { match: (p) => p.endsWith('/master-data'), load: loadMasterDataPage },

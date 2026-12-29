@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import {
   ArrowRight,
   CalendarCheck,
+  ClipboardList,
   FileText,
   Receipt,
   RefreshCw,
@@ -21,6 +22,10 @@ import { useAuth } from '../hooks/useAuth'
 import { extractApiError } from '../services/api'
 import { getPaymentReceipt } from '../services/collectionService'
 import { fetchCollectorPortalBundle } from '../services/collectorPortalService'
+import {
+  getFieldPerformanceOverview,
+  getSettlementPreview,
+} from '../services/fieldOperationsService'
 import {
   computeCollectorDashboardData,
   getCollectorTodayYmd,
@@ -50,6 +55,8 @@ function CollectorKpiCard({ label, value, helper }) {
 export default function CollectorDashboardPage() {
   const { user } = useAuth()
   const [bundle, setBundle] = useState(null)
+  const [fieldPerf, setFieldPerf] = useState(null)
+  const [settlementPreview, setSettlementPreview] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
   const [receiptError, setReceiptError] = useState('')
@@ -68,11 +75,17 @@ export default function CollectorDashboardPage() {
     Promise.resolve()
       .then(() => {
         if (active) setIsLoading(true)
-        return fetchCollectorPortalBundle(controller.signal)
+        return Promise.all([
+          fetchCollectorPortalBundle(controller.signal),
+          getFieldPerformanceOverview({}, controller.signal).catch(() => null),
+          getSettlementPreview({}, controller.signal).catch(() => null),
+        ])
       })
-      .then((data) => {
+      .then(([data, perfRes, settRes]) => {
         if (!active) return
         setBundle(data)
+        setFieldPerf(perfRes?.metrics || null)
+        setSettlementPreview(settRes || null)
         setErrorMessage('')
       })
       .catch((error) => {
@@ -150,6 +163,10 @@ export default function CollectorDashboardPage() {
               <Users className="h-3.5 w-3.5" aria-hidden="true" />
               My Customers
             </Link>
+            <Link to="/dashboard/field-operations" className={APP_UI.btnSecondary}>
+              <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+              Field Operations
+            </Link>
             <Link to="/dashboard/collections" className={APP_UI.btnPrimary}>
               <CalendarCheck className="h-3.5 w-3.5" aria-hidden="true" />
               Collections
@@ -224,6 +241,101 @@ export default function CollectorDashboardPage() {
                 value={INR_FORMATTER.format(dashboard.dueTodayAmount)}
               />
             </div>
+
+            {fieldPerf ? (
+              <section className={APP_UI.sectionCard}>
+                <div className={APP_UI.sectionCardHeader}>
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#111111]">
+                      Today&apos;s Field Operations & Settlement
+                    </h3>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      to="/dashboard/field-operations?tab=visits"
+                      className={APP_UI.rowBtn}
+                    >
+                      Field Visits
+                    </Link>
+                    <Link
+                      to="/dashboard/field-operations?tab=promises"
+                      className={APP_UI.rowBtn}
+                    >
+                      Promise-to-Pay
+                    </Link>
+                    <Link
+                      to="/dashboard/field-operations?tab=performance"
+                      className={APP_UI.rowBtn}
+                    >
+                      Targets & Performance
+                    </Link>
+                    <Link
+                      to="/dashboard/field-operations?tab=settlement"
+                      className={APP_UI.rowBtnPrimary}
+                    >
+                      Daily Settlement
+                    </Link>
+                  </div>
+                </div>
+                <dl className="grid grid-cols-2 divide-y divide-[#E5E7EB] sm:grid-cols-3 lg:grid-cols-6 lg:divide-x lg:divide-y-0">
+                  <div className="p-4">
+                    <dt className="text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
+                      Daily Target
+                    </dt>
+                    <dd className="mt-1.5 text-base font-semibold tabular-nums text-[#111111]">
+                      {INR_FORMATTER.format(fieldPerf.todaysTargetAmount || 0)}
+                    </dd>
+                  </div>
+                  <div className="p-4">
+                    <dt className="text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
+                      Remaining Target
+                    </dt>
+                    <dd className="mt-1.5 text-base font-semibold tabular-nums text-[#111111]">
+                      {INR_FORMATTER.format(fieldPerf.remainingTarget || 0)}
+                    </dd>
+                  </div>
+                  <div className="p-4">
+                    <dt className="text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
+                      Achievement %
+                    </dt>
+                    <dd className="mt-1.5 text-base font-semibold tabular-nums text-[#111111]">
+                      {fieldPerf.achievementPercentage !== null
+                        ? `${fieldPerf.achievementPercentage}%`
+                        : '—'}
+                    </dd>
+                  </div>
+                  <div className="p-4">
+                    <dt className="text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
+                      Success / Missed
+                    </dt>
+                    <dd className="mt-1.5 text-base font-semibold tabular-nums text-[#111111]">
+                      {fieldPerf.successfulCollectionsCount || 0} /{' '}
+                      {fieldPerf.missedCollectionsCount || 0}
+                    </dd>
+                  </div>
+                  <div className="p-4">
+                    <dt className="text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
+                      Pending Follow-ups
+                    </dt>
+                    <dd className="mt-1.5 text-base font-semibold tabular-nums text-[#111111]">
+                      {fieldPerf.pendingFollowUpsCount || 0}
+                      <span className="ml-1 text-[11px] font-normal text-[#6B7280]">
+                        ({fieldPerf.pendingVisitFollowUpsCount || 0}V /{' '}
+                        {fieldPerf.pendingPromisesCount || 0}P)
+                      </span>
+                    </dd>
+                  </div>
+                  <div className="p-4">
+                    <dt className="text-[11px] font-medium uppercase tracking-wider text-[#6B7280]">
+                      Settlement Status
+                    </dt>
+                    <dd className="mt-1.5 text-sm font-semibold text-[#111111]">
+                      {settlementPreview?.settlement?.status || 'Not Submitted'}
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+            ) : null}
 
             {/* Due Today / Overdue Customer List */}
             <section className={APP_UI.sectionCard}>

@@ -16,6 +16,7 @@ import {
   CollectionReportPage,
   CollectionsPage,
   CollectorDashboardPage,
+  CollectorFieldOperationsPage,
   CollectorNotificationsPage,
   CollectorPerformanceReportPage,
   CollectorProfilePage,
@@ -262,6 +263,10 @@ function App() {
               element={<CustomerProfilePage />}
             />
             <Route path="/dashboard/collections" element={<CollectionsPage />} />
+            <Route
+              path="/dashboard/field-operations"
+              element={<CollectorFieldOperationsPage />}
+            />
             <Route path="/dashboard/reports" element={<ReportsHubPage />} />
             <Route
               path="/dashboard/reports/collections"
@@ -338,6 +343,10 @@ function App() {
               }
             >
               <Route path="/manager/collections" element={<CollectionsPage />} />
+              <Route
+                path="/manager/field-operations"
+                element={<CollectorFieldOperationsPage />}
+              />
             </Route>
             <Route
               element={

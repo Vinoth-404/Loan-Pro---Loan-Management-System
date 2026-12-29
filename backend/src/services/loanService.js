@@ -1,6 +1,7 @@
 const path = require('path');
 const { pool } = require('../config/db');
 const accountModel = require('../models/accountModel');
+const collectorFieldOpsModel = require('../models/collectorFieldOpsModel');
 const customerModel = require('../models/customerModel');
 const loanModel = require('../models/loanModel');
 const notificationModel = require('../models/notificationModel');
@@ -553,7 +554,9 @@ async function getLoanList({ query, auth }) {
 
   if (auth.role === 'Collector') {
     collectorUserId = auth.userId;
-  } else if (auth.role === 'Customer') {
+  }
+
+  if (auth.role === 'Customer') {
     const ownCustomer = await customerModel.findCustomerByUserId(
       auth.userId,
       pool,
@@ -567,6 +570,12 @@ async function getLoanList({ query, auth }) {
       };
     }
     customerIdFilter = ownCustomer.id;
+  } else if (
+    query?.customerId !== undefined &&
+    query?.customerId !== null &&
+    String(query.customerId).trim() !== ''
+  ) {
+    customerIdFilter = parsePositiveId(query.customerId, 'Customer ID');
   }
 
   const [listData, metadata] = await Promise.all([
@@ -937,6 +946,17 @@ async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) 
       );
 
       if (Number(prevCollectorId || 0) !== Number(nextCollectorId || 0)) {
+        if (nextCollectorId) {
+          await collectorFieldOpsModel.syncActivePromisesCollectorInTx(
+            {
+              companyId: detail.loan.companyId ?? cid,
+              loanIds: [parsedId],
+              collectorId: nextCollectorId,
+            },
+            conn
+          );
+        }
+
         await loanModel.insertAuditLog(
           {
             loanId: parsedId,
@@ -1120,6 +1140,17 @@ async function updateLoanDraft({ loanId, payload, auth, ipAddress, userAgent }) 
     }
 
     if (Number(prevAssignedCollectorId || 0) !== Number(nextAssignedCollectorId || 0)) {
+      if (nextAssignedCollectorId) {
+        await collectorFieldOpsModel.syncActivePromisesCollectorInTx(
+          {
+            companyId: detail.loan.companyId ?? cid,
+            loanIds: [parsedId],
+            collectorId: nextAssignedCollectorId,
+          },
+          conn
+        );
+      }
+
       await notificationModel.syncLoanScopeNotificationsInTx(
         {
           companyId: detail.loan.companyId ?? cid,
@@ -2101,6 +2132,19 @@ async function applyAuthorizedCorrection({
         from: detail.loan.assignedCollectorId,
         to: collectorId,
       };
+      if (
+        collectorId &&
+        Number(collectorId) !== Number(detail.loan.assignedCollectorId || 0)
+      ) {
+        await collectorFieldOpsModel.syncActivePromisesCollectorInTx(
+          {
+            companyId: detail.loan.companyId ?? cid,
+            loanIds: [parsedId],
+            collectorId,
+          },
+          conn
+        );
+      }
     }
 
     if (payload?.remarks !== undefined) {
@@ -2239,6 +2283,17 @@ async function assignLoanCollector({
       },
       conn
     );
+
+    if (nextCollectorId && Number(prevCollectorId || 0) !== Number(nextCollectorId)) {
+      await collectorFieldOpsModel.syncActivePromisesCollectorInTx(
+        {
+          companyId: detail.loan.companyId ?? cid,
+          loanIds: [parsedId],
+          collectorId: nextCollectorId,
+        },
+        conn
+      );
+    }
 
     await notificationModel.syncLoanScopeNotificationsInTx(
       {
