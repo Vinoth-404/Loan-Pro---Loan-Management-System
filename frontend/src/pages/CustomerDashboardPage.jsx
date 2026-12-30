@@ -1,15 +1,6 @@
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import {
-  ArrowRight,
-  Bell,
-  BookOpen,
-  CalendarCheck,
-  FileDown,
-  HelpCircle,
-  RefreshCw,
-  Wallet,
-} from 'lucide-react'
+import { ArrowRight, RefreshCw } from 'lucide-react'
 import AdminLayout from '../components/dashboard/AdminLayout'
 import {
   AppEmptyState,
@@ -25,45 +16,6 @@ import {
   getKolkataTodayYmd,
 } from '../utils/customerPortalData'
 import { formatLoanDate, INR_FORMATTER } from '../utils/loanFormat'
-
-const QUICK_ACCESS_LINKS = [
-  {
-    title: 'My Loans',
-    caption: 'View loan accounts & balances',
-    to: '/dashboard/loans',
-    icon: Wallet,
-  },
-  {
-    title: 'EMI Schedule',
-    caption: 'Track upcoming & paid EMIs',
-    to: '/dashboard/emi-schedule',
-    icon: CalendarCheck,
-  },
-  {
-    title: 'Payment History',
-    caption: 'Review confirmed payments',
-    to: '/dashboard/payments',
-    icon: BookOpen,
-  },
-  {
-    title: 'Receipts & Statements',
-    caption: 'Download PDF receipts & statements',
-    to: '/dashboard/payments#statements',
-    icon: FileDown,
-  },
-  {
-    title: 'Notifications',
-    caption: 'Due reminders & updates',
-    to: '/dashboard/notifications',
-    icon: Bell,
-  },
-  {
-    title: 'Support',
-    caption: 'Get help or submit a ticket',
-    to: '/dashboard/help',
-    icon: HelpCircle,
-  },
-]
 
 export default function CustomerDashboardPage() {
   const { user } = useAuth()
@@ -215,34 +167,6 @@ export default function CustomerDashboardPage() {
                   </p>
                 </article>
               ) : null}
-            </section>
-
-            {/* Quick Access */}
-            <section className={APP_UI.detailSectionCard}>
-              <h3 className="text-sm font-semibold text-[#111111]">Quick Access</h3>
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {QUICK_ACCESS_LINKS.map((item) => {
-                  const Icon = item.icon
-                  return (
-                    <Link
-                      key={item.title}
-                      to={item.to}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] px-4 py-3 transition hover:border-[#111111] hover:bg-white"
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111111]">
-                          <Icon className="h-4 w-4" aria-hidden="true" />
-                        </span>
-                        <div>
-                          <p className="text-xs font-semibold text-[#111111]">{item.title}</p>
-                          <p className="text-[11px] text-[#6B7280]">{item.caption}</p>
-                        </div>
-                      </div>
-                      <ArrowRight className="h-3.5 w-3.5 text-[#6B7280]" aria-hidden="true" />
-                    </Link>
-                  )
-                })}
-              </div>
             </section>
 
             {/* Upcoming Payments & Recent Activity */}
