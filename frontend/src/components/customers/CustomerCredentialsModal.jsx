@@ -46,7 +46,7 @@ export default function CustomerCredentialsModal({
         <StatusBanner
           tone="info"
           title={`${customer.fullName} (${customer.customerCode})`}
-          message="These temporary login credentials are shown only once. The customer must change the temporary password on first login."
+          message="These temporary login credentials are shown only once. Share them securely with the customer to sign in to the Customer Portal."
         />
 
         {copyError ? <StatusBanner tone="error" message={copyError} /> : null}
@@ -115,7 +115,7 @@ export default function CustomerCredentialsModal({
           <span className="flex items-center gap-2">
             <KeyRound className="h-3.5 w-3.5 text-[#111111]" aria-hidden="true" />
             <span>
-              Customer signs in using mobile number + temporary password, then must set a new personal password before accessing the Customer Portal.
+              Customer signs in using mobile number + temporary password directly into the Customer Portal and can update their password anytime from Profile &amp; Security.
             </span>
           </span>
         </div>

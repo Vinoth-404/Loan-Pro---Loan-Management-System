@@ -38,7 +38,7 @@ export default function CustomerCredentialsSection({
   )
   const forcePasswordChange = Boolean(customer?.forcePasswordChange)
   const hasPendingTemporaryPassword = Boolean(
-    customer?.hasPendingTemporaryPassword && forcePasswordChange,
+    customer?.hasPendingTemporaryPassword,
   )
   const targetKey =
     customer?.id && allowViewCredentials && hasPendingTemporaryPassword
@@ -261,7 +261,7 @@ export default function CustomerCredentialsSection({
               </button>
             </div>
             <p className="mt-2 text-xs text-[#4B5563]">
-              The customer must change this temporary password on first login.
+              Share this temporary password securely. The customer can sign in directly and update their password anytime from Profile &amp; Security.
             </p>
           </div>
         ) : (
@@ -301,7 +301,7 @@ export default function CustomerCredentialsSection({
             ) : confirmReset ? (
               <div className="flex flex-col gap-3 rounded-lg border border-[#111111] bg-[#FAFAFA] p-3 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-xs text-[#111111]">
-                  Generate a new temporary password for {customer.fullName}? Active sessions will be signed out immediately, and the customer must change this password on first login.
+                  Generate a new temporary password for {customer.fullName}? Active sessions will be signed out immediately, and the customer can sign in directly with the new temporary password.
                 </p>
                 <div className="flex shrink-0 items-center gap-2">
                   <button

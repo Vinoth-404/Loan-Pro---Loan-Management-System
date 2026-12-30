@@ -4,12 +4,19 @@ const { AppError } = require('./validation');
 
 const VERSION_PREFIX = 'v1';
 
+function createCryptoAppError(message, statusCode, errorCode) {
+  const err = new AppError(message, statusCode);
+  err.errorCode = errorCode;
+  return err;
+}
+
 function deriveAes256Key() {
   const keyMaterial = String(env.customerCredentialEncryptionKey || '').trim();
   if (!keyMaterial || keyMaterial.length < 32) {
-    throw new AppError(
+    throw createCryptoAppError(
       'Customer credential encryption key is not configured on the server.',
-      500
+      500,
+      'CREDENTIAL_ENCRYPTION_KEY_MISSING'
     );
   }
   return crypto
@@ -75,7 +82,10 @@ function decryptCustomerTemporaryPassword(encryptedPayload, { customerId, userId
       decipher.final(),
     ]);
     return decrypted.toString('utf8');
-  } catch {
+  } catch (error) {
+    if (error?.errorCode === 'CREDENTIAL_ENCRYPTION_KEY_MISSING') {
+      throw error;
+    }
     return null;
   }
 }

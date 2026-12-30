@@ -1542,14 +1542,14 @@ test('12. Shared Admin & Manager customer credential provisioning, pending retri
   assert.equal(createdCust.username, '9876507701');
   assert.equal(createdCust.mobileNumber, '9876507701');
   assert.equal(createdCust.hasLoginCredentials, true);
-  assert.equal(createdCust.forcePasswordChange, true);
+  assert.equal(createdCust.forcePasswordChange, false);
   assert.equal(createdCust.hasPendingTemporaryPassword, true);
-  assert.equal(createdCust.credentialStatus, 'CHANGE_REQUIRED');
+  assert.equal(createdCust.credentialStatus, 'CONFIGURED');
   assert.equal(createdCust.passwordHash, undefined);
 
   assert.ok(createBody.loginCredentials);
   assert.equal(createBody.loginCredentials.username, '9876507701');
-  assert.equal(createBody.loginCredentials.forcePasswordChange, true);
+  assert.equal(createBody.loginCredentials.forcePasswordChange, false);
   const initialTempPwd = createBody.loginCredentials.temporaryPassword;
   assert.ok(initialTempPwd && initialTempPwd.length >= 12);
 
@@ -1652,7 +1652,32 @@ test('12. Shared Admin & Manager customer credential provisioning, pending retri
     mgrCreateBody.loginCredentials.temporaryPassword
   );
 
-  // Customer logs in using mobile number + temporary password -> forcePasswordChange = true
+  // Failed Customer login attempt must NEVER delete pending temporary credentials
+  const failedLoginRes = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: '9876507701',
+      password: 'WrongPassword@999',
+    }),
+  });
+  assert.equal(failedLoginRes.status, 401);
+
+  const pendingAfterFailRes = await fetch(
+    `${baseUrl}/customers/${createdCust.id}/login-credentials`,
+    {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }
+  );
+  assert.equal(pendingAfterFailRes.status, 200);
+  const pendingAfterFailBody = await pendingAfterFailRes.json();
+  assert.equal(pendingAfterFailBody.hasPendingPassword, true);
+  assert.equal(
+    pendingAfterFailBody.loginCredentials.temporaryPassword,
+    initialTempPwd
+  );
+
+  // Customer logs in using mobile number + temporary password -> forcePasswordChange = false & clears pending row immediately
   const firstLoginRes = await fetch(`${baseUrl}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1665,20 +1690,79 @@ test('12. Shared Admin & Manager customer credential provisioning, pending retri
   const firstLoginBody = await firstLoginRes.json();
   assert.equal(firstLoginBody.user.role, 'Customer');
   assert.equal(firstLoginBody.user.username, '9876507701');
-  assert.equal(firstLoginBody.user.forcePasswordChange, true);
+  assert.equal(firstLoginBody.user.forcePasswordChange, false);
+  const firstCookie = (firstLoginRes.headers.get('set-cookie') || '').split(';')[0];
 
-  // Normal Customer Portal / business APIs blocked with 403 until password change succeeds
-  const blockedMeRes = await fetch(`${baseUrl}/customers/me`, {
-    headers: { Authorization: `Bearer ${firstLoginBody.accessToken}` },
+  // First successful Customer login deletes the encrypted pending credential immediately
+  const [pendingRowsAfterFirstLogin] = await dbConn.query(
+    'SELECT id FROM customer_pending_credentials WHERE customer_id = ?',
+    [createdCust.id]
+  );
+  assert.equal(pendingRowsAfterFirstLogin.length, 0);
+
+  for (const reviewerToken of [adminToken, managerToken]) {
+    const afterLoginPendingRes = await fetch(
+      `${baseUrl}/customers/${createdCust.id}/login-credentials`,
+      {
+        headers: { Authorization: `Bearer ${reviewerToken}` },
+      }
+    );
+    assert.equal(afterLoginPendingRes.status, 200);
+    const afterLoginPendingBody = await afterLoginPendingRes.json();
+    assert.equal(afterLoginPendingBody.hasPendingPassword, false);
+    assert.equal(afterLoginPendingBody.loginCredentials, undefined);
+    assert.equal(afterLoginPendingBody.customer.hasPendingTemporaryPassword, false);
+  }
+
+  // Subsequent login with the SAME password succeeds (actual user password_hash was preserved)
+  const repeatLoginRes = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: '9876507701',
+      password: initialTempPwd,
+    }),
   });
-  assert.equal(blockedMeRes.status, 403);
+  assert.equal(repeatLoginRes.status, 200);
 
-  // Customer completes mandatory password change -> deletes pending temporary password for BOTH Admin & Manager
+  // Customer Portal APIs work immediately (Dashboard bundle, My Loans, EMI Schedule, Payment History, Support, Notifications, Profile)
+  for (const portalEndpoint of [
+    '/customers/me',
+    '/loans',
+    '/collections',
+    '/collections/payments',
+    '/support',
+    '/notifications',
+  ]) {
+    const portalRes = await fetch(`${baseUrl}${portalEndpoint}`, {
+      headers: { Authorization: `Bearer ${firstLoginBody.accessToken}` },
+    });
+    assert.equal(
+      portalRes.status,
+      200,
+      `Expected 200 on ${portalEndpoint} after temporary password login, got ${portalRes.status}`
+    );
+  }
+
+  // Reload simulation (/auth/refresh + /customers/me) stays unblocked cleanly
+  const reloadRefreshRes = await fetch(`${baseUrl}/auth/refresh`, {
+    method: 'POST',
+    headers: { Cookie: firstCookie },
+  });
+  assert.equal(reloadRefreshRes.status, 200);
+  const reloadRefreshBody = await reloadRefreshRes.json();
+  assert.equal(reloadRefreshBody.user.forcePasswordChange, false);
+  const reloadMeRes = await fetch(`${baseUrl}/customers/me`, {
+    headers: { Authorization: `Bearer ${reloadRefreshBody.accessToken}` },
+  });
+  assert.equal(reloadMeRes.status, 200);
+
+  // Customer optionally changes password -> deletes pending temporary password for BOTH Admin & Manager
   const changeRes = await fetch(`${baseUrl}/auth/change-password`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${firstLoginBody.accessToken}`,
+      Authorization: `Bearer ${reloadRefreshBody.accessToken}`,
     },
     body: JSON.stringify({
       currentPassword: initialTempPwd,
@@ -1801,7 +1885,7 @@ test('13. Existing customers without passwords, atomic concurrent generation sha
   );
   assert.equal(createdArr[0].customer.username, '9876508801');
   assert.equal(createdArr[0].customer.hasLoginCredentials, true);
-  assert.equal(createdArr[0].customer.forcePasswordChange, true);
+  assert.equal(createdArr[0].customer.forcePasswordChange, false);
   assert.equal(createdArr[0].customer.hasPendingTemporaryPassword, true);
 
   const [pendingCountRows] = await dbConn.query(
@@ -1874,7 +1958,7 @@ test('13. Existing customers without passwords, atomic concurrent generation sha
   assert.equal(resetBody.generated, true);
   assert.ok(resetBody.loginCredentials.temporaryPassword);
   assert.notEqual(resetBody.loginCredentials.temporaryPassword, generatedPwd);
-  assert.equal(resetBody.customer.forcePasswordChange, true);
+  assert.equal(resetBody.customer.forcePasswordChange, false);
   assert.equal(resetBody.customer.hasPendingTemporaryPassword, true);
 
   const adminAfterMgrReset = await (
@@ -1940,7 +2024,11 @@ test('13. Existing customers without passwords, atomic concurrent generation sha
   });
   assert.equal(newMobileLogin.status, 200);
   const newMobileLoginBody = await newMobileLogin.json();
-  assert.equal(newMobileLoginBody.user.forcePasswordChange, true);
+  assert.equal(newMobileLoginBody.user.forcePasswordChange, false);
+  const newMobileMeRes = await fetch(`${baseUrl}/customers/me`, {
+    headers: { Authorization: `Bearer ${newMobileLoginBody.accessToken}` },
+  });
+  assert.equal(newMobileMeRes.status, 200);
 
   // Verify audit logs never contain temporary passwords
   const [auditRows] = await dbConn.query(
@@ -2249,4 +2337,192 @@ test('15. Loan-level collector assignment grants Collector My Customers & profil
     headers: { Authorization: `Bearer ${collectorBToken}` },
   });
   assert.equal(profileBRes.status, 403);
+});
+
+test('16. Missing credential encryption key emits safe errorCode and production errorHandler logs requestId without leaking secrets or PII', async () => {
+  const env = require('../src/config/env');
+  const errorHandler = require('../src/middleware/errorHandler');
+  const { encryptCustomerTemporaryPassword } = require('../src/utils/customerCredentialCrypto');
+
+  const prevKey = env.customerCredentialEncryptionKey;
+  const prevNodeEnv = env.nodeEnv;
+
+  const logged = [];
+  const origConsoleError = console.error;
+  console.error = (...args) => {
+    logged.push(args.map((a) => String(a)).join(' '));
+  };
+
+  try {
+    env.customerCredentialEncryptionKey = '';
+    env.nodeEnv = 'production';
+
+    let thrown = null;
+    try {
+      encryptCustomerTemporaryPassword('TempSecret@123', { customerId: 10, userId: 20 });
+    } catch (err) {
+      thrown = err;
+    }
+
+    assert.ok(thrown);
+    assert.equal(thrown.statusCode, 500);
+    assert.equal(thrown.errorCode, 'CREDENTIAL_ENCRYPTION_KEY_MISSING');
+
+    let capturedStatus = null;
+    let capturedJson = null;
+    const mockRes = {
+      status(code) {
+        capturedStatus = code;
+        return this;
+      },
+      json(payload) {
+        capturedJson = payload;
+        return this;
+      },
+    };
+
+    errorHandler(
+      thrown,
+      {
+        method: 'POST',
+        path: '/api/customers/10/reset-password',
+        headers: { 'x-request-id': 'req_trace_001' },
+      },
+      mockRes,
+      () => {}
+    );
+
+    assert.equal(capturedStatus, 500);
+    assert.equal(capturedJson.status, 'error');
+    assert.equal(
+      capturedJson.message,
+      'Server encountered a temporary error. Please try again shortly.'
+    );
+    assert.equal(capturedJson.code, 'CREDENTIAL_ENCRYPTION_KEY_MISSING');
+    assert.equal(capturedJson.requestId, 'req_trace_001');
+    assert.equal(capturedJson.stack, undefined);
+
+    const logJoined = logged.join('\n');
+    assert.match(logJoined, /CREDENTIAL_ENCRYPTION_KEY_MISSING/);
+    assert.match(logJoined, /req_trace_001/);
+    assert.doesNotMatch(logJoined, /TempSecret@123/);
+  } finally {
+    env.customerCredentialEncryptionKey = prevKey;
+    env.nodeEnv = prevNodeEnv;
+    console.error = origConsoleError;
+  }
+});
+
+test('17. Legacy Customer with force_password_change = 1 clears flag on valid login without touching hash or failed attempts', async () => {
+  const bcrypt = require('bcrypt');
+  const { encryptCustomerTemporaryPassword } = require('../src/utils/customerCredentialCrypto');
+
+  const [[compRow]] = await dbConn.query('SELECT id FROM companies ORDER BY id ASC LIMIT 1');
+  const legacyTempPwd = 'LegacyTemp#2026!';
+  const legacyHash = await bcrypt.hash(legacyTempPwd, 10);
+
+  const [uRes] = await dbConn.query(
+    `INSERT INTO users (company_id, full_name, username, mobile_number, password_hash, role, status, force_password_change, token_version)
+     VALUES (?, 'Legacy Blocked Customer', '9876509955', '9876509955', ?, 'Customer', 'Active', 1, 0)`,
+    [compRow.id, legacyHash]
+  );
+  const legacyUserId = uRes.insertId;
+
+  const [cRes] = await dbConn.query(
+    `INSERT INTO customers (company_id, user_id, customer_code, kyc_status)
+     VALUES (?, ?, 'CUST-99551', 'Verified')`,
+    [compRow.id, legacyUserId]
+  );
+  const legacyCustomerId = cRes.insertId;
+
+  const encPwd = encryptCustomerTemporaryPassword(legacyTempPwd, {
+    customerId: legacyCustomerId,
+    userId: legacyUserId,
+  });
+  await dbConn.query(
+    `INSERT INTO customer_pending_credentials (customer_id, user_id, encrypted_password)
+     VALUES (?, ?, ?)`,
+    [legacyCustomerId, legacyUserId, encPwd]
+  );
+
+  // Wrong password must NOT clear force_password_change or delete pending credential
+  const wrongLogin = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: '9876509955',
+      password: 'WrongPassword@123',
+    }),
+  });
+  assert.equal(wrongLogin.status, 401);
+
+  const [[afterWrongUser]] = await dbConn.query(
+    'SELECT force_password_change, password_hash FROM users WHERE id = ?',
+    [legacyUserId]
+  );
+  assert.equal(Number(afterWrongUser.force_password_change), 1);
+  assert.equal(afterWrongUser.password_hash, legacyHash);
+  const [afterWrongPending] = await dbConn.query(
+    'SELECT id FROM customer_pending_credentials WHERE customer_id = ?',
+    [legacyCustomerId]
+  );
+  assert.equal(afterWrongPending.length, 1);
+
+  // Valid login clears force_password_change, deletes pending credential, preserves hash, and unlocks Customer Portal APIs
+  const validLogin = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: '9876509955',
+      password: legacyTempPwd,
+    }),
+  });
+  assert.equal(validLogin.status, 200);
+  const validBody = await validLogin.json();
+  assert.equal(validBody.user.role, 'Customer');
+  assert.equal(validBody.user.forcePasswordChange, false);
+
+  const [[afterValidUser]] = await dbConn.query(
+    'SELECT force_password_change, password_hash FROM users WHERE id = ?',
+    [legacyUserId]
+  );
+  assert.equal(Number(afterValidUser.force_password_change), 0);
+  assert.equal(afterValidUser.password_hash, legacyHash);
+
+  const [afterValidPending] = await dbConn.query(
+    'SELECT id FROM customer_pending_credentials WHERE customer_id = ?',
+    [legacyCustomerId]
+  );
+  assert.equal(afterValidPending.length, 0);
+
+  for (const endpoint of [
+    '/customers/me',
+    '/loans',
+    '/collections',
+    '/collections/payments',
+    '/support',
+    '/notifications',
+  ]) {
+    const portalRes = await fetch(`${baseUrl}${endpoint}`, {
+      headers: { Authorization: `Bearer ${validBody.accessToken}` },
+    });
+    assert.equal(
+      portalRes.status,
+      200,
+      `Expected 200 on ${endpoint} after clearing legacy flag, got ${portalRes.status}`
+    );
+  }
+
+  // Subsequent login with the SAME password continues working
+  const secondLogin = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identifier: '9876509955',
+      password: legacyTempPwd,
+    }),
+  });
+  assert.equal(secondLogin.status, 200);
+  const secondBody = await secondLogin.json();
+  assert.equal(secondBody.user.forcePasswordChange, false);
 });

@@ -3,6 +3,7 @@ const env = require('../config/env');
 const { pool } = require('../config/db');
 const { seedCompanyDefaults } = require('../config/schema');
 const companyModel = require('../models/companyModel');
+const customerModel = require('../models/customerModel');
 const refreshTokenModel = require('../models/refreshTokenModel');
 const rolePermissionModel = require('../models/rolePermissionModel');
 const systemSettingsModel = require('../models/systemSettingsModel');
@@ -350,17 +351,41 @@ async function loginUser({
 
   await assertCompanyActiveForUser(user);
 
-  await userModel.updateLastLogin(user.id);
-  const tokens = await issueSessionTokens(user, {
-    rememberMe: Boolean(rememberMe),
-    userAgent,
-    ipAddress,
-  });
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
 
-  return {
-    ...tokens,
-    user: await buildUserResponse(user),
-  };
+    if (user.role === 'Customer') {
+      await userModel.clearCustomerForcePasswordChange(user.id, conn);
+      await customerModel.deletePendingCredentialByUserId(user.id, conn);
+    }
+
+    await userModel.updateLastLogin(user.id, conn);
+
+    const updatedUser = (await userModel.findUserById(user.id, conn)) || user;
+    const tokens = await issueSessionTokens(
+      updatedUser,
+      {
+        rememberMe: Boolean(rememberMe),
+        userAgent,
+        ipAddress,
+      },
+      conn
+    );
+    const safeUser = await buildUserResponse(updatedUser, conn);
+
+    await conn.commit();
+
+    return {
+      ...tokens,
+      user: safeUser,
+    };
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    throw error;
+  } finally {
+    conn.release();
+  }
 }
 
 async function refreshSession({ rawRefreshToken, userAgent, ipAddress }) {

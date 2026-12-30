@@ -22,7 +22,7 @@ function mapCustomerSummaryRow(row) {
   );
   const forcePasswordChange = Boolean(row.force_password_change);
   const hasPendingTemporaryPassword = Boolean(
-    hasLoginCredentials && forcePasswordChange && row.has_pending_credential
+    hasLoginCredentials && row.has_pending_credential
   );
   let credentialStatus = 'NOT_CONFIGURED';
   if (hasLoginCredentials) {
@@ -404,7 +404,7 @@ async function updateCustomerLoginCredentials(
      SET username = ?,
          mobile_number = ?,
          password_hash = ?,
-         force_password_change = 1,
+         force_password_change = 0,
          last_password_reset_at = NOW(),
          last_password_reset_by = ?,
          token_version = COALESCE(token_version, 0) + 1

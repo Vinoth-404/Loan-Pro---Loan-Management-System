@@ -889,7 +889,7 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
   }
 
   // Admin/staff-created customer accounts get a cryptographically random temporary password
-  // with mandatory password change on first login.
+  // allowing direct login into the Customer Portal without mandatory password change.
   const temporaryPassword = generateSecureTemporaryPassword();
   const passwordHash = await bcrypt.hash(temporaryPassword, BCRYPT_SALT_ROUNDS);
 
@@ -954,7 +954,7 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
         passwordHash,
         role: 'Customer',
         status: 'Active',
-        forcePasswordChange: true,
+        forcePasswordChange: false,
       },
       conn
     );
@@ -1105,7 +1105,7 @@ async function createCustomer({ payload, auth, ipAddress, userAgent }) {
       loginCredentials: {
         username: resolvedUsername,
         temporaryPassword,
-        forcePasswordChange: true,
+        forcePasswordChange: false,
       },
     };
   }
@@ -2141,24 +2141,22 @@ async function issueCustomerLoginCredentials({
     );
     if (onlyIfMissing && alreadyConfigured) {
       let sharedPending = null;
-      if (existing.force_password_change) {
-        const pendingRow =
-          await customerModel.findPendingCredentialByCustomerId(
-            parsedCustomerId,
-            conn
-          );
-        if (pendingRow?.encrypted_password) {
-          const decrypted = decryptCustomerTemporaryPassword(
-            pendingRow.encrypted_password,
-            { customerId: existing.id, userId: existing.user_id }
-          );
-          if (decrypted) {
-            sharedPending = {
-              username: pendingRow.username,
-              temporaryPassword: decrypted,
-              forcePasswordChange: true,
-            };
-          }
+      const pendingRow =
+        await customerModel.findPendingCredentialByCustomerId(
+          parsedCustomerId,
+          conn
+        );
+      if (pendingRow?.encrypted_password) {
+        const decrypted = decryptCustomerTemporaryPassword(
+          pendingRow.encrypted_password,
+          { customerId: existing.id, userId: existing.user_id }
+        );
+        if (decrypted) {
+          sharedPending = {
+            username: pendingRow.username,
+            temporaryPassword: decrypted,
+            forcePasswordChange: false,
+          };
         }
       }
       await conn.commit();
@@ -2233,7 +2231,7 @@ async function issueCustomerLoginCredentials({
         details: {
           customerCode: existing.customer_code,
           username: targetUsername,
-          forcePasswordChange: true,
+          forcePasswordChange: false,
         },
         ipAddress,
         userAgent,
@@ -2250,7 +2248,7 @@ async function issueCustomerLoginCredentials({
       loginCredentials: {
         username: targetUsername,
         temporaryPassword,
-        forcePasswordChange: true,
+        forcePasswordChange: false,
       },
     };
   } catch (error) {
@@ -2293,10 +2291,7 @@ async function getCustomerPendingCredentials({ customerId, auth }) {
     };
   }
 
-  if (!row.force_password_change || !row.encrypted_password) {
-    if (row.encrypted_password && !row.force_password_change) {
-      await customerModel.deletePendingCredentialByUserId(row.user_id);
-    }
+  if (!row.encrypted_password) {
     return {
       hasPendingPassword: false,
       customer,
@@ -2322,7 +2317,7 @@ async function getCustomerPendingCredentials({ customerId, auth }) {
     loginCredentials: {
       username: row.username,
       temporaryPassword: decrypted,
-      forcePasswordChange: true,
+      forcePasswordChange: false,
     },
   };
 }

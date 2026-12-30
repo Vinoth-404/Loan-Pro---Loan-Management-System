@@ -130,6 +130,16 @@ async function updateLastLogin(userId, conn = pool) {
   ]);
 }
 
+async function clearCustomerForcePasswordChange(userId, conn = pool) {
+  const [result] = await conn.query(
+    `UPDATE users
+     SET force_password_change = 0
+     WHERE id = ? AND role = 'Customer' AND force_password_change = 1`,
+    [userId]
+  );
+  return result.affectedRows > 0;
+}
+
 async function listUsers(conn = pool, companyId = null) {
   const params = [];
   let whereSql = '';
@@ -186,6 +196,7 @@ module.exports = {
   findUserAuthById,
   createUser,
   updateLastLogin,
+  clearCustomerForcePasswordChange,
   listUsers,
   countActiveAdmins,
   updateUserRole,
