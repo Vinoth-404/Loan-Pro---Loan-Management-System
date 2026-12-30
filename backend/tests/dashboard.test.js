@@ -273,12 +273,33 @@ test('1. Dashboard overview removes Upcoming Collections, preserves KPIs/RBAC, a
   assert.ok(Array.isArray(dash.recentActivity));
   assert.ok(dash.recentActivity.length >= 1);
 
+  // Manager with default dashboard.view permission can read dashboard overview
+  const mgrOk = await fetch(`${baseUrl}/dashboard/overview`, {
+    headers: { Authorization: `Bearer ${managerToken}` },
+  });
+  assert.equal(mgrOk.status, 200);
+
+  // Revoking dashboard.view blocks Manager immediately, while Collector & Customer are always denied
+  await fetch(`${baseUrl}/master-data/roles/Manager/permissions`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ grantedKeys: ['customers.view'] }),
+  });
+
   for (const token of [managerToken, collectorToken, customerToken]) {
     const denied = await fetch(`${baseUrl}/dashboard/overview`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     assert.equal(denied.status, 403);
   }
+
+  await fetch(`${baseUrl}/master-data/roles/Manager/permissions/restore`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
 });
 
 test('2. Dashboard Active Loans count excludes Draft/Pending/Rejected/Cancelled and tracks Active lifecycle transitions cleanly', async () => {

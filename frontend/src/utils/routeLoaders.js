@@ -5,6 +5,7 @@ export const loadForgotPasswordPage = () => import('../pages/ForgotPasswordPage'
 export const loadSetupPage = () => import('../pages/SetupPage')
 
 export const loadAdminDashboardPage = () => import('../pages/AdminDashboardPage')
+export const loadManagerDashboardPage = () => import('../pages/ManagerDashboardPage')
 export const loadCustomersPage = () => import('../pages/CustomersPage')
 export const loadCustomerProfilePage = () => import('../pages/CustomerProfilePage')
 export const loadMyCustomersPage = () => import('../pages/MyCustomersPage')
@@ -56,6 +57,7 @@ export const ForgotPasswordPage = lazy(loadForgotPasswordPage)
 export const SetupPage = lazy(loadSetupPage)
 
 export const AdminDashboardPage = lazy(loadAdminDashboardPage)
+export const ManagerDashboardPage = lazy(loadManagerDashboardPage)
 export const CustomersPage = lazy(loadCustomersPage)
 export const CustomerProfilePage = lazy(loadCustomerProfilePage)
 export const MyCustomersPage = lazy(loadMyCustomersPage)
@@ -101,7 +103,8 @@ export const SuperAdminSettingsPage = lazy(loadSuperAdminSettingsPage)
 const prefetchedPaths = new Set()
 
 const ROUTE_PREFETCH_MAP = [
-  { match: (p) => p === '/dashboard' || p === '/manager/dashboard', load: loadAdminDashboardPage },
+  { match: (p) => p === '/dashboard', load: loadAdminDashboardPage },
+  { match: (p) => p === '/manager/dashboard', load: loadManagerDashboardPage },
   { match: (p) => p.endsWith('/reports'), load: loadReportsHubPage },
   { match: (p) => p.endsWith('/reports/loans'), load: loadLoanReportPage },
   { match: (p) => p.endsWith('/reports/collections'), load: loadCollectionReportPage },

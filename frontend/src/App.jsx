@@ -35,6 +35,7 @@ import {
   LoanDetailsPage,
   LoanReportPage,
   LoansPage,
+  ManagerDashboardPage,
   MasterDataPage,
   ModulePlaceholderPage,
   MyCustomersPage,
@@ -312,7 +313,7 @@ function App() {
             >
               <Route
                 path="/manager/dashboard"
-                element={<ModulePlaceholderPage title="Manager Dashboard" />}
+                element={<ManagerDashboardPage />}
               />
             </Route>
             <Route
