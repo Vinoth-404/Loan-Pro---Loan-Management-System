@@ -68,8 +68,14 @@ export function resolveNotificationNavigation(notification, user) {
   }
 
   if (user.role === 'Customer') {
+    if (notification.notificationType === 'SUPPORT_UPDATE') {
+      return { allowed: true, to: '/dashboard/help' }
+    }
+    if (notification.notificationType === 'PAYMENT_CONFIRMATION') {
+      return { allowed: true, to: '/dashboard/payments' }
+    }
     if (loanId > 0) return { allowed: true, to: `/dashboard/loans/${loanId}` }
-    return { allowed: true, to: '/dashboard/payments' }
+    return { allowed: true, to: '/dashboard/emi-schedule' }
   }
 
   return { allowed: false, to: null, reason: 'Unsupported role.' }

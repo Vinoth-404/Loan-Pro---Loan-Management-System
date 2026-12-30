@@ -22,6 +22,7 @@ import {
   CollectorPerformanceReportPage,
   CollectorProfilePage,
   CustomerDashboardPage,
+  CustomerEmiSchedulePage,
   CustomerHelpPage,
   CustomerNotificationsPage,
   CustomerPaymentsPage,
@@ -45,6 +46,7 @@ import {
   SettingsPage,
   SetupPage,
   StaffManagementPage,
+  SupportRequestsPage,
   SuperAdminClosureRequestsPage,
   SuperAdminCompaniesPage,
   SuperAdminDashboardPage,
@@ -183,6 +185,7 @@ function App() {
               element={<Navigate to="/dashboard/accounts/transactions" replace />}
             />
             <Route path="/dashboard/staff" element={<StaffManagementPage />} />
+            <Route path="/dashboard/support" element={<SupportRequestsPage />} />
             <Route
               path="/dashboard/reports/loans"
               element={<LoanReportPage />}
@@ -214,6 +217,10 @@ function App() {
             <Route
               path="/dashboard/my-profile"
               element={<CustomerProfilePage selfMode />}
+            />
+            <Route
+              path="/dashboard/emi-schedule"
+              element={<CustomerEmiSchedulePage />}
             />
             <Route
               path="/dashboard/payments"
@@ -317,6 +324,7 @@ function App() {
               }
             >
               <Route path="/manager/customers" element={<CustomersPage />} />
+              <Route path="/manager/support" element={<SupportRequestsPage />} />
               <Route
                 path="/manager/customers/:customerId"
                 element={<CustomerProfilePage />}

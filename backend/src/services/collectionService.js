@@ -14,6 +14,7 @@ const {
   parseDecimalToScaledBigInt,
   parseYmdDate,
 } = require('../utils/loanCalculator');
+const { buildPaymentReceiptPdfBuffer } = require('../utils/customerPdfExporter');
 const { AppError } = require('../utils/validation');
 const {
   assertSameCompany,
@@ -215,10 +216,23 @@ async function getPaymentHistory({ query = {}, auth }) {
   if (dateFrom) parseYmdDate(dateFrom, 'From Date');
   if (dateTo) parseYmdDate(dateTo, 'To Date');
 
+  const loanId =
+    query.loanId !== undefined && String(query.loanId).trim() !== ''
+      ? parsePositiveId(query.loanId, 'Loan ID')
+      : '';
+  const paymentMethodId =
+    query.paymentMethodId !== undefined && String(query.paymentMethodId).trim() !== ''
+      ? parsePositiveId(query.paymentMethodId, 'Payment Method ID')
+      : '';
+  const paymentMethod = String(query.paymentMethod || '').trim();
+
   return collectionModel.listPaymentHistory({
     search: String(query.search || '').trim(),
     customerId: String(query.customerId || '').trim(),
+    loanId,
     loanCode: String(query.loanCode || '').trim(),
+    paymentMethodId,
+    paymentMethod,
     frequency,
     dateFrom,
     dateTo,
@@ -244,6 +258,38 @@ async function getReceipt({ receiptId, auth }) {
     auth
   );
   return { receipt: found.receipt };
+}
+
+async function getReceiptPdf({ receiptId, auth }) {
+  const parsedId = parsePositiveId(receiptId, 'Receipt ID');
+  const cid = normalizeCompanyId(auth?.companyId);
+  const found = await collectionModel.findReceiptById(parsedId, pool, cid);
+  if (!found) {
+    throw new AppError('Payment receipt not found.', 404);
+  }
+  assertLoanPaymentScope(
+    {
+      company_id: found.scope.companyId,
+      customer_user_id: found.scope.customerUserId,
+      loan_collector_id: found.scope.loanCollectorId,
+    },
+    auth
+  );
+  const company = found.scope.companyId
+    ? await companyModel.findCompanyById(found.scope.companyId)
+    : null;
+  const buffer = buildPaymentReceiptPdfBuffer({
+    receipt: found.receipt,
+    company: company || {},
+  });
+  const safeCode = String(found.receipt.receiptNumber || `REC-${parsedId}`).replace(
+    /[^a-zA-Z0-9_-]/g,
+    '_'
+  );
+  return {
+    buffer,
+    fileName: `Payment_Receipt_${safeCode}.pdf`,
+  };
 }
 
 async function recordPayment({
@@ -752,6 +798,46 @@ async function recordPayment({
       conn
     );
 
+    if (row.customer_user_id) {
+      await notificationModel.insertCustomerEventNotificationInTx(
+        {
+          companyId: effectiveCompanyId,
+          recipientUserId: row.customer_user_id,
+          notificationType: 'PAYMENT_CONFIRMATION',
+          loanId: row.loan_id,
+          paymentId: primaryRecord.collectionId,
+          customerId: row.customer_id,
+          installmentNumber: primaryRecord.installmentNumber,
+          loanCode: row.loan_code,
+          customerName: row.customer_name,
+          title: `Payment Confirmed · ${row.loan_code} (${primaryRecord.receiptNumber})`,
+          message: `Payment of ₹${formatPaise(paymentPaise)} received via ${pmRow.name} (Receipt ${primaryRecord.receiptNumber}). Remaining balance: ₹${formatPaise(loanOutstandingPaise)}.`,
+          outstandingAmount: Number(formatPaise(loanOutstandingPaise)),
+          eventKey: `pay:${primaryRecord.collectionId}`,
+        },
+        conn
+      );
+
+      if (isLoanClosed) {
+        await notificationModel.insertCustomerEventNotificationInTx(
+          {
+            companyId: effectiveCompanyId,
+            recipientUserId: row.customer_user_id,
+            notificationType: 'LOAN_STATUS_UPDATE',
+            loanId: row.loan_id,
+            customerId: row.customer_id,
+            loanCode: row.loan_code,
+            customerName: row.customer_name,
+            title: `Loan Closed · ${row.loan_code}`,
+            message: `Congratulations! Your loan ${row.loan_code} has been paid in full and closed.`,
+            outstandingAmount: 0,
+            eventKey: `loan:${row.loan_id}:Closed`,
+          },
+          conn
+        );
+      }
+    }
+
     await conn.commit();
 
     const receiptResults = await Promise.all(
@@ -832,6 +918,7 @@ module.exports = {
   getOverdueInstallments,
   getPaymentHistory,
   getReceipt,
+  getReceiptPdf,
   recordPayment,
   assignLoanCollector,
 };

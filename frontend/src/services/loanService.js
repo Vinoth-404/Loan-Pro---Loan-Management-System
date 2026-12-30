@@ -79,6 +79,21 @@ export function getLoanDetails(loanId, signal) {
   })
 }
 
+export async function downloadLoanStatementPdf(loanId, loanCode = '') {
+  const response = await api.get(`/loans/${loanId}/statement/pdf`, {
+    responseType: 'blob',
+  })
+  const blobUrl = URL.createObjectURL(response.data)
+  const link = document.createElement('a')
+  const safeName = String(loanCode || `Loan_${loanId}`).replace(/[^a-zA-Z0-9_-]/g, '_')
+  link.href = blobUrl
+  link.download = `Loan_Statement_${safeName}.pdf`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(blobUrl)
+}
+
 export async function createLoan(payload) {
   const { data } = await api.post('/loans', payload)
   invalidateLoanRelated()

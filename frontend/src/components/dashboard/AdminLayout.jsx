@@ -10,6 +10,7 @@ import {
   HelpCircle,
   Landmark,
   LayoutDashboard,
+  LifeBuoy,
   Loader2,
   LogOut,
   Menu,
@@ -48,6 +49,7 @@ const MODULE_SIDEBAR_ITEMS = [
     end: true,
   },
   { moduleKey: 'customers', label: 'Customers', to: '/dashboard/customers', icon: Users },
+  { moduleKey: 'customers', label: 'Support Requests', to: '/dashboard/support', icon: LifeBuoy },
   { moduleKey: 'loans', label: 'Loans', to: '/dashboard/loans', icon: Wallet },
   {
     moduleKey: 'collections',
@@ -102,11 +104,12 @@ const COLLECTOR_SIDEBAR_ITEMS = [
 
 const CUSTOMER_SIDEBAR_ITEMS = [
   { label: 'Dashboard', to: '/dashboard/my-dashboard', icon: LayoutDashboard },
-  { label: 'My Profile', to: '/dashboard/my-profile', icon: UserCheck },
   { label: 'My Loans', to: '/dashboard/loans', icon: Wallet },
-  { label: 'Payments', to: '/dashboard/payments', icon: CalendarCheck },
+  { label: 'EMI Schedule', to: '/dashboard/emi-schedule', icon: CalendarCheck },
+  { label: 'Payment History', to: '/dashboard/payments', icon: BookOpen },
+  { label: 'Support', to: '/dashboard/help', icon: HelpCircle },
   { label: 'Notifications', to: '/dashboard/notifications', icon: Bell },
-  { label: 'Help & Support', to: '/dashboard/help', icon: HelpCircle },
+  { label: 'Profile & Security', to: '/dashboard/my-profile', icon: UserCheck },
 ]
 
 const ACCOUNTS_SUBNAV_PATHS = [

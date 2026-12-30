@@ -33,6 +33,11 @@ router.get(
 router.post('/', requirePermission('loans.create'), loanController.createLoan);
 
 router.get(
+  '/:id/statement/pdf',
+  requirePermission('loans.view', { allowCustomerOwnData: true }),
+  loanController.downloadStatementPdf
+);
+router.get(
   '/:id',
   requirePermission('loans.view', { allowCustomerOwnData: true }),
   loanController.getLoanDetails

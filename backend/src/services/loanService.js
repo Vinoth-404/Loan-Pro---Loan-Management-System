@@ -1,12 +1,15 @@
 const path = require('path');
 const { pool } = require('../config/db');
 const accountModel = require('../models/accountModel');
+const collectionModel = require('../models/collectionModel');
 const collectorFieldOpsModel = require('../models/collectorFieldOpsModel');
+const companyModel = require('../models/companyModel');
 const customerModel = require('../models/customerModel');
 const loanModel = require('../models/loanModel');
 const notificationModel = require('../models/notificationModel');
 const rolePermissionModel = require('../models/rolePermissionModel');
 const systemSettingsModel = require('../models/systemSettingsModel');
+const { buildLoanStatementPdfBuffer } = require('../utils/customerPdfExporter');
 const {
   encryptDocumentNumber,
   maskDocumentNumber,
@@ -619,6 +622,32 @@ async function buildLoanActorPermissions(auth) {
   };
 }
 
+async function notifyCustomerLoanStatusInTx(
+  { detail, nextStatus, messageSuffix = '' },
+  conn
+) {
+  const customerUserId = detail?.loan?.customerUserId;
+  const companyId = detail?.loan?.companyId;
+  if (!customerUserId || !companyId) return;
+
+  await notificationModel.insertCustomerEventNotificationInTx(
+    {
+      companyId,
+      recipientUserId: customerUserId,
+      notificationType: 'LOAN_STATUS_UPDATE',
+      loanId: detail.loan.id,
+      customerId: detail.loan.customerId,
+      loanCode: detail.loan.loanCode,
+      customerName: detail.loan.customerName,
+      title: `Loan ${nextStatus} · ${detail.loan.loanCode}`,
+      message: `Your loan ${detail.loan.loanCode} status has been updated to ${nextStatus}.${messageSuffix ? ` ${messageSuffix}` : ''}`,
+      outstandingAmount: Number(detail.loan.outstandingAmount || 0),
+      eventKey: `loan:${detail.loan.id}:${nextStatus}`,
+    },
+    conn
+  );
+}
+
 async function getLoanDetails({ loanId, auth }) {
   const parsedId = parsePositiveId(loanId, 'Loan ID');
   const cid = normalizeCompanyId(auth?.companyId);
@@ -633,6 +662,44 @@ async function getLoanDetails({ loanId, auth }) {
   return {
     ...detail,
     actorPermissions: await buildLoanActorPermissions(auth),
+  };
+}
+
+async function getLoanStatementPdf({ loanId, auth }) {
+  const parsedId = parsePositiveId(loanId, 'Loan ID');
+  const cid = normalizeCompanyId(auth?.companyId);
+  const detail = await loanModel.findLoanById(parsedId, {
+    includeDecryptedGuarantor: false,
+    companyId: cid,
+  });
+  if (!detail) {
+    throw new AppError('Loan record not found.', 404);
+  }
+  assertLoanAccessScope(detail, auth);
+
+  const effectiveCompanyId = detail.loan.companyId || cid;
+  const [paymentData, company] = await Promise.all([
+    collectionModel.listPaymentHistory({
+      loanId: parsedId,
+      companyId: effectiveCompanyId,
+      page: 1,
+      limit: 500,
+    }),
+    effectiveCompanyId ? companyModel.findCompanyById(effectiveCompanyId) : null,
+  ]);
+
+  const buffer = buildLoanStatementPdfBuffer({
+    detail,
+    payments: paymentData?.items || [],
+    company: company || {},
+  });
+  const safeCode = String(detail.loan.loanCode || `LOAN-${parsedId}`).replace(
+    /[^a-zA-Z0-9_-]/g,
+    '_'
+  );
+  return {
+    buffer,
+    fileName: `Loan_Statement_${safeCode}.pdf`,
   };
 }
 
@@ -1367,6 +1434,8 @@ async function approveLoan({ loanId, payload, auth, ipAddress, userAgent }) {
       conn
     );
 
+    await notifyCustomerLoanStatusInTx({ detail, nextStatus: 'Approved' }, conn);
+
     await conn.commit();
     return loanModel.findLoanById(parsedId, {
       includeDecryptedGuarantor: auth?.role === 'Admin',
@@ -1437,6 +1506,11 @@ async function rejectLoan({ loanId, payload, auth, ipAddress, userAgent }) {
         ipAddress,
         userAgent,
       },
+      conn
+    );
+
+    await notifyCustomerLoanStatusInTx(
+      { detail, nextStatus: 'Rejected', messageSuffix: `Reason: ${rejectionReason}` },
       conn
     );
 
@@ -1518,6 +1592,11 @@ async function cancelLoan({ loanId, payload, auth, ipAddress, userAgent }) {
         ipAddress,
         userAgent,
       },
+      conn
+    );
+
+    await notifyCustomerLoanStatusInTx(
+      { detail, nextStatus: 'Cancelled', messageSuffix: `Reason: ${cancellationReason}` },
       conn
     );
 
@@ -1800,6 +1879,15 @@ async function disburseLoan({ loanId, payload, auth, ipAddress, userAgent }) {
       conn
     );
 
+    await notifyCustomerLoanStatusInTx(
+      {
+        detail,
+        nextStatus: 'Disbursed',
+        messageSuffix: `Disbursed via ${pmRow.name} on ${disbursementDate}.`,
+      },
+      conn
+    );
+
     await conn.commit();
     return loanModel.findLoanById(parsedId, {
       includeDecryptedGuarantor: auth?.role === 'Admin',
@@ -1881,6 +1969,15 @@ async function activateLoan({ loanId, auth, ipAddress, userAgent }) {
         summary: `Loan ${detail.loan.loanCode} activated and repayment schedule opened.`,
         ipAddress,
         userAgent,
+      },
+      conn
+    );
+
+    await notifyCustomerLoanStatusInTx(
+      {
+        detail,
+        nextStatus: 'Active',
+        messageSuffix: 'Your EMI repayment schedule is now active.',
       },
       conn
     );
@@ -2329,6 +2426,7 @@ module.exports = {
   previewRepaymentSchedule,
   getLoanList,
   getLoanDetails,
+  getLoanStatementPdf,
   createLoan,
   updateLoanDraft,
   assignLoanCollector,

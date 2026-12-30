@@ -35,6 +35,16 @@ async function getLoanDetails(req, res) {
   res.status(200).json(data);
 }
 
+async function downloadStatementPdf(req, res) {
+  const { buffer, fileName } = await loanService.getLoanStatementPdf({
+    loanId: req.params.id,
+    auth: req.auth,
+  });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.status(200).send(buffer);
+}
+
 async function createLoan(req, res) {
   const data = await loanService.createLoan({
     payload: req.body,
@@ -248,6 +258,7 @@ module.exports = {
   previewSchedule,
   listLoans,
   getLoanDetails,
+  downloadStatementPdf,
   createLoan,
   updateLoanDraft,
   assignCollector,

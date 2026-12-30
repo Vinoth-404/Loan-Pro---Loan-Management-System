@@ -626,6 +626,37 @@ async function updateCustomerRecord(
   );
 }
 
+async function updateCustomerOwnContactAddress(
+  { customerId, email, address, actorId },
+  conn
+) {
+  await conn.query(
+    `UPDATE customers
+     SET email = ?,
+         door_number = ?,
+         street = ?,
+         area_village = ?,
+         city = ?,
+         district = ?,
+         state = ?,
+         pin_code = ?,
+         updated_by = ?
+     WHERE id = ?`,
+    [
+      email || null,
+      address.doorNumber || null,
+      address.street || null,
+      address.areaVillage || null,
+      address.city || null,
+      address.district || null,
+      address.state || null,
+      address.pinCode || null,
+      actorId || null,
+      customerId,
+    ]
+  );
+}
+
 async function updateCustomerAccountStatus(
   { customerId, userId, status, actorId },
   conn
@@ -1793,6 +1824,7 @@ module.exports = {
   usernameExists,
   createCustomerProfile,
   updateCustomerRecord,
+  updateCustomerOwnContactAddress,
   updateCustomerAccountStatus,
   listActiveCollectors,
   findCollectorById,

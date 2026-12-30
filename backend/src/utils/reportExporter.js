@@ -105,6 +105,56 @@ function buildExcelXml({
  * Generate a valid binary PDF 1.4 document in A4 landscape layout using built-in
  * Helvetica fonts with header, filter summary, KPI strip, and paginated tables.
  */
+function assemblePdfDocument(pageStreams, pageWidth = 842, pageHeight = 595) {
+  const objects = [];
+  const addObj = (content) => {
+    objects.push(content);
+    return objects.length;
+  };
+
+  const fontRegularId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  const fontBoldId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
+  const pagesObjId = addObj('');
+
+  const pageIds = [];
+  for (const streamBody of pageStreams) {
+    const len = Buffer.byteLength(streamBody, 'latin1');
+    const contentId = addObj(
+      `<< /Length ${len} >>\nstream\n${streamBody}\nendstream`
+    );
+    const pageId = addObj(
+      `<< /Type /Page /Parent ${pagesObjId} 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 ${fontRegularId} 0 R /F2 ${fontBoldId} 0 R >> >> /Contents ${contentId} 0 R >>`
+    );
+    pageIds.push(pageId);
+  }
+
+  objects[pagesObjId - 1] = `<< /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] >>`;
+  const catalogId = addObj(`<< /Type /Catalog /Pages ${pagesObjId} 0 R >>`);
+
+  const chunks = ['%PDF-1.4\n'];
+  const offsets = [0];
+  let currentOffset = Buffer.byteLength(chunks[0], 'latin1');
+
+  objects.forEach((body, idx) => {
+    const entry = `${idx + 1} 0 obj\n${body}\nendobj\n`;
+    offsets.push(currentOffset);
+    chunks.push(entry);
+    currentOffset += Buffer.byteLength(entry, 'latin1');
+  });
+
+  const xrefStart = currentOffset;
+  chunks.push(`xref\n0 ${objects.length + 1}\n`);
+  chunks.push('0000000000 65535 f \n');
+  for (let i = 1; i <= objects.length; i += 1) {
+    chunks.push(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`);
+  }
+  chunks.push(
+    `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefStart}\n%%EOF`
+  );
+
+  return Buffer.from(chunks.join(''), 'latin1');
+}
+
 function buildPdfBuffer({
   title,
   companyName = 'Loan Pro Management',
@@ -218,57 +268,13 @@ function buildPdfBuffer({
     return ops.join('\n');
   });
 
-  // Assemble PDF objects cleanly
-  const objects = [];
-  const addObj = (content) => {
-    objects.push(content);
-    return objects.length;
-  };
-
-  const fontRegularId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
-  const fontBoldId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
-  const pagesObjId = addObj(''); // placeholder
-
-  const pageIds = [];
-  for (const streamBody of pageStreams) {
-    const len = Buffer.byteLength(streamBody, 'latin1');
-    const contentId = addObj(
-      `<< /Length ${len} >>\nstream\n${streamBody}\nendstream`
-    );
-    const pageId = addObj(
-      `<< /Type /Page /Parent ${pagesObjId} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 ${fontRegularId} 0 R /F2 ${fontBoldId} 0 R >> >> /Contents ${contentId} 0 R >>`
-    );
-    pageIds.push(pageId);
-  }
-
-  objects[pagesObjId - 1] = `<< /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] >>`;
-  const catalogId = addObj(`<< /Type /Catalog /Pages ${pagesObjId} 0 R >>`);
-
-  const chunks = ['%PDF-1.4\n'];
-  const offsets = [0];
-  let currentOffset = Buffer.byteLength(chunks[0], 'latin1');
-
-  objects.forEach((body, idx) => {
-    const entry = `${idx + 1} 0 obj\n${body}\nendobj\n`;
-    offsets.push(currentOffset);
-    chunks.push(entry);
-    currentOffset += Buffer.byteLength(entry, 'latin1');
-  });
-
-  const xrefStart = currentOffset;
-  chunks.push(`xref\n0 ${objects.length + 1}\n`);
-  chunks.push('0000000000 65535 f \n');
-  for (let i = 1; i <= objects.length; i += 1) {
-    chunks.push(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`);
-  }
-  chunks.push(
-    `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefStart}\n%%EOF`
-  );
-
-  return Buffer.from(chunks.join(''), 'latin1');
+  return assemblePdfDocument(pageStreams, PAGE_W, PAGE_H);
 }
 
 module.exports = {
   buildExcelXml,
   buildPdfBuffer,
+  assemblePdfDocument,
+  sanitizePdfText,
+  truncateText,
 };

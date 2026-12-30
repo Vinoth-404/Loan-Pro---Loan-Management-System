@@ -5,9 +5,20 @@ function formatYmdFromDate(date) {
   return `${y}-${m}-${d}`
 }
 
-export function getLocalTodayYmd(now = new Date()) {
-  return formatYmdFromDate(now)
+export function getKolkataTodayYmd(now = new Date()) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now)
+  } catch {
+    return formatYmdFromDate(now)
+  }
 }
+
+export const getLocalTodayYmd = getKolkataTodayYmd
 
 export function addDaysYmd(ymd, days) {
   const match = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/)
@@ -20,16 +31,17 @@ export function addDaysYmd(ymd, days) {
 
 export function getCustomerInstallmentStatus({
   dueDate,
+  paidAmount = 0,
   remainingAmount,
   persistedStatus,
-  todayYmd,
+  todayYmd = getKolkataTodayYmd(),
 }) {
   if (persistedStatus === 'Waived') return 'Waived'
   if (Number(remainingAmount || 0) <= 0 || persistedStatus === 'Paid') {
     return 'Paid'
   }
   if (dueDate && todayYmd && dueDate < todayYmd) return 'Overdue'
-  if (dueDate && todayYmd && dueDate === todayYmd) return 'Due Today'
+  if (Number(paidAmount || 0) > 0) return 'Partially Paid'
   return 'Upcoming'
 }
 
@@ -42,7 +54,7 @@ function getScheduleRowsFromDetail(loanDetail) {
 
 export function buildCustomerInstallmentQueue(
   loanDetailsList = [],
-  todayYmd = getLocalTodayYmd(),
+  todayYmd = getKolkataTodayYmd(),
   fallbackCollectionItems = [],
 ) {
   const items = []
@@ -55,6 +67,8 @@ export function buildCustomerInstallmentQueue(
 
     for (const sched of schedules) {
       const dueDate = String(sched.dueDate || '').slice(0, 10)
+      const principalDue = Number(sched.principalDue ?? 0)
+      const interestDue = Number(sched.interestDue ?? 0)
       const installmentAmount = Number(sched.totalDue ?? sched.installmentAmount ?? 0)
       const paidAmount = Number(sched.amountPaid ?? sched.paidAmount ?? 0)
       const remainingAmount = Number(
@@ -62,6 +76,7 @@ export function buildCustomerInstallmentQueue(
       )
       const status = getCustomerInstallmentStatus({
         dueDate,
+        paidAmount,
         remainingAmount,
         persistedStatus: sched.status,
         todayYmd,
@@ -74,14 +89,20 @@ export function buildCustomerInstallmentQueue(
         scheduleId: sched.id,
         loanId: loan.id,
         loanCode: loan.loanCode,
+        loanTypeName: loan.loanTypeName || '',
         loanStatus: loan.status,
         repaymentFrequencyName: loan.repaymentFrequencyName || loan.repaymentFrequencyCode || '',
         installmentNumber: Number(sched.installmentNumber),
         dueDate,
+        principalDue,
+        interestDue,
         installmentAmount,
         paidAmount,
         remainingAmount,
         status,
+        isDueToday: Boolean(
+          remainingAmount > 0 && status !== 'Waived' && dueDate && dueDate === todayYmd,
+        ),
         isPartiallyPaid: paidAmount > 0 && remainingAmount > 0,
         isEligibleForPayment:
           loan.status === 'Active' && remainingAmount > 0 && status !== 'Waived',
@@ -210,8 +231,9 @@ export function computeCustomerDashboardSummary({
   installments = [],
   payments = [],
   overdueData = null,
-  todayYmd = getLocalTodayYmd(),
+  todayYmd = getKolkataTodayYmd(),
 }) {
+  const activeLoansCount = loans.filter((l) => l.status === 'Active').length
   const fundedLoans = loans.filter((l) =>
     ['Disbursed', 'Active', 'Closed'].includes(l.status),
   )
@@ -259,6 +281,7 @@ export function computeCustomerDashboardSummary({
   )
 
   return {
+    activeLoansCount,
     totalLoanAmount,
     totalAmountPaid:
       totalAmountPaid > 0 || paidInHistoryTotal === 0
@@ -278,7 +301,7 @@ export function deriveCustomerNotifications({
   loans = [],
   loanDetailsList = [],
   payments = [],
-  todayYmd = getLocalTodayYmd(),
+  todayYmd = getKolkataTodayYmd(),
   formatAmount = (val) => `₹${Number(val || 0).toFixed(2)}`,
 }) {
   const notifications = []
@@ -304,7 +327,7 @@ export function deriveCustomerNotifications({
   }
 
   const dueToday = installments.filter(
-    (i) => i.loanStatus === 'Active' && i.status === 'Due Today',
+    (i) => i.loanStatus === 'Active' && i.isDueToday,
   )
   for (const item of dueToday) {
     notifications.push({

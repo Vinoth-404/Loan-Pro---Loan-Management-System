@@ -26,16 +26,21 @@ function mapNotificationRow(row) {
     recipientUserId: row.recipient_user_id,
     recipientRole: row.recipient_role,
     notificationType: row.notification_type,
-    loanId: row.loan_id,
-    repaymentScheduleId: row.repayment_schedule_id,
-    customerId: row.customer_id,
-    installmentNumber: Number(row.installment_number),
-    loanCode: row.loan_code,
+    loanId: row.loan_id || null,
+    repaymentScheduleId: row.repayment_schedule_id || null,
+    paymentId: row.payment_id || null,
+    supportRequestId: row.support_request_id || null,
+    customerId: row.customer_id || null,
+    installmentNumber:
+      row.installment_number !== null && row.installment_number !== undefined
+        ? Number(row.installment_number)
+        : null,
+    loanCode: row.loan_code || '',
     customerName: row.customer_name,
     title: row.title,
     message: row.message,
     outstandingAmount: Number(row.outstanding_amount || 0),
-    dueDate: formatDateOnly(row.due_date),
+    dueDate: row.due_date ? formatDateOnly(row.due_date) : null,
     reminderDate: formatDateOnly(row.reminder_date),
     isRead: Boolean(row.is_read),
     status: row.status,
@@ -67,6 +72,7 @@ async function syncCompanyNotifications(
            un.outstanding_amount = GREATEST(0.00, COALESCE(s.remaining_amount, 0.00)),
            un.resolved_at = COALESCE(un.resolved_at, NOW())
        WHERE un.company_id = ?
+         AND un.notification_type IN ('DUE_TODAY', 'OVERDUE')
          AND un.status = 'ACTIVE'
          AND (
            s.remaining_amount <= 0
@@ -108,6 +114,7 @@ async function syncCompanyNotifications(
              )
            END
        WHERE un.company_id = ?
+         AND un.notification_type IN ('DUE_TODAY', 'OVERDUE')
          AND un.status = 'ACTIVE'
          AND l.status = 'Active'
          AND s.remaining_amount > 0
@@ -367,6 +374,7 @@ async function syncLoanScopeNotificationsInTx(
            resolved_at = COALESCE(resolved_at, NOW())
        WHERE company_id = ?
          AND loan_id = ?
+         AND notification_type IN ('DUE_TODAY', 'OVERDUE')
          AND status = 'ACTIVE'`,
       [companyId, loanId]
     );
@@ -379,11 +387,72 @@ async function syncLoanScopeNotificationsInTx(
          resolved_at = COALESCE(resolved_at, NOW())
      WHERE company_id = ?
        AND loan_id = ?
+       AND notification_type IN ('DUE_TODAY', 'OVERDUE')
        AND recipient_role = 'Collector'
        AND status = 'ACTIVE'
        AND recipient_user_id <> ?`,
     [companyId, loanId, activeCollectorId ? Number(activeCollectorId) : 0]
   );
+}
+
+/**
+ * Inserts an idempotent customer portal event notification (PAYMENT_CONFIRMATION,
+ * LOAN_STATUS_UPDATE, SUPPORT_UPDATE) using recipient_user_id + event_key.
+ */
+async function insertCustomerEventNotificationInTx(
+  {
+    companyId,
+    recipientUserId,
+    notificationType,
+    loanId = null,
+    paymentId = null,
+    supportRequestId = null,
+    customerId = null,
+    installmentNumber = null,
+    loanCode = null,
+    customerName = 'Customer',
+    title,
+    message,
+    outstandingAmount = 0,
+    dueDate = null,
+    reminderDate = getKolkataTodayYmd(),
+    eventKey,
+  },
+  conn = pool
+) {
+  if (!companyId || !recipientUserId || !eventKey) return null;
+
+  const [res] = await conn.query(
+    `INSERT IGNORE INTO user_notifications (
+       company_id, recipient_user_id, recipient_role, notification_type,
+       loan_id, repayment_schedule_id, payment_id, support_request_id,
+       customer_id, installment_number, loan_code, customer_name,
+       title, message, outstanding_amount, due_date, reminder_date,
+       event_key, is_read, status
+     ) VALUES (?, ?, 'Customer', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'ACTIVE')`,
+    [
+      companyId,
+      recipientUserId,
+      notificationType,
+      loanId || null,
+      paymentId || null,
+      supportRequestId || null,
+      customerId || null,
+      installmentNumber !== null && installmentNumber !== undefined
+        ? Number(installmentNumber)
+        : null,
+      loanCode || null,
+      String(customerName || 'Customer').slice(0, 150),
+      String(title || '').slice(0, 180),
+      String(message || '').slice(0, 500),
+      Number(outstandingAmount || 0).toFixed(2),
+      dueDate || null,
+      reminderDate,
+      String(eventKey).slice(0, 120),
+    ]
+  );
+
+  return res.insertId || null;
 }
 
 async function getNotificationSummaryForRecipient(
@@ -434,6 +503,12 @@ async function listNotificationsForRecipient(
     params.push(todayYmd);
   } else if (filter === 'overdue') {
     conditions.push("status = 'ACTIVE'", "notification_type = 'OVERDUE'");
+  } else if (filter === 'payment') {
+    conditions.push("notification_type = 'PAYMENT_CONFIRMATION'");
+  } else if (filter === 'loan') {
+    conditions.push("notification_type = 'LOAN_STATUS_UPDATE'");
+  } else if (filter === 'support') {
+    conditions.push("notification_type = 'SUPPORT_UPDATE'");
   } else if (filter === 'pending') {
     conditions.push("status = 'ACTIVE'");
   } else if (filter === 'read') {
@@ -444,7 +519,13 @@ async function listNotificationsForRecipient(
     conditions.push("status = 'RESOLVED'");
   }
 
-  if (type === 'DUE_TODAY' || type === 'OVERDUE') {
+  if (
+    type === 'DUE_TODAY' ||
+    type === 'OVERDUE' ||
+    type === 'PAYMENT_CONFIRMATION' ||
+    type === 'LOAN_STATUS_UPDATE' ||
+    type === 'SUPPORT_UPDATE'
+  ) {
     conditions.push('notification_type = ?');
     params.push(type);
   }
@@ -532,6 +613,7 @@ module.exports = {
   syncCompanyNotifications,
   syncScheduleNotificationsInTx,
   syncLoanScopeNotificationsInTx,
+  insertCustomerEventNotificationInTx,
   getNotificationSummaryForRecipient,
   listNotificationsForRecipient,
   markNotificationAsRead,

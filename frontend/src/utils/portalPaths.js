@@ -147,6 +147,7 @@ export function isPathAllowedForUser(targetPath, user) {
       raw === '/dashboard/my-profile' ||
       raw === '/dashboard/loans' ||
       raw.startsWith('/dashboard/loans/') ||
+      raw === '/dashboard/emi-schedule' ||
       raw === '/dashboard/payments' ||
       raw === '/dashboard/notifications' ||
       raw === '/dashboard/help'

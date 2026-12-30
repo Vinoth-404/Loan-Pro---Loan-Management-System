@@ -673,6 +673,90 @@ async function getCustomerOwnProfile({ userId, auth = null }) {
   );
 }
 
+async function updateCustomerOwnProfile({
+  userId,
+  payload = {},
+  auth = null,
+  ipAddress = null,
+  userAgent = null,
+}) {
+  if (!auth || auth.role !== 'Customer') {
+    throw new AppError('Access denied. Only customers can use self-service profile updates.', 403);
+  }
+  const cid = normalizeCompanyId(auth.companyId);
+
+  const email = trimOptional(payload?.email, 150);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new AppError('Enter a valid email address.', 400);
+  }
+
+  const pinCode = trimOptional(payload?.pinCode, 10);
+  if (pinCode && !/^[1-9]\d{5}$/.test(pinCode)) {
+    throw new AppError('PIN code must be a valid 6-digit Indian PIN code.', 400);
+  }
+
+  const address = {
+    doorNumber: trimOptional(payload?.doorNumber, 60) || null,
+    street: trimOptional(payload?.street, 150) || null,
+    areaVillage: trimOptional(payload?.areaVillage, 150) || null,
+    city: trimOptional(payload?.city, 100) || null,
+    district: trimOptional(payload?.district, 100) || null,
+    state: trimOptional(payload?.state, 100) || null,
+    pinCode: pinCode || null,
+  };
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const existing = await customerModel.findCustomerByUserId(userId, conn, {
+      companyId: cid,
+    });
+    if (!existing) {
+      throw new AppError('Customer profile not found.', 404);
+    }
+
+    await customerModel.updateCustomerOwnContactAddress(
+      {
+        customerId: existing.id,
+        email: email || null,
+        address,
+        actorId: userId,
+      },
+      conn
+    );
+
+    await customerModel.createCustomerAuditLog(
+      {
+        customerId: existing.id,
+        actorUserId: userId,
+        eventType: 'CUSTOMER_SELF_PROFILE_UPDATED',
+        summary: 'Customer updated own contact email and/or address details.',
+        details: {
+          emailUpdated: email !== existing.email,
+          city: address.city,
+          state: address.state,
+          pinCode: address.pinCode,
+        },
+        ipAddress,
+        userAgent,
+      },
+      conn
+    );
+
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    throw error;
+  } finally {
+    conn.release();
+  }
+
+  const refreshed = await customerModel.findCustomerByUserId(userId, pool, {
+    companyId: cid,
+  });
+  return buildFullProfileResponse(refreshed, auth);
+}
+
 function validateKycSubmissionList(rawDocs, activeDocTypes) {
   if (!Array.isArray(rawDocs) || rawDocs.length === 0) {
     throw new AppError(
@@ -2256,6 +2340,7 @@ module.exports = {
   getCustomerList,
   getCustomerProfile,
   getCustomerOwnProfile,
+  updateCustomerOwnProfile,
   createCustomer,
   updateCustomer,
   updateCustomerStatus,

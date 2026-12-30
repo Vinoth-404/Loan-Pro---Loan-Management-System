@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Eye, RefreshCw, Search, Wallet, X } from 'lucide-react'
+import { Download, Eye, RefreshCw, Search, Wallet, X } from 'lucide-react'
 import AdminLayout from '../dashboard/AdminLayout'
 import {
   AppEmptyState,
@@ -8,13 +8,17 @@ import {
   AppLoadingState,
 } from '../ui/DataStates'
 import { APP_UI } from '../ui/layoutTokens'
+import StatusBanner from '../ui/StatusBanner'
 import { useCustomerPortalBundle } from '../../hooks/useCustomerPortalBundle'
+import { extractApiError } from '../../services/api'
+import { downloadLoanStatementPdf } from '../../services/loanService'
 import {
   enrichCustomerLoans,
-  getLocalTodayYmd,
+  getKolkataTodayYmd,
 } from '../../utils/customerPortalData'
 import {
   formatLoanDate,
+  getLoanStatusBadgeClass,
   INR_FORMATTER,
   LOAN_STATUS_OPTIONS,
 } from '../../utils/loanFormat'
@@ -26,7 +30,9 @@ export default function CustomerLoansView() {
   )
   const [searchInput, setSearchInput] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
-  const todayYmd = getLocalTodayYmd()
+  const [downloadingId, setDownloadingId] = useState(null)
+  const [banner, setBanner] = useState(null)
+  const todayYmd = getKolkataTodayYmd()
 
   const enrichedLoans = useMemo(() => {
     if (!bundle) return []
@@ -48,6 +54,23 @@ export default function CustomerLoansView() {
 
   const hasFilters = Boolean(searchInput.trim()) || statusFilter !== 'all'
 
+  const handleDownloadStatement = async (loan) => {
+    if (downloadingId) return
+    setDownloadingId(loan.id)
+    setBanner(null)
+    try {
+      await downloadLoanStatementPdf(loan.id, loan.loanCode)
+    } catch (err) {
+      setBanner({
+        tone: 'error',
+        title: 'Download Failed',
+        message: extractApiError(err, 'Unable to download loan statement PDF.'),
+      })
+    } finally {
+      setDownloadingId(null)
+    }
+  }
+
   return (
     <AdminLayout title="My Loans">
       <div className={APP_UI.pageContainer}>
@@ -67,154 +90,230 @@ export default function CustomerLoansView() {
           </button>
         </div>
 
-        <div className={APP_UI.filterBar}>
-          <div className="relative w-full min-w-[200px] sm:flex-1">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              aria-label="Search my loans"
-              placeholder="Search by Loan ID, type, or status..."
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              className={APP_UI.filterSearch}
-            />
-            {searchInput ? (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => setSearchInput('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#111111]"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-
-          <div className={APP_UI.filterGroup}>
-            <select
-              aria-label="Filter by Loan Status"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className={APP_UI.filterSelectAuto}
-            >
-              <option value="all">All Statuses</option>
-              {LOAN_STATUS_OPTIONS.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
-            </select>
-
-            {hasFilters ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchInput('')
-                  setStatusFilter('all')
-                }}
-                className={APP_UI.filterReset}
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-                Reset
-              </button>
-            ) : null}
-          </div>
-        </div>
+        {banner ? (
+          <StatusBanner
+            tone={banner.tone}
+            title={banner.title}
+            message={banner.message}
+          />
+        ) : null}
 
         <section className={APP_UI.sectionCard}>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[1040px] border-collapse text-left">
-              <thead>
-                <tr className={APP_UI.tableHeadRow}>
-                  <th className={APP_UI.tableHeadCell}>Loan ID</th>
-                  <th className={APP_UI.tableHeadCellRight}>Principal Amount</th>
-                  <th className={APP_UI.tableHeadCell}>Interest</th>
-                  <th className={APP_UI.tableHeadCell}>Start Date</th>
-                  <th className={APP_UI.tableHeadCellCenter}>Installments</th>
-                  <th className={APP_UI.tableHeadCellRight}>Paid / Remaining</th>
-                  <th className={APP_UI.tableHeadCellRight}>Outstanding</th>
-                  <th className={APP_UI.tableHeadCell}>Next Due Date</th>
-                  <th className={APP_UI.tableHeadCell}>Status</th>
-                  <th className={APP_UI.tableHeadCellRight}>Actions</th>
-                </tr>
-              </thead>
-              <tbody className={APP_UI.tableBody}>
-                {isLoading && !bundle ? (
-                  <tr>
-                    <td colSpan={10} className="p-0">
-                      <AppLoadingState message="Loading your loans..." />
-                    </td>
-                  </tr>
-                ) : errorMessage && !bundle ? (
-                  <tr>
-                    <td colSpan={10} className="p-0">
-                      <AppErrorState message={errorMessage} onRetry={refresh} />
-                    </td>
-                  </tr>
-                ) : filteredLoans.length === 0 ? (
-                  <tr>
-                    <td colSpan={10} className="p-0">
-                      <AppEmptyState
-                        icon={Wallet}
-                        message={
-                          hasFilters
-                            ? 'No loans match the selected filters.'
-                            : 'No loan accounts found.'
-                        }
-                      />
-                    </td>
-                  </tr>
-                ) : (
-                  filteredLoans.map((loan) => (
-                    <tr key={loan.id} className={APP_UI.tableBodyRow}>
-                      <td className="px-4 py-3 font-mono font-semibold text-[#111111]">
-                        {loan.loanCode}
-                      </td>
-                      <td className={APP_UI.tableCellAmount}>
-                        {INR_FORMATTER.format(loan.principalAmount)}
-                      </td>
-                      <td className={APP_UI.tableCell}>
-                        {loan.interestRate}% ({loan.interestTypeName || loan.interestType})
-                      </td>
-                      <td className={APP_UI.tableCell}>
-                        {formatLoanDate(loan.loanStartDate)}
-                      </td>
-                      <td className="px-4 py-3 text-center tabular-nums text-[#111111]">
-                        {loan.totalInstallments}
-                      </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-[#4B5563]">
-                        {loan.paidInstallments} paid · {loan.remainingInstallments} left
-                      </td>
-                      <td className={APP_UI.tableCellAmount}>
-                        {INR_FORMATTER.format(loan.outstandingAmount)}
-                      </td>
-                      <td className={APP_UI.tableCell}>
-                        {loan.nextDueDate ? formatLoanDate(loan.nextDueDate) : '—'}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="inline-flex items-center rounded-full border border-[#E5E7EB] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#111111]">
-                          {loan.status}
-                        </span>
-                      </td>
-                      <td className={APP_UI.tableCellActions}>
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/dashboard/loans/${loan.id}`)}
-                          className={APP_UI.rowBtn}
-                        >
-                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                          View Details
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+          <div className="border-b border-[#E5E7EB] p-4">
+            <div className={APP_UI.filterBar}>
+              <div className="relative flex-1 sm:max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9CA3AF]" />
+                <input
+                  type="text"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Search loan number, type, status..."
+                  className={APP_UI.filterSearch}
+                />
+                {searchInput ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearchInput('')}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#9CA3AF] hover:text-[#111111]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+              </div>
+
+              <div className={APP_UI.filterGroup}>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  aria-label="Filter loans by status"
+                  className={APP_UI.filterControl}
+                >
+                  <option value="all">All Statuses</option>
+                  {LOAN_STATUS_OPTIONS.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
           </div>
+
+          {isLoading && !bundle ? (
+            <AppLoadingState message="Loading your loans..." />
+          ) : errorMessage && !bundle ? (
+            <AppErrorState message={errorMessage} onRetry={refresh} />
+          ) : filteredLoans.length === 0 ? (
+            <AppEmptyState
+              icon={Wallet}
+              message={
+                hasFilters
+                  ? 'No loans match the selected filters.'
+                  : 'No loan accounts found.'
+              }
+            />
+          ) : (
+            <>
+              <div className="hidden overflow-x-auto md:block">
+                <table className={APP_UI.table}>
+                  <thead>
+                    <tr className={APP_UI.tableHeadRow}>
+                      <th className={APP_UI.tableHeadCell}>Loan Number</th>
+                      <th className={APP_UI.tableHeadCell}>Loan Type</th>
+                      <th className={APP_UI.tableHeadCellRight}>Principal</th>
+                      <th className={APP_UI.tableHeadCell}>Interest Rate</th>
+                      <th className={APP_UI.tableHeadCell}>Start Date</th>
+                      <th className={APP_UI.tableHeadCell}>End Date</th>
+                      <th className={APP_UI.tableHeadCell}>Frequency</th>
+                      <th className={APP_UI.tableHeadCellRight}>Total Repaid</th>
+                      <th className={APP_UI.tableHeadCellRight}>Outstanding</th>
+                      <th className={APP_UI.tableHeadCell}>Status</th>
+                      <th className={APP_UI.tableHeadCellRight}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className={APP_UI.tableBody}>
+                    {filteredLoans.map((loan) => (
+                      <tr key={loan.id} className={APP_UI.tableBodyRow}>
+                        <td className="px-4 py-3 font-mono font-semibold text-[#111111]">
+                          {loan.loanCode}
+                        </td>
+                        <td className={APP_UI.tableCell}>
+                          {loan.loanTypeName || '—'}
+                        </td>
+                        <td className={APP_UI.tableCellAmount}>
+                          {INR_FORMATTER.format(loan.principalAmount)}
+                        </td>
+                        <td className={APP_UI.tableCell}>
+                          {loan.interestRate}% ({loan.interestTypeName || loan.interestType})
+                        </td>
+                        <td className={APP_UI.tableCell}>
+                          {formatLoanDate(loan.loanStartDate)}
+                        </td>
+                        <td className={APP_UI.tableCell}>
+                          {loan.maturityDate ? formatLoanDate(loan.maturityDate) : '—'}
+                        </td>
+                        <td className={APP_UI.tableCell}>
+                          {loan.repaymentFrequencyName || loan.repaymentFrequencyCode || '—'}
+                        </td>
+                        <td className={APP_UI.tableCellAmount}>
+                          {INR_FORMATTER.format(loan.totalPaid || 0)}
+                        </td>
+                        <td className={APP_UI.tableCellAmount}>
+                          {INR_FORMATTER.format(loan.outstandingAmount || 0)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${getLoanStatusBadgeClass(
+                              loan.status,
+                            )}`}
+                          >
+                            {loan.status}
+                          </span>
+                        </td>
+                        <td className={APP_UI.tableCellActions}>
+                          <div className={APP_UI.tableActionsWrap}>
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/dashboard/loans/${loan.id}`)}
+                              className={APP_UI.rowBtn}
+                            >
+                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                              Details
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadStatement(loan)}
+                              disabled={downloadingId === loan.id}
+                              className={APP_UI.rowBtn}
+                              title="Download Loan Statement PDF"
+                            >
+                              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                              Statement
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Cards */}
+              <div className={APP_UI.mobileCardList}>
+                {filteredLoans.map((loan) => (
+                  <div key={loan.id} className={APP_UI.mobileCardItem}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-sm font-semibold text-[#111111]">
+                          {loan.loanCode}
+                        </p>
+                        <p className="text-xs text-[#6B7280]">
+                          {loan.loanTypeName} &middot;{' '}
+                          {loan.repaymentFrequencyName || loan.repaymentFrequencyCode}
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${getLoanStatusBadgeClass(
+                          loan.status,
+                        )}`}
+                      >
+                        {loan.status}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div>
+                        <p className="text-[#6B7280]">Principal</p>
+                        <p className="font-semibold tabular-nums text-[#111111]">
+                          {INR_FORMATTER.format(loan.principalAmount)}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-[#6B7280]">Outstanding</p>
+                        <p className="font-semibold tabular-nums text-[#111111]">
+                          {INR_FORMATTER.format(loan.outstandingAmount || 0)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[#6B7280]">Total Repaid</p>
+                        <p className="tabular-nums text-[#111111]">
+                          {INR_FORMATTER.format(loan.totalPaid || 0)}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-[#6B7280]">Period</p>
+                        <p className="tabular-nums text-[#111111]">
+                          {formatLoanDate(loan.loanStartDate)} –{' '}
+                          {loan.maturityDate ? formatLoanDate(loan.maturityDate) : '—'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/dashboard/loans/${loan.id}`)}
+                        className={APP_UI.rowBtn}
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        View Details
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadStatement(loan)}
+                        disabled={downloadingId === loan.id}
+                        className={APP_UI.rowBtn}
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        Statement PDF
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </section>
       </div>
     </AdminLayout>

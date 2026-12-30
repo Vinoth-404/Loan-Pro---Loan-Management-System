@@ -7,13 +7,23 @@ const VALID_FILTERS = new Set([
   'all',
   'due_today',
   'overdue',
+  'payment',
+  'loan',
+  'support',
   'pending',
   'read',
   'unread',
   'resolved',
 ]);
 
-const VALID_TYPES = new Set(['all', 'DUE_TODAY', 'OVERDUE']);
+const VALID_TYPES = new Set([
+  'all',
+  'DUE_TODAY',
+  'OVERDUE',
+  'PAYMENT_CONFIRMATION',
+  'LOAN_STATUS_UPDATE',
+  'SUPPORT_UPDATE',
+]);
 
 // Coalesce simultaneous sync calls for the same company & Kolkata day to prevent lock contention.
 const inFlightSyncs = new Map();

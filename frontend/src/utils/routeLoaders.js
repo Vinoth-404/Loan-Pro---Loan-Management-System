@@ -21,9 +21,11 @@ export const loadSettingsPage = () => import('../pages/SettingsPage')
 export const loadModulePlaceholderPage = () => import('../pages/ModulePlaceholderPage')
 
 export const loadCustomerDashboardPage = () => import('../pages/CustomerDashboardPage')
+export const loadCustomerEmiSchedulePage = () => import('../pages/CustomerEmiSchedulePage')
 export const loadCustomerPaymentsPage = () => import('../pages/CustomerPaymentsPage')
 export const loadCustomerNotificationsPage = () => import('../pages/CustomerNotificationsPage')
 export const loadCustomerHelpPage = () => import('../pages/CustomerHelpPage')
+export const loadSupportRequestsPage = () => import('../pages/SupportRequestsPage')
 
 export const loadCollectorDashboardPage = () => import('../pages/CollectorDashboardPage')
 export const loadCollectorNotificationsPage = () => import('../pages/CollectorNotificationsPage')
@@ -69,9 +71,11 @@ export const SettingsPage = lazy(loadSettingsPage)
 export const ModulePlaceholderPage = lazy(loadModulePlaceholderPage)
 
 export const CustomerDashboardPage = lazy(loadCustomerDashboardPage)
+export const CustomerEmiSchedulePage = lazy(loadCustomerEmiSchedulePage)
 export const CustomerPaymentsPage = lazy(loadCustomerPaymentsPage)
 export const CustomerNotificationsPage = lazy(loadCustomerNotificationsPage)
 export const CustomerHelpPage = lazy(loadCustomerHelpPage)
+export const SupportRequestsPage = lazy(loadSupportRequestsPage)
 
 export const CollectorDashboardPage = lazy(loadCollectorDashboardPage)
 export const CollectorNotificationsPage = lazy(loadCollectorNotificationsPage)
@@ -117,8 +121,10 @@ const ROUTE_PREFETCH_MAP = [
   { match: (p) => p.endsWith('/master-data'), load: loadMasterDataPage },
   { match: (p) => p.endsWith('/settings'), load: loadSettingsPage },
   { match: (p) => p.endsWith('/my-dashboard'), load: loadCustomerDashboardPage },
+  { match: (p) => p.endsWith('/emi-schedule'), load: loadCustomerEmiSchedulePage },
   { match: (p) => p.endsWith('/my-profile'), load: loadCustomerProfilePage },
   { match: (p) => p.endsWith('/payments'), load: loadCustomerPaymentsPage },
+  { match: (p) => p.endsWith('/support'), load: loadSupportRequestsPage },
   { match: (p) => p === '/manager/notifications', load: loadNotificationsPage },
   { match: (p) => p.endsWith('/notifications'), load: loadCustomerNotificationsPage },
   { match: (p) => p.endsWith('/help'), load: loadCustomerHelpPage },

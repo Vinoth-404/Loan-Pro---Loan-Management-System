@@ -56,11 +56,39 @@ function NotificationListSkeleton() {
   )
 }
 
+const CUSTOMER_FILTER_TABS = [
+  { key: 'all', label: 'All' },
+  { key: 'due_today', label: 'Due Today' },
+  { key: 'overdue', label: 'Overdue' },
+  { key: 'payment', label: 'Payments' },
+  { key: 'loan', label: 'Loan Updates' },
+  { key: 'support', label: 'Support' },
+  { key: 'unread', label: 'Unread' },
+]
+
 function getTypePill(item) {
   if (item.notificationType === 'OVERDUE') {
     return {
       label: 'Overdue',
       cls: 'bg-[#111111] text-white',
+    }
+  }
+  if (item.notificationType === 'PAYMENT_CONFIRMATION') {
+    return {
+      label: 'Payment Confirmed',
+      cls: 'bg-[#111111] text-white',
+    }
+  }
+  if (item.notificationType === 'LOAN_STATUS_UPDATE') {
+    return {
+      label: 'Loan Update',
+      cls: 'border border-[#111111] bg-white text-[#111111]',
+    }
+  }
+  if (item.notificationType === 'SUPPORT_UPDATE') {
+    return {
+      label: 'Support Update',
+      cls: 'border border-[#E5E7EB] bg-[#FAFAFA] text-[#111111]',
     }
   }
   return {
@@ -211,6 +239,11 @@ export default function EmiNotificationsPanel() {
     navigate(target.to)
   }
 
+  const isCustomer = user?.role === 'Customer'
+  const filterTabs = isCustomer
+    ? CUSTOMER_FILTER_TABS
+    : FILTER_TABS
+
   return (
     <AdminLayout title="Notifications">
       <div className={APP_UI.pageContainer}>
@@ -258,8 +291,8 @@ export default function EmiNotificationsPanel() {
         ) : null}
 
         <div className={APP_UI.tabList} role="tablist" aria-label="Notification filters">
-          {FILTER_TABS.map((tab) => {
-            const count = Number(summary?.[tab.countKey] || 0)
+          {filterTabs.map((tab) => {
+            const count = tab.countKey ? Number(summary?.[tab.countKey] || 0) : null
             const isSelected = activeFilter === tab.key
             return (
               <button
@@ -276,15 +309,17 @@ export default function EmiNotificationsPanel() {
                 }
               >
                 <span>{tab.label}</span>
-                <span
-                  className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
-                    isSelected
-                      ? 'bg-white/20 text-white'
-                      : 'bg-[#F3F4F6] text-[#4B5563]'
-                  }`}
-                >
-                  {count}
-                </span>
+                {count !== null ? (
+                  <span
+                    className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
+                      isSelected
+                        ? 'bg-white/20 text-white'
+                        : 'bg-[#F3F4F6] text-[#4B5563]'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                ) : null}
               </button>
             )
           })}

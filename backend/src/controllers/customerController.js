@@ -18,6 +18,20 @@ async function getOwnProfile(req, res) {
   res.status(200).json(data);
 }
 
+async function updateOwnProfile(req, res) {
+  const data = await customerService.updateCustomerOwnProfile({
+    userId: req.auth.userId,
+    payload: req.body,
+    auth: req.auth,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  });
+  res.status(200).json({
+    message: 'Your contact and address details have been updated.',
+    ...data,
+  });
+}
+
 async function getCustomerProfile(req, res) {
   const data = await customerService.getCustomerProfile({
     customerId: req.params.id,
@@ -302,6 +316,7 @@ async function purgeAadhaarKycDocuments(req, res) {
 module.exports = {
   listCustomers,
   getOwnProfile,
+  updateOwnProfile,
   getCustomerProfile,
   createCustomer,
   updateCustomer,

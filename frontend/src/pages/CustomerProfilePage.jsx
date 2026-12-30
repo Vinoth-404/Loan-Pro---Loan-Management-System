@@ -22,6 +22,8 @@ import AadhaarKycSection from '../components/customers/AadhaarKycSection'
 import CollectorAssignModal from '../components/customers/CollectorAssignModal'
 import CustomerCredentialsSection from '../components/customers/CustomerCredentialsSection'
 import CustomerFormModal from '../components/customers/CustomerFormModal'
+import CustomerSecurityPanel from '../components/customers/CustomerSecurityPanel'
+import CustomerSelfEditModal from '../components/customers/CustomerSelfEditModal'
 import KycRejectModal from '../components/customers/KycRejectModal'
 import KycUploadModal from '../components/customers/KycUploadModal'
 import AdminLayout from '../components/dashboard/AdminLayout'
@@ -42,6 +44,7 @@ import {
   submitAadhaarKyc,
   updateCustomer,
   updateCustomerStatus,
+  updateOwnCustomerProfile,
   uploadKycDocument,
   verifyKycDocument,
 } from '../services/customerService'
@@ -60,6 +63,7 @@ const PROFILE_TABS = [
   { key: 'collateral', label: 'Collateral / Security' },
   { key: 'collector', label: 'Assigned Collector' },
   { key: 'activity', label: 'Account Activity' },
+  { key: 'security', label: 'Security & Password' },
 ]
 
 function formatFinancialCurrency(value) {
@@ -162,7 +166,7 @@ export default function CustomerProfilePage({ selfMode = false }) {
     ? PROFILE_TABS.filter(
         (tab) => tab.key !== 'collector' && tab.key !== 'activity',
       )
-    : PROFILE_TABS
+    : PROFILE_TABS.filter((tab) => tab.key !== 'security')
 
   const [activeTab, setActiveTab] = useState('personal')
   const [profileData, setProfileData] = useState(null)
@@ -264,6 +268,16 @@ export default function CustomerProfilePage({ selfMode = false }) {
     setActionBanner({
       tone: 'info',
       title: 'Customer details updated',
+      message: response.message,
+    })
+  }
+
+  async function handleSaveSelfEdit(payload) {
+    const response = await updateOwnCustomerProfile(payload)
+    setProfileData(response)
+    setActionBanner({
+      tone: 'info',
+      title: 'Profile updated',
       message: response.message,
     })
   }
@@ -529,7 +543,21 @@ export default function CustomerProfilePage({ selfMode = false }) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {actorPermissions.canEdit ? (
+                  {isCustomerSelf ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditModalSeq((prev) => ({
+                          open: true,
+                          seq: prev.seq + 1,
+                        }))
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#111111] hover:border-[#111111] hover:bg-[#FAFAFA]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      Edit Contact &amp; Address
+                    </button>
+                  ) : actorPermissions.canEdit ? (
                     <button
                       type="button"
                       onClick={() =>
@@ -1528,9 +1556,25 @@ export default function CustomerProfilePage({ selfMode = false }) {
                 </div>
               </section>
             ) : null}
+
+            {isCustomerSelf && activeTab === 'security' ? (
+              <CustomerSecurityPanel />
+            ) : null}
           </>
         )}
       </div>
+
+      {isCustomerSelf ? (
+        <CustomerSelfEditModal
+          key={`self-edit-${customer?.id || 'none'}-${editModalSeq.seq}`}
+          isOpen={editModalSeq.open}
+          customer={customer}
+          onClose={() =>
+            setEditModalSeq((prev) => ({ ...prev, open: false }))
+          }
+          onSave={handleSaveSelfEdit}
+        />
+      ) : null}
 
       {!isCustomerSelf ? (
         <>

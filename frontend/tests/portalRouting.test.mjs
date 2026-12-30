@@ -897,3 +897,130 @@ test('15. Field Operations Portal routes, sidebar links, permissions and UI modu
   assert.match(settlementTabSrc, /md:grid-cols-2/)
   assert.match(settlementTabSrc, /w-full sm:w-auto/)
 })
+
+test('14. Customer Self-Service Portal: routes, EMI schedule statuses, Quick Access & Support', async () => {
+  const { isPathAllowedForUser, getPortalHomePath } = await import(
+    '../src/utils/portalPaths.js'
+  )
+  const { getCustomerInstallmentStatus, computeCustomerDashboardSummary } =
+    await import('../src/utils/customerPortalData.js')
+  const { resolveNotificationNavigation } = await import(
+    '../src/utils/notificationNavigation.js'
+  )
+
+  const customerUser = { role: 'Customer', companyId: 10 }
+  assert.equal(getPortalHomePath(customerUser), '/dashboard/my-dashboard')
+  assert.equal(isPathAllowedForUser('/dashboard/my-dashboard', customerUser), true)
+  assert.equal(isPathAllowedForUser('/dashboard/emi-schedule', customerUser), true)
+  assert.equal(isPathAllowedForUser('/dashboard/payments', customerUser), true)
+  assert.equal(isPathAllowedForUser('/dashboard/help', customerUser), true)
+  assert.equal(isPathAllowedForUser('/dashboard/my-profile', customerUser), true)
+  assert.equal(isPathAllowedForUser('/dashboard/support', customerUser), false)
+  assert.equal(isPathAllowedForUser('/dashboard/customers', customerUser), false)
+
+  // EMI schedule classification: Paid / Overdue / Partially Paid / Upcoming
+  assert.equal(
+    getCustomerInstallmentStatus({
+      dueDate: '2026-04-01',
+      paidAmount: 1000,
+      remainingAmount: 0,
+      persistedStatus: 'Paid',
+      todayYmd: '2026-04-10',
+    }),
+    'Paid'
+  )
+  assert.equal(
+    getCustomerInstallmentStatus({
+      dueDate: '2026-04-05',
+      paidAmount: 500,
+      remainingAmount: 500,
+      persistedStatus: 'Overdue',
+      todayYmd: '2026-04-10',
+    }),
+    'Overdue'
+  )
+  assert.equal(
+    getCustomerInstallmentStatus({
+      dueDate: '2026-04-12',
+      paidAmount: 300,
+      remainingAmount: 700,
+      persistedStatus: 'Upcoming',
+      todayYmd: '2026-04-10',
+    }),
+    'Partially Paid'
+  )
+  assert.equal(
+    getCustomerInstallmentStatus({
+      dueDate: '2026-04-12',
+      paidAmount: 0,
+      remainingAmount: 1000,
+      persistedStatus: 'Upcoming',
+      todayYmd: '2026-04-10',
+    }),
+    'Upcoming'
+  )
+
+  // Dashboard active loans summary count
+  const summary = computeCustomerDashboardSummary({
+    loans: [
+      { id: 1, status: 'Active', principalAmount: 10000, totalPaid: 2000, outstandingAmount: 8000 },
+      { id: 2, status: 'Closed', principalAmount: 5000, totalPaid: 5000, outstandingAmount: 0 },
+    ],
+    installments: [],
+    payments: [],
+    todayYmd: '2026-04-10',
+  })
+  assert.equal(summary.activeLoansCount, 1)
+
+  // Support notification deep links to /dashboard/help
+  assert.deepEqual(
+    resolveNotificationNavigation(
+      { companyId: 10, notificationType: 'SUPPORT_UPDATE', supportRequestId: 5 },
+      customerUser
+    ),
+    { allowed: true, to: '/dashboard/help' }
+  )
+
+  const fs = await import('node:fs/promises')
+  const [appSrc, layoutSrc, custDashSrc, emiPageSrc, helpPageSrc, profileSrc] =
+    await Promise.all([
+      fs.readFile(new URL('../src/App.jsx', import.meta.url), 'utf8'),
+      fs.readFile(
+        new URL('../src/components/dashboard/AdminLayout.jsx', import.meta.url),
+        'utf8'
+      ),
+      fs.readFile(
+        new URL('../src/pages/CustomerDashboardPage.jsx', import.meta.url),
+        'utf8'
+      ),
+      fs.readFile(
+        new URL('../src/pages/CustomerEmiSchedulePage.jsx', import.meta.url),
+        'utf8'
+      ),
+      fs.readFile(
+        new URL('../src/pages/CustomerHelpPage.jsx', import.meta.url),
+        'utf8'
+      ),
+      fs.readFile(
+        new URL('../src/pages/CustomerProfilePage.jsx', import.meta.url),
+        'utf8'
+      ),
+    ])
+
+  assert.match(appSrc, /path="\/dashboard\/emi-schedule"/)
+  assert.match(appSrc, /path="\/dashboard\/support"/)
+  assert.match(appSrc, /path="\/manager\/support"/)
+  assert.match(layoutSrc, /to:\s*'\/dashboard\/emi-schedule'/)
+  assert.match(layoutSrc, /label:\s*'EMI Schedule'/)
+  assert.match(layoutSrc, /to:\s*'\/dashboard\/support'/)
+  assert.match(custDashSrc, /Total Active Loans/)
+  assert.match(custDashSrc, /Total Outstanding Amount/)
+  assert.match(custDashSrc, /Total Amount Repaid/)
+  assert.match(custDashSrc, /Next EMI Due Date/)
+  assert.match(custDashSrc, /Next EMI Amount/)
+  assert.match(custDashSrc, /Receipts & Statements/)
+  assert.match(emiPageSrc, /'Partially Paid'/)
+  assert.match(helpPageSrc, /New Support Request/)
+  assert.match(profileSrc, /CustomerSelfEditModal/)
+  assert.match(profileSrc, /CustomerSecurityPanel/)
+})

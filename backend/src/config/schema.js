@@ -979,18 +979,27 @@ const SCHEMA_STATEMENTS = [
     company_id BIGINT UNSIGNED NOT NULL,
     recipient_user_id BIGINT UNSIGNED NOT NULL,
     recipient_role VARCHAR(30) NOT NULL,
-    notification_type ENUM('DUE_TODAY', 'OVERDUE') NOT NULL,
-    loan_id BIGINT UNSIGNED NOT NULL,
-    repayment_schedule_id BIGINT UNSIGNED NOT NULL,
-    customer_id BIGINT UNSIGNED NOT NULL,
-    installment_number INT UNSIGNED NOT NULL,
-    loan_code VARCHAR(30) NOT NULL,
+    notification_type ENUM(
+      'DUE_TODAY',
+      'OVERDUE',
+      'PAYMENT_CONFIRMATION',
+      'LOAN_STATUS_UPDATE',
+      'SUPPORT_UPDATE'
+    ) NOT NULL,
+    loan_id BIGINT UNSIGNED NULL DEFAULT NULL,
+    repayment_schedule_id BIGINT UNSIGNED NULL DEFAULT NULL,
+    payment_id BIGINT UNSIGNED NULL DEFAULT NULL,
+    support_request_id BIGINT UNSIGNED NULL DEFAULT NULL,
+    customer_id BIGINT UNSIGNED NULL DEFAULT NULL,
+    installment_number INT UNSIGNED NULL DEFAULT NULL,
+    loan_code VARCHAR(30) NULL DEFAULT NULL,
     customer_name VARCHAR(150) NOT NULL,
     title VARCHAR(180) NOT NULL,
     message VARCHAR(500) NOT NULL,
-    outstanding_amount DECIMAL(14, 2) NOT NULL,
-    due_date DATE NOT NULL,
+    outstanding_amount DECIMAL(14, 2) NOT NULL DEFAULT 0.00,
+    due_date DATE NULL DEFAULT NULL,
     reminder_date DATE NOT NULL,
+    event_key VARCHAR(120) NULL DEFAULT NULL,
     is_read TINYINT(1) NOT NULL DEFAULT 0,
     status ENUM('ACTIVE', 'RESOLVED') NOT NULL DEFAULT 'ACTIVE',
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -999,10 +1008,12 @@ const SCHEMA_STATEMENTS = [
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uq_notif_recipient_sched_type_day (recipient_user_id, repayment_schedule_id, notification_type, reminder_date),
+    UNIQUE KEY uq_notif_recipient_event_key (recipient_user_id, event_key),
     KEY idx_notif_recipient_unread (recipient_user_id, is_read, status, id),
     KEY idx_notif_company_recipient_date (company_id, recipient_user_id, reminder_date, status, id),
     KEY idx_notif_reminder_date (company_id, reminder_date, status),
     KEY idx_notif_loan_schedule (loan_id, repayment_schedule_id, status),
+    KEY idx_unotif_support_req (support_request_id),
     CONSTRAINT fk_notif_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE RESTRICT,
     CONSTRAINT fk_notif_recipient FOREIGN KEY (recipient_user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT fk_notif_loan FOREIGN KEY (loan_id) REFERENCES loans (id) ON DELETE RESTRICT,
@@ -1231,6 +1242,38 @@ const SCHEMA_STATEMENTS = [
     CONSTRAINT fk_csa_settlement FOREIGN KEY (settlement_id) REFERENCES collector_daily_settlements (id) ON DELETE CASCADE,
     CONSTRAINT fk_csa_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE RESTRICT,
     CONSTRAINT fk_csa_actor FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS customer_support_requests (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NOT NULL,
+    customer_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    ticket_code VARCHAR(40) NOT NULL,
+    category ENUM(
+      'Payment Issue',
+      'Loan Information',
+      'EMI / Repayment Issue',
+      'Receipt Request',
+      'Profile / KYC Issue',
+      'Other'
+    ) NOT NULL DEFAULT 'Other',
+    subject VARCHAR(180) NOT NULL,
+    description TEXT NOT NULL,
+    status ENUM('Open', 'In Progress', 'Resolved', 'Closed') NOT NULL DEFAULT 'Open',
+    staff_response TEXT NULL DEFAULT NULL,
+    responded_by BIGINT UNSIGNED NULL DEFAULT NULL,
+    responded_at DATETIME NULL DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_csr_company_ticket_code (company_id, ticket_code),
+    KEY idx_csr_company_customer_status (company_id, customer_id, status, created_at),
+    KEY idx_csr_company_status_created (company_id, status, created_at),
+    CONSTRAINT fk_csr_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_csr_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_csr_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_csr_responded_by FOREIGN KEY (responded_by) REFERENCES users (id) ON DELETE SET NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
@@ -2082,6 +2125,80 @@ async function migrateCompanyClosureSchema(targetPool, dbName) {
   }
 }
 
+async function migrateCustomerPortalSchema(targetPool, dbName) {
+  const [[typeRow]] = await targetPool.query(
+    `SELECT COLUMN_TYPE AS columnType
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'user_notifications' AND COLUMN_NAME = 'notification_type'
+     LIMIT 1`,
+    [dbName]
+  );
+
+  if (typeRow && !String(typeRow.columnType || '').includes('SUPPORT_UPDATE')) {
+    await targetPool.query(
+      `ALTER TABLE user_notifications
+       MODIFY COLUMN notification_type ENUM(
+         'DUE_TODAY',
+         'OVERDUE',
+         'PAYMENT_CONFIRMATION',
+         'LOAN_STATUS_UPDATE',
+         'SUPPORT_UPDATE'
+       ) NOT NULL`
+    );
+  }
+
+  const nullableUpdates = [
+    ['loan_id', 'BIGINT UNSIGNED NULL DEFAULT NULL'],
+    ['repayment_schedule_id', 'BIGINT UNSIGNED NULL DEFAULT NULL'],
+    ['customer_id', 'BIGINT UNSIGNED NULL DEFAULT NULL'],
+    ['installment_number', 'INT UNSIGNED NULL DEFAULT NULL'],
+    ['loan_code', 'VARCHAR(30) NULL DEFAULT NULL'],
+    ['due_date', 'DATE NULL DEFAULT NULL'],
+  ];
+
+  for (const [colName, colDef] of nullableUpdates) {
+    const colInfo = await getColumnType(targetPool, dbName, 'user_notifications', colName);
+    if (colInfo && colInfo.isNullable === 'NO') {
+      await targetPool.query(
+        `ALTER TABLE user_notifications MODIFY COLUMN ${colName} ${colDef}`
+      );
+    }
+  }
+
+  const paymentIdCol = await getColumnType(targetPool, dbName, 'user_notifications', 'payment_id');
+  if (!paymentIdCol) {
+    await targetPool.query(
+      `ALTER TABLE user_notifications ADD COLUMN payment_id BIGINT UNSIGNED NULL DEFAULT NULL AFTER repayment_schedule_id`
+    );
+  }
+
+  const supportReqCol = await getColumnType(targetPool, dbName, 'user_notifications', 'support_request_id');
+  if (!supportReqCol) {
+    await targetPool.query(
+      `ALTER TABLE user_notifications ADD COLUMN support_request_id BIGINT UNSIGNED NULL DEFAULT NULL AFTER payment_id`
+    );
+  }
+
+  const eventKeyCol = await getColumnType(targetPool, dbName, 'user_notifications', 'event_key');
+  if (!eventKeyCol) {
+    await targetPool.query(
+      `ALTER TABLE user_notifications ADD COLUMN event_key VARCHAR(120) NULL DEFAULT NULL AFTER reminder_date`
+    );
+  }
+
+  if (!(await hasIndex(targetPool, dbName, 'user_notifications', 'uq_notif_recipient_event_key'))) {
+    await targetPool.query(
+      `ALTER TABLE user_notifications ADD UNIQUE KEY uq_notif_recipient_event_key (recipient_user_id, event_key)`
+    );
+  }
+
+  if (!(await hasIndex(targetPool, dbName, 'user_notifications', 'idx_unotif_support_req'))) {
+    await targetPool.query(
+      `ALTER TABLE user_notifications ADD KEY idx_unotif_support_req (support_request_id)`
+    );
+  }
+}
+
 async function migratePerformanceIndexes(targetPool, dbName) {
   const indexSpecs = [
     {
@@ -2478,6 +2595,7 @@ async function initializeDatabaseSchema(targetPool = pool, dbConfig = env.db) {
     await migratePerformanceIndexes(targetPool, dbConfig.name);
     await migrateSuperAdminSchema(targetPool, dbConfig.name);
     await migrateCompanyClosureSchema(targetPool, dbConfig.name);
+    await migrateCustomerPortalSchema(targetPool, dbConfig.name);
     await seedEssentialMasterData(targetPool, { onlyIfUnownedEmpty: true });
     await backfillExistingCustomers(targetPool);
     await syncHistoricalLoansAndCollections(targetPool);

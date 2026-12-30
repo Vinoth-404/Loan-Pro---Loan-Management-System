@@ -54,6 +54,12 @@ export function getOwnCustomerProfile(signal) {
   })
 }
 
+export async function updateOwnCustomerProfile(payload) {
+  const { data } = await api.put('/customers/me', payload)
+  invalidateCustomerRelated()
+  return data
+}
+
 export async function createCustomer(payload) {
   const { data } = await api.post('/customers', payload)
   invalidateCustomerRelated()

@@ -584,6 +584,7 @@ async function collectSanitizedCompanyExportData(companyId, conn = pool) {
     [accountTransactions],
     [accountAudits],
     [notifications],
+    [customerSupportRequests],
     [collectorFieldVisits],
     [collectorPromisesToPay],
     [collectorDailyTargets],
@@ -750,6 +751,14 @@ async function collectSanitizedCompanyExportData(companyId, conn = pool) {
       [companyId]
     ),
     conn.query(
+      `SELECT id, customer_id, user_id, ticket_code, category, subject, description,
+              status, staff_response, responded_by, responded_at, created_at, updated_at
+       FROM customer_support_requests
+       WHERE company_id = ?
+       ORDER BY id ASC`,
+      [companyId]
+    ),
+    conn.query(
       `SELECT id, collector_id, customer_id, loan_id, schedule_id, visit_at,
               visit_date, outcome, notes, next_follow_up_date, follow_up_completed,
               follow_up_completed_at, location_consented, latitude, longitude,
@@ -900,6 +909,7 @@ async function collectSanitizedCompanyExportData(companyId, conn = pool) {
       accountTransactions,
       accountAuditLogs: accountAudits,
       notifications,
+      customerSupportRequests,
       collectorFieldVisits,
       collectorPromisesToPay,
       collectorDailyTargets,
@@ -994,6 +1004,11 @@ async function permanentlyDeleteCompanyDataInTx(
   await execDelete(
     'userNotifications',
     'DELETE FROM user_notifications WHERE company_id = ?',
+    [companyId]
+  );
+  await execDelete(
+    'customerSupportRequests',
+    'DELETE FROM customer_support_requests WHERE company_id = ?',
     [companyId]
   );
   await execDelete(

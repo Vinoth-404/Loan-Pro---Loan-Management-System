@@ -70,6 +70,21 @@ export function getPaymentReceipt(receiptId, signal) {
   })
 }
 
+export async function downloadPaymentReceiptPdf(receiptId, receiptNumber = '') {
+  const response = await api.get(`/collections/payments/${receiptId}/receipt/pdf`, {
+    responseType: 'blob',
+  })
+  const blobUrl = URL.createObjectURL(response.data)
+  const link = document.createElement('a')
+  const safeName = String(receiptNumber || `Receipt_${receiptId}`).replace(/[^a-zA-Z0-9_-]/g, '_')
+  link.href = blobUrl
+  link.download = `Payment_Receipt_${safeName}.pdf`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(blobUrl)
+}
+
 export async function recordCollectionPayment(payload) {
   const { data } = await api.post('/collections/payments', payload)
   invalidateCollectionRelated()

@@ -5,6 +5,7 @@ import {
   Ban,
   Calendar,
   CheckCircle2,
+  Download,
   Eye,
   FileCheck,
   History,
@@ -44,6 +45,7 @@ import {
   assignLoanCollector,
   cancelLoan,
   disburseLoan,
+  downloadLoanStatementPdf,
   fetchCollateralFileBlob,
   fetchDisbursementProofBlob,
   getLoanDetails,
@@ -331,8 +333,32 @@ export default function LoanDetailsPage() {
                   ) : null}
                 </div>
 
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setBusyAction(true)
+                      try {
+                        await downloadLoanStatementPdf(loan.id, loan.loanCode)
+                      } catch (err) {
+                        setActionBanner({
+                          tone: 'error',
+                          title: 'Statement Download Failed',
+                          message: extractApiError(err, 'Unable to download loan statement PDF.'),
+                        })
+                      } finally {
+                        setBusyAction(false)
+                      }
+                    }}
+                    disabled={busyAction}
+                    className={APP_UI.btnSecondary}
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Download Statement (PDF)
+                  </button>
+
                 {isStaff ? (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <>
                     {loan.status === 'Draft' ? (
                       <>
                         {canEditLoans ? (
@@ -520,8 +546,9 @@ export default function LoanDetailsPage() {
                         Authorized Correction
                       </button>
                     ) : null}
-                  </div>
+                  </>
                 ) : null}
+                </div>
               </div>
             </section>
 

@@ -32,6 +32,16 @@ async function getReceipt(req, res) {
   res.status(200).json(data);
 }
 
+async function downloadReceiptPdf(req, res) {
+  const { buffer, fileName } = await collectionService.getReceiptPdf({
+    receiptId: req.params.id,
+    auth: req.auth,
+  });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.status(200).send(buffer);
+}
+
 async function recordPayment(req, res) {
   const data = await collectionService.recordPayment({
     payload: req.body,
@@ -83,6 +93,7 @@ module.exports = {
   getOverdueInstallments,
   getPaymentHistory,
   getReceipt,
+  downloadReceiptPdf,
   recordPayment,
   assignCollector,
 };

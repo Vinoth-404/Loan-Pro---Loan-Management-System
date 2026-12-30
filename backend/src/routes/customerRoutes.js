@@ -90,11 +90,16 @@ const router = express.Router();
 
 router.use(authenticate);
 
-// Self-service own-data endpoint for logged-in Customers
+// Self-service own-data endpoints for logged-in Customers
 router.get(
   '/me',
   requirePermission('customers.view', { allowCustomerOwnData: true }),
   customerController.getOwnProfile
+);
+router.put(
+  '/me',
+  requirePermission('customers.view', { allowCustomerOwnData: true }),
+  customerController.updateOwnProfile
 );
 
 // Staff & Admin Customer list / creation / profile management

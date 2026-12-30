@@ -610,6 +610,7 @@ function mapReceiptRow(row) {
     recordedByName: row.recorded_by_name || 'System',
     recordedByUsername: row.recorded_by_username || '',
     companyName: row.company_name_snapshot || 'Loan Pro Management',
+    paymentStatus: 'Confirmed',
     createdAt: row.created_at,
   };
 }
@@ -618,7 +619,10 @@ async function listPaymentHistory(
   {
     search = '',
     customerId = '',
+    loanId = '',
     loanCode = '',
+    paymentMethodId = '',
+    paymentMethod = '',
     frequency = null,
     dateFrom = '',
     dateTo = '',
@@ -655,9 +659,22 @@ async function listPaymentHistory(
     params.push(Number(customerId));
   }
 
+  if (loanId) {
+    conditions.push('col.loan_id = ?');
+    params.push(Number(loanId));
+  }
+
   if (loanCode) {
     conditions.push('col.loan_code LIKE ?');
     params.push(`%${loanCode}%`);
+  }
+
+  if (paymentMethodId) {
+    conditions.push('col.payment_method_id = ?');
+    params.push(Number(paymentMethodId));
+  } else if (paymentMethod) {
+    conditions.push('LOWER(col.payment_method_name) = LOWER(?)');
+    params.push(paymentMethod);
   }
 
   if (dateFrom) {

@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
   Bell,
+  BookOpen,
   CalendarCheck,
-  Receipt,
+  FileDown,
+  HelpCircle,
   RefreshCw,
   Wallet,
 } from 'lucide-react'
@@ -15,101 +17,86 @@ import {
   AppLoadingState,
 } from '../components/ui/DataStates'
 import { APP_UI } from '../components/ui/layoutTokens'
+import { useAuth } from '../hooks/useAuth'
 import { useCustomerPortalBundle } from '../hooks/useCustomerPortalBundle'
-import {
-  getNotifications,
-  subscribeNotificationChanges,
-} from '../services/notificationService'
 import {
   buildCustomerInstallmentQueue,
   computeCustomerDashboardSummary,
-  getLocalTodayYmd,
+  getKolkataTodayYmd,
 } from '../utils/customerPortalData'
-import {
-  formatLoanDate,
-  getScheduleStatusBadgeClass,
-  INR_FORMATTER,
-} from '../utils/loanFormat'
+import { formatLoanDate, INR_FORMATTER } from '../utils/loanFormat'
 
-function KpiCard({ label, value, helper }) {
-  return (
-    <div className={APP_UI.metricCard}>
-      <p className="text-xs font-medium uppercase tracking-wider text-[#6B7280]">
-        {label}
-      </p>
-      <p className="mt-3 text-2xl font-semibold tracking-tight tabular-nums text-[#111111]">
-        {value}
-      </p>
-      {helper ? (
-        <p className="mt-1.5 text-[11px] text-[#6B7280]">{helper}</p>
-      ) : null}
-    </div>
-  )
-}
+const QUICK_ACCESS_LINKS = [
+  {
+    title: 'My Loans',
+    caption: 'View loan accounts & balances',
+    to: '/dashboard/loans',
+    icon: Wallet,
+  },
+  {
+    title: 'EMI Schedule',
+    caption: 'Track upcoming & paid EMIs',
+    to: '/dashboard/emi-schedule',
+    icon: CalendarCheck,
+  },
+  {
+    title: 'Payment History',
+    caption: 'Review confirmed payments',
+    to: '/dashboard/payments',
+    icon: BookOpen,
+  },
+  {
+    title: 'Receipts & Statements',
+    caption: 'Download PDF receipts & statements',
+    to: '/dashboard/payments#statements',
+    icon: FileDown,
+  },
+  {
+    title: 'Notifications',
+    caption: 'Due reminders & updates',
+    to: '/dashboard/notifications',
+    icon: Bell,
+  },
+  {
+    title: 'Support',
+    caption: 'Get help or submit a ticket',
+    to: '/dashboard/help',
+    icon: HelpCircle,
+  },
+]
 
 export default function CustomerDashboardPage() {
+  const { user } = useAuth()
   const { bundle, isLoading, errorMessage, refresh } = useCustomerPortalBundle(
-    'Unable to load your dashboard right now.',
+    'Unable to load your customer dashboard.',
   )
-  const [notificationsPreview, setNotificationsPreview] = useState([])
-  const [notifTick, setNotifTick] = useState(0)
+  const todayYmd = getKolkataTodayYmd()
 
-  useEffect(() => {
-    const unsubscribe = subscribeNotificationChanges(() => {
-      setNotifTick((t) => t + 1)
-    })
-    return unsubscribe
-  }, [])
-
-  useEffect(() => {
-    let active = true
-    const controller = new AbortController()
-    getNotifications(
-      { filter: 'pending', page: 1, limit: 5 },
-      controller.signal,
-      { forceRefresh: notifTick > 0 },
-    )
-      .then((res) => {
-        if (active) {
-          setNotificationsPreview(Array.isArray(res?.items) ? res.items : [])
-        }
-      })
-      .catch(() => {
-        // Non-blocking preview fetch
-      })
-    return () => {
-      active = false
-      controller.abort()
-    }
-  }, [notifTick, bundle])
-  const todayYmd = getLocalTodayYmd()
-
-  const derived = useMemo(() => {
-    if (!bundle) {
-      return {
-        summary: {
-          totalLoanAmount: 0,
-          totalAmountPaid: 0,
-          outstandingBalance: 0,
-          nextInstallmentAmount: null,
-          nextDueDate: null,
-          nextInstallmentLoanCode: '',
-          nextInstallmentNumber: null,
-          overdueAmount: 0,
-          overdueInstallmentsCount: 0,
-        },
-        upcomingInstallments: [],
-        recentPayments: [],
-        notificationsPreview: [],
-      }
-    }
-
-    const installments = buildCustomerInstallmentQueue(
+  const installments = useMemo(() => {
+    if (!bundle) return []
+    return buildCustomerInstallmentQueue(
       bundle.loanDetailsList,
       todayYmd,
-      bundle.collectionsData?.items || [],
+      bundle.collectionsOverview?.items || [],
     )
-    const summary = computeCustomerDashboardSummary({
+  }, [bundle, todayYmd])
+
+  const summary = useMemo(() => {
+    if (!bundle) {
+      return {
+        activeLoansCount: 0,
+        totalLoanAmount: 0,
+        totalAmountPaid: 0,
+        outstandingBalance: 0,
+        nextInstallmentAmount: null,
+        nextDueDate: null,
+        nextInstallmentLoanCode: '',
+        nextInstallmentNumber: null,
+        overdueAmount: 0,
+        overdueInstallmentsCount: 0,
+      }
+    }
+    return computeCustomerDashboardSummary({
       profileData: bundle.profileData,
       loans: bundle.loans,
       installments,
@@ -117,38 +104,38 @@ export default function CustomerDashboardPage() {
       overdueData: bundle.overdueData,
       todayYmd,
     })
+  }, [bundle, installments, todayYmd])
 
-    const upcomingInstallments = installments
-      .filter((item) => item.loanStatus === 'Active')
-      .slice(0, 8)
+  const upcomingRows = useMemo(
+    () =>
+      installments
+        .filter((item) => item.isEligibleForPayment)
+        .sort((a, b) => {
+          if (a.dueDate !== b.dueDate) return a.dueDate.localeCompare(b.dueDate)
+          return a.installmentNumber - b.installmentNumber
+        })
+        .slice(0, 6),
+    [installments],
+  )
 
-    const recentPayments = (bundle.payments || []).slice(0, 5)
+  const recentPayments = useMemo(
+    () => (bundle?.payments || []).slice(0, 5),
+    [bundle?.payments],
+  )
 
-    return {
-      summary,
-      upcomingInstallments,
-      recentPayments,
-    }
-  }, [bundle, todayYmd])
-
-  const customerName = bundle?.profileData?.customer?.fullName || ''
-  const customerCode = bundle?.profileData?.customer?.customerCode || ''
+  const customer = bundle?.profileData?.customer
+  const displayName = customer?.fullName || user?.fullName || 'Customer'
 
   return (
     <AdminLayout title="Dashboard">
       <div className={APP_UI.pageContainer}>
         <div className={APP_UI.pageHeaderBar}>
           <div>
-            <h2 className={APP_UI.pageTitle}>
-              {customerName ? `Welcome, ${customerName}` : 'Customer Dashboard'}
-            </h2>
-            {customerCode ? (
-              <p className="mt-0.5 font-mono text-xs text-[#6B7280]">
-                Account ID: {customerCode}
-              </p>
-            ) : null}
+            <h2 className={APP_UI.pageTitle}>Welcome back, {displayName}</h2>
+            <p className="mt-0.5 text-xs text-[#6B7280]">
+              {customer?.customerCode ? `Customer ID: ${customer.customerCode}` : 'Customer Self-Service Portal'}
+            </p>
           </div>
-
           <button
             type="button"
             onClick={refresh}
@@ -173,315 +160,174 @@ export default function CustomerDashboardPage() {
           </section>
         ) : (
           <>
-            {/* 6 Summary Cards */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <KpiCard
-                label="Total Loan Amount"
-                value={INR_FORMATTER.format(derived.summary.totalLoanAmount)}
-              />
-              <KpiCard
-                label="Total Amount Paid"
-                value={INR_FORMATTER.format(derived.summary.totalAmountPaid)}
-              />
-              <KpiCard
-                label="Outstanding Balance"
-                value={INR_FORMATTER.format(derived.summary.outstandingBalance)}
-              />
-              <KpiCard
-                label="Next Installment Amount"
-                value={
-                  derived.summary.nextInstallmentAmount !== null
-                    ? INR_FORMATTER.format(
-                        derived.summary.nextInstallmentAmount,
-                      )
-                    : '—'
-                }
-                helper={
-                  derived.summary.nextInstallmentLoanCode
-                    ? `${derived.summary.nextInstallmentLoanCode} · Installment #${derived.summary.nextInstallmentNumber}`
-                    : 'No upcoming installment due'
-                }
-              />
-              <KpiCard
-                label="Next Due Date"
-                value={
-                  derived.summary.nextDueDate
-                    ? formatLoanDate(derived.summary.nextDueDate)
-                    : '—'
-                }
-              />
-              <KpiCard
-                label="Overdue Amount"
-                value={INR_FORMATTER.format(derived.summary.overdueAmount)}
-                helper={
-                  derived.summary.overdueInstallmentsCount > 0
-                    ? `${derived.summary.overdueInstallmentsCount} overdue installment(s)`
-                    : 'No overdue installments'
-                }
-              />
-            </div>
+            {/* Customer Financial KPI Cards */}
+            <section className={APP_UI.kpiGrid3}>
+              <article className={APP_UI.metricCard}>
+                <p className="text-xs font-medium text-[#6B7280]">Total Active Loans</p>
+                <p className="mt-2 text-2xl font-semibold tabular-nums text-[#111111]">
+                  {summary.activeLoansCount}
+                </p>
+              </article>
 
-            {/* Upcoming Payments */}
-            <section className={APP_UI.sectionCard}>
-              <div className={APP_UI.sectionCardHeader}>
-                <div className="flex items-center gap-2">
-                  <CalendarCheck
-                    className="h-4 w-4 text-[#111111]"
-                    aria-hidden="true"
-                  />
-                  <h3 className="text-sm font-semibold text-[#111111]">
-                    Upcoming Payments
-                  </h3>
-                </div>
-                <Link
-                  to="/dashboard/payments"
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#111111] hover:underline"
-                >
-                  Open Payments
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </Link>
-              </div>
+              <article className={APP_UI.metricCard}>
+                <p className="text-xs font-medium text-[#6B7280]">Total Outstanding Amount</p>
+                <p className="mt-2 text-2xl font-semibold tabular-nums text-[#111111]">
+                  {INR_FORMATTER.format(summary.outstandingBalance)}
+                </p>
+              </article>
 
-              <div className={APP_UI.mobileCardList}>
-                {derived.upcomingInstallments.length === 0 ? (
-                  <AppEmptyState
-                    icon={Wallet}
-                    message="No installments due for active loans."
-                  />
-                ) : (
-                  derived.upcomingInstallments.map((item) => (
-                    <div key={item.key} className={APP_UI.mobileCardItem}>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <Link
-                            to={`/dashboard/loans/${item.loanId}`}
-                            className="font-mono text-sm font-semibold text-[#111111] hover:underline"
-                          >
-                            {item.loanCode}
-                          </Link>
-                          <p className="mt-0.5 text-xs text-[#6B7280]">
-                            Installment #{item.installmentNumber} · Due{' '}
-                            {formatLoanDate(item.dueDate)}
-                          </p>
-                        </div>
-                        <span
-                          className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${getScheduleStatusBadgeClass(
-                            item.status,
-                          )}`}
-                        >
-                          {item.status}
+              <article className={APP_UI.metricCard}>
+                <p className="text-xs font-medium text-[#6B7280]">Total Amount Repaid</p>
+                <p className="mt-2 text-2xl font-semibold tabular-nums text-[#111111]">
+                  {INR_FORMATTER.format(summary.totalAmountPaid)}
+                </p>
+              </article>
+
+              <article className={APP_UI.metricCard}>
+                <p className="text-xs font-medium text-[#6B7280]">Next EMI Due Date</p>
+                <p className="mt-2 text-xl font-semibold tabular-nums text-[#111111]">
+                  {summary.nextDueDate ? formatLoanDate(summary.nextDueDate) : 'No Pending EMI'}
+                </p>
+                {summary.nextInstallmentLoanCode ? (
+                  <p className="mt-1 text-[11px] text-[#6B7280]">
+                    {summary.nextInstallmentLoanCode} · EMI #{summary.nextInstallmentNumber}
+                  </p>
+                ) : null}
+              </article>
+
+              <article className={APP_UI.metricCard}>
+                <p className="text-xs font-medium text-[#6B7280]">Next EMI Amount</p>
+                <p className="mt-2 text-2xl font-semibold tabular-nums text-[#111111]">
+                  {summary.nextInstallmentAmount !== null
+                    ? INR_FORMATTER.format(summary.nextInstallmentAmount)
+                    : INR_FORMATTER.format(0)}
+                </p>
+              </article>
+
+              {summary.overdueAmount > 0 ? (
+                <article className="flex h-full min-h-[104px] min-w-0 flex-col justify-between rounded-xl border border-[#111111] bg-[#111111] p-4 text-white sm:min-h-[112px] sm:p-5">
+                  <p className="text-xs font-medium text-white/80">Total Overdue Amount</p>
+                  <p className="mt-2 text-2xl font-semibold tabular-nums text-white">
+                    {INR_FORMATTER.format(summary.overdueAmount)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-white/75">
+                    {summary.overdueInstallmentsCount} overdue installment(s)
+                  </p>
+                </article>
+              ) : null}
+            </section>
+
+            {/* Quick Access */}
+            <section className={APP_UI.detailSectionCard}>
+              <h3 className="text-sm font-semibold text-[#111111]">Quick Access</h3>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {QUICK_ACCESS_LINKS.map((item) => {
+                  const Icon = item.icon
+                  return (
+                    <Link
+                      key={item.title}
+                      to={item.to}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] px-4 py-3 transition hover:border-[#111111] hover:bg-white"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111111]">
+                          <Icon className="h-4 w-4" aria-hidden="true" />
                         </span>
+                        <div>
+                          <p className="text-xs font-semibold text-[#111111]">{item.title}</p>
+                          <p className="text-[11px] text-[#6B7280]">{item.caption}</p>
+                        </div>
                       </div>
-                      <dl className="grid grid-cols-3 gap-2 text-xs">
-                        <div>
-                          <dt className="text-[11px] text-[#6B7280]">Amount</dt>
-                          <dd className="mt-0.5 whitespace-nowrap font-semibold tabular-nums text-[#111111]">
-                            {INR_FORMATTER.format(item.installmentAmount)}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[11px] text-[#6B7280]">Paid</dt>
-                          <dd className="mt-0.5 whitespace-nowrap tabular-nums text-[#4B5563]">
-                            {INR_FORMATTER.format(item.paidAmount)}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[11px] text-[#6B7280]">
-                            Remaining
-                          </dt>
-                          <dd className="mt-0.5 whitespace-nowrap font-semibold tabular-nums text-[#111111]">
-                            {INR_FORMATTER.format(item.remainingAmount)}
-                          </dd>
-                        </div>
-                      </dl>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              <div className="hidden overflow-x-auto md:block">
-                <table className="w-full min-w-[780px] border-collapse text-left">
-                  <thead>
-                    <tr className={APP_UI.tableHeadRow}>
-                      <th className={APP_UI.tableHeadCell}>Loan ID</th>
-                      <th className={APP_UI.tableHeadCellCenter}>Installment</th>
-                      <th className={APP_UI.tableHeadCell}>Due Date</th>
-                      <th className={APP_UI.tableHeadCellRight}>Amount</th>
-                      <th className={APP_UI.tableHeadCellRight}>Paid</th>
-                      <th className={APP_UI.tableHeadCellRight}>Remaining</th>
-                      <th className={APP_UI.tableHeadCell}>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className={APP_UI.tableBody}>
-                    {derived.upcomingInstallments.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="p-0">
-                          <AppEmptyState
-                            icon={Wallet}
-                            message="No installments due for active loans."
-                          />
-                        </td>
-                      </tr>
-                    ) : (
-                      derived.upcomingInstallments.map((item) => (
-                        <tr key={item.key} className={APP_UI.tableBodyRow}>
-                          <td className="px-4 py-3 font-mono font-semibold text-[#111111]">
-                            <Link
-                              to={`/dashboard/loans/${item.loanId}`}
-                              className="hover:underline"
-                            >
-                              {item.loanCode}
-                            </Link>
-                          </td>
-                          <td className="px-4 py-3 text-center tabular-nums text-[#111111]">
-                            #{item.installmentNumber}
-                          </td>
-                          <td className={APP_UI.tableCell}>
-                            {formatLoanDate(item.dueDate)}
-                          </td>
-                          <td className={APP_UI.tableCellAmount}>
-                            {INR_FORMATTER.format(item.installmentAmount)}
-                          </td>
-                          <td className="px-4 py-3 text-right tabular-nums text-[#4B5563]">
-                            {INR_FORMATTER.format(item.paidAmount)}
-                          </td>
-                          <td className={APP_UI.tableCellAmount}>
-                            {INR_FORMATTER.format(item.remainingAmount)}
-                          </td>
-                          <td className="px-4 py-3">
-                            <span
-                              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${getScheduleStatusBadgeClass(
-                                item.status,
-                              )}`}
-                            >
-                              {item.status}
-                            </span>
-                            {item.isPartiallyPaid ? (
-                              <span className="ml-1.5 text-[11px] text-[#6B7280]">
-                                (Partial)
-                              </span>
-                            ) : null}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                      <ArrowRight className="h-3.5 w-3.5 text-[#6B7280]" aria-hidden="true" />
+                    </Link>
+                  )
+                })}
               </div>
             </section>
 
-            {/* Bottom 2-column grid: Recent Payments + Notifications Preview */}
+            {/* Upcoming Payments & Recent Activity */}
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <section className={APP_UI.sectionCard}>
                 <div className={APP_UI.sectionCardHeader}>
-                  <div className="flex items-center gap-2">
-                    <Receipt
-                      className="h-4 w-4 text-[#111111]"
-                      aria-hidden="true"
-                    />
-                    <h3 className="text-sm font-semibold text-[#111111]">
-                      Recent Payments
-                    </h3>
-                  </div>
+                  <h3 className="text-sm font-semibold text-[#111111]">Upcoming Payments</h3>
                   <Link
-                    to="/dashboard/payments"
+                    to="/dashboard/emi-schedule"
                     className="inline-flex items-center gap-1 text-xs font-medium text-[#111111] hover:underline"
                   >
-                    All Payments
+                    Full EMI Schedule
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Link>
                 </div>
 
-                {derived.recentPayments.length === 0 ? (
-                  <AppEmptyState
-                    icon={Receipt}
-                    message="No payment receipts recorded yet."
-                  />
+                {upcomingRows.length === 0 ? (
+                  <AppEmptyState message="You have no pending EMI installments." />
                 ) : (
-                  <ul className="divide-y divide-[#E5E7EB]">
-                    {derived.recentPayments.map((pmt) => (
-                      <li
-                        key={pmt.id}
-                        className="flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 hover:bg-[#FAFAFA]"
+                  <div className="divide-y divide-[#E5E7EB]">
+                    {upcomingRows.map((row) => (
+                      <div
+                        key={row.key}
+                        className="flex items-center justify-between gap-3 px-4 py-3 text-xs"
                       >
                         <div>
-                          <p className="font-mono text-xs font-semibold text-[#111111]">
-                            {pmt.receiptNumber} · {pmt.loanCode}
+                          <p className="font-mono font-semibold text-[#111111]">
+                            {row.loanCode} · #{row.installmentNumber}
                           </p>
-                          <p className="mt-0.5 text-xs text-[#6B7280]">
-                            Installment #{pmt.installmentNumber} ·{' '}
-                            {formatLoanDate(pmt.paymentDate)} ·{' '}
-                            {pmt.paymentMethodName || 'Recorded'}
+                          <p className="mt-0.5 text-[#6B7280]">
+                            Due {formatLoanDate(row.dueDate)} · Status: {row.status}
                           </p>
                         </div>
                         <div className="text-right">
-                          <p className="text-sm font-semibold tabular-nums text-[#111111]">
-                            {INR_FORMATTER.format(pmt.totalPaid)}
+                          <p className="font-semibold tabular-nums text-[#111111]">
+                            {INR_FORMATTER.format(row.remainingAmount)}
                           </p>
-                          <Link
-                            to={`/dashboard/payments?receipt=${pmt.id}`}
-                            className="text-[11px] font-medium text-[#111111] underline"
-                          >
-                            View Receipt
-                          </Link>
+                          {row.paidAmount > 0 ? (
+                            <p className="text-[11px] text-[#6B7280]">
+                              Paid {INR_FORMATTER.format(row.paidAmount)}
+                            </p>
+                          ) : null}
                         </div>
-                      </li>
+                      </div>
                     ))}
-                  </ul>
+                  </div>
                 )}
               </section>
 
               <section className={APP_UI.sectionCard}>
                 <div className={APP_UI.sectionCardHeader}>
-                  <div className="flex items-center gap-2">
-                    <Bell
-                      className="h-4 w-4 text-[#111111]"
-                      aria-hidden="true"
-                    />
-                    <h3 className="text-sm font-semibold text-[#111111]">
-                      Notifications Preview
-                    </h3>
-                  </div>
+                  <h3 className="text-sm font-semibold text-[#111111]">Recent Payments</h3>
                   <Link
-                    to="/dashboard/notifications"
+                    to="/dashboard/payments"
                     className="inline-flex items-center gap-1 text-xs font-medium text-[#111111] hover:underline"
                   >
-                    View All
+                    Payment History
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Link>
                 </div>
 
-                {notificationsPreview.length === 0 ? (
-                  <AppEmptyState
-                    icon={Bell}
-                    message="No due today or overdue notifications."
-                  />
+                {recentPayments.length === 0 ? (
+                  <AppEmptyState message="No confirmed payments recorded yet." />
                 ) : (
-                  <ul className="divide-y divide-[#E5E7EB]">
-                    {notificationsPreview.map((item) => (
-                      <li
-                        key={item.id}
-                        className="flex flex-col gap-1 px-4 py-3.5 hover:bg-[#FAFAFA]"
+                  <div className="divide-y divide-[#E5E7EB]">
+                    {recentPayments.map((pmt) => (
+                      <div
+                        key={pmt.id}
+                        className="flex items-center justify-between gap-3 px-4 py-3 text-xs"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center rounded-full border border-[#E5E7EB] bg-[#FAFAFA] px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-[#111111]">
-                            {item.notificationType === 'OVERDUE'
-                              ? 'Overdue'
-                              : 'Due Today'}
-                          </span>
-                          <span className="text-[11px] text-[#6B7280]">
-                            Due: {formatLoanDate(item.dueDate)}
-                          </span>
+                        <div>
+                          <p className="font-mono font-semibold text-[#111111]">
+                            {pmt.receiptNumber}
+                          </p>
+                          <p className="mt-0.5 text-[#6B7280]">
+                            {pmt.loanCode} &middot; {formatLoanDate(pmt.paymentDate)} &middot;{' '}
+                            {pmt.paymentMethod}
+                          </p>
                         </div>
-                        <p className="text-xs font-semibold text-[#111111]">
-                          {item.loanCode} · Installment #{item.installmentNumber}
+                        <p className="font-semibold tabular-nums text-[#111111]">
+                          {INR_FORMATTER.format(pmt.paymentAmount)}
                         </p>
-                        <p className="text-xs text-[#4B5563]">
-                          Remaining: {INR_FORMATTER.format(item.outstandingAmount)}
-                        </p>
-                      </li>
+                      </div>
                     ))}
-                  </ul>
+                  </div>
                 )}
               </section>
             </div>

@@ -37,6 +37,11 @@ router.get(
   requirePermission('collections.view', { allowCustomerOwnData: true }),
   collectionController.getReceipt
 );
+router.get(
+  '/payments/:id/receipt/pdf',
+  requirePermission('collections.view', { allowCustomerOwnData: true }),
+  collectionController.downloadReceiptPdf
+);
 
 // Collector responsibility assignment on Loan (Admin-enforced)
 router.patch(
