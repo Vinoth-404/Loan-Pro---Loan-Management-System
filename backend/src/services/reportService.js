@@ -2,16 +2,52 @@ const companyModel = require('../models/companyModel');
 const reportModel = require('../models/reportModel');
 const rolePermissionModel = require('../models/rolePermissionModel');
 const systemSettingsModel = require('../models/systemSettingsModel');
+const { getKolkataTodayYmd } = require('../utils/kolkataTime');
 const { buildExcelXml, buildPdfBuffer } = require('../utils/reportExporter');
 const { normalizeCompanyId } = require('../utils/tenantScope');
 const { AppError } = require('../utils/validation');
 
 function getTodayYmd() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return getKolkataTodayYmd();
+}
+
+function formatDateDDMMYYYY(rawValue) {
+  if (!rawValue) return '-';
+  const str = String(rawValue).trim();
+  const ymdMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (ymdMatch) {
+    return `${ymdMatch[3]}-${ymdMatch[2]}-${ymdMatch[1]}`;
+  }
+  const dt = new Date(str);
+  if (Number.isNaN(dt.getTime())) return str;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(dt);
+  const byType = Object.create(null);
+  for (const p of parts) {
+    if (p.type !== 'literal') byType[p.type] = p.value;
+  }
+  return `${byType.day}-${byType.month}-${byType.year}`;
+}
+
+function formatGeneratedTimestamp(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const byType = Object.create(null);
+  for (const p of parts) {
+    if (p.type !== 'literal') byType[p.type] = p.value;
+  }
+  return `${byType.day}-${byType.month}-${byType.year}, ${byType.hour}:${byType.minute}`;
 }
 
 const REPORT_CATALOG = [
@@ -203,19 +239,32 @@ async function getCatalog(auth) {
 function formatMoneyString(value, currency = 'INR') {
   const cleanCurrency = currency || 'INR';
   const locale = cleanCurrency === 'INR' ? 'en-IN' : 'en-US';
-  return `${cleanCurrency} ${Number(value || 0).toLocaleString(locale, {
+  const formatted = Number(value || 0).toLocaleString(locale, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  })}`;
+  });
+  return cleanCurrency === 'INR' ? `₹${formatted}` : `${cleanCurrency} ${formatted}`;
 }
 
 async function getReport(reportKey, query = {}, auth, { forExport = false } = {}) {
   const def = assertReportAccess(reportKey, auth);
   const companyId = normalizeCompanyId(auth?.companyId);
-  const [permissions, businessSettings] = await Promise.all([
+  const [permissions, businessSettings, company] = await Promise.all([
     getActorReportPermissions(auth),
     systemSettingsModel.getBusinessSettings(undefined, companyId),
+    companyId
+      ? companyModel.findCompanyWithLogo(companyId)
+      : companyModel.findPrimaryCompanyWithLogo(),
   ]);
+  const companyProfile = {
+    id: company?.id || null,
+    companyName: company?.company_name || 'Loan Pro Management',
+    branchName: company?.branch_name || '',
+    address: company?.address || '',
+    mobileNumber: company?.mobile_number || '',
+    email: company?.email || '',
+    logoDataUrl: company?.logo_data || '',
+  };
   const today = getTodayYmd();
 
   // Default collection view window if no preset is supplied
@@ -337,120 +386,587 @@ async function getReport(reportKey, query = {}, auth, { forExport = false } = {}
     dateRange,
     permissions,
     businessSettings,
+    companyProfile,
+    generatedAt: formatGeneratedTimestamp(),
     ...data,
   };
 }
 
-function buildExportDescriptor(reportKey, result) {
+function buildFilterMetaItems(reportKey, result, query = {}) {
+  const currencyCode = result.businessSettings?.currency || 'INR';
+  const currencyLabel = currencyCode === 'INR' ? 'INR (₹)' : currencyCode;
+  const dateLabel =
+    result.dateRange?.dateFrom || result.dateRange?.dateTo
+      ? `${result.dateRange.dateFrom ? formatDateDDMMYYYY(result.dateRange.dateFrom) : 'Start'} to ${result.dateRange.dateTo ? formatDateDDMMYYYY(result.dateRange.dateTo) : 'Present'}`
+      : 'All Dates';
+
+  const meta = [{ label: 'Reporting Period', value: dateLabel }];
+  const findCollectorLabel = (id) => {
+    if (!id || id === 'all') return 'All Collectors';
+    if (id === 'unassigned') return 'Unassigned';
+    const match = result.metadata?.collectors?.find(
+      (c) => String(c.id) === String(id)
+    );
+    return match?.fullName || `Collector #${id}`;
+  };
+  const findMethodLabel = (id) => {
+    if (!id || id === 'all') return 'All Methods';
+    const match = result.metadata?.paymentMethods?.find(
+      (pm) => String(pm.id) === String(id)
+    );
+    return match?.name || `Method #${id}`;
+  };
+
+  if (reportKey === 'loans') {
+    const loanTypeLabel =
+      query.loanTypeId && query.loanTypeId !== 'all'
+        ? result.metadata?.loanTypes?.find(
+            (lt) => String(lt.id) === String(query.loanTypeId)
+          )?.name || `Type #${query.loanTypeId}`
+        : 'All Loan Types';
+    meta.push(
+      { label: 'Loan Type', value: loanTypeLabel },
+      {
+        label: 'Loan Status',
+        value: query.status && query.status !== 'all' ? query.status : 'All Statuses',
+      }
+    );
+  } else if (reportKey === 'collections') {
+    const viewLabels = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
+    meta.push(
+      { label: 'View', value: viewLabels[result.viewType] || 'Daily' },
+      { label: 'Payment Method', value: findMethodLabel(query.paymentMethodId) },
+      { label: 'Collector', value: findCollectorLabel(query.collectorId) }
+    );
+  } else if (reportKey === 'pending-overdue') {
+    const typeLabels = {
+      all: 'Pending & Overdue',
+      pending: 'Pending Only',
+      overdue: 'Overdue Only',
+    };
+    meta.push(
+      {
+        label: 'Installment Type',
+        value: typeLabels[query.statusType] || 'Pending & Overdue',
+      },
+      { label: 'Collector', value: findCollectorLabel(query.collectorId) }
+    );
+  } else if (reportKey === 'income') {
+    const catLabels = {
+      all: 'All Categories',
+      interest: 'Interest Income',
+      processing_fee: 'Processing Fee Income',
+      other: 'Other Income',
+    };
+    meta.push(
+      { label: 'Category', value: catLabels[query.category] || 'All Categories' },
+      { label: 'Payment Method', value: findMethodLabel(query.paymentMethodId) }
+    );
+  } else if (reportKey === 'expenses') {
+    meta.push(
+      {
+        label: 'Category',
+        value:
+          query.category && query.category !== 'all'
+            ? query.category
+            : 'All Categories',
+      },
+      { label: 'Payment Method', value: findMethodLabel(query.paymentMethodId) }
+    );
+  } else if (reportKey === 'customers') {
+    meta.push(
+      {
+        label: 'Customer Status',
+        value: query.status && query.status !== 'all' ? query.status : 'All Statuses',
+      },
+      { label: 'Collector', value: findCollectorLabel(query.collectorId) }
+    );
+  } else if (reportKey === 'collector-performance') {
+    meta.push({
+      label: 'Collector',
+      value: findCollectorLabel(result.selectedCollectorId || query.collectorId),
+    });
+  }
+
+  meta.push({ label: 'Currency', value: currencyLabel });
+  return { meta, dateLabel };
+}
+
+function buildExportDescriptor(reportKey, result, query = {}) {
   const s = result.summary || {};
   const fmtMoney = (val) => formatMoneyString(val, result.businessSettings?.currency);
+  const { meta: metaItems } = buildFilterMetaItems(reportKey, result, query);
 
   switch (reportKey) {
-    case 'loans':
+    case 'loans': {
+      const totalLoanPrincipal = result.items.reduce(
+        (acc, r) => acc + Number(r.loanAmount || 0),
+        0
+      );
+      const totalDisbursed = result.items.reduce(
+        (acc, r) => acc + Number(r.disbursedAmount || 0),
+        0
+      );
+      const totalOutstanding = result.items.reduce(
+        (acc, r) => acc + Number(r.outstandingBalance || 0),
+        0
+      );
+      const columns = [
+        { key: 'loanCode', label: 'Loan ID', width: 68, align: 'left', bold: true },
+        { key: 'customerName', label: 'Customer Name', width: 135, align: 'left', bold: true },
+        { key: 'loanType', label: 'Loan Type', width: 90, align: 'left' },
+        {
+          key: 'loanAmountFormatted',
+          exportKey: 'loanAmountFormatted',
+          excelKey: 'loanAmount',
+          label: 'Loan Amount',
+          width: 96,
+          align: 'right',
+          bold: true,
+        },
+        {
+          key: 'disbursedDateFormatted',
+          exportKey: 'disbursedDateFormatted',
+          excelKey: 'disbursedDate',
+          label: 'Disbursed Date',
+          width: 78,
+          align: 'center',
+        },
+        { key: 'loanStatus', label: 'Loan Status', width: 85, align: 'center', bold: true },
+        {
+          key: 'outstandingBalanceFormatted',
+          exportKey: 'outstandingBalanceFormatted',
+          excelKey: 'outstandingBalance',
+          label: 'Outstanding Balance',
+          width: 108,
+          align: 'right',
+          bold: true,
+        },
+      ];
+      const rows = result.items.map((r) => ({
+        ...r,
+        loanAmountFormatted: fmtMoney(r.loanAmount),
+        disbursedDate: r.disbursedDate || '-',
+        disbursedDateFormatted: formatDateDDMMYYYY(r.disbursedDate),
+        outstandingBalanceFormatted: fmtMoney(r.outstandingBalance),
+      }));
       return {
+        title: 'LOAN PORTFOLIO REPORT',
+        subtitle: 'Portfolio Exposure & Principal Statement',
+        metaItems,
         summaryPairs: [
-          { label: 'Total Loans', value: s.totalLoans },
-          { label: 'Active Loans', value: s.activeLoans },
-          { label: 'Closed Loans', value: s.closedLoans },
-          { label: 'Rejected Loans', value: s.rejectedLoans },
+          { label: 'Total Loans', value: String(s.totalLoans ?? 0) },
+          { label: 'Active Loans', value: String(s.activeLoans ?? 0) },
+          { label: 'Closed Loans', value: String(s.closedLoans ?? 0) },
+          { label: 'Rejected Loans', value: String(s.rejectedLoans ?? 0) },
           { label: 'Disbursed Amount', value: fmtMoney(s.disbursedAmount) },
           { label: 'Outstanding Principal', value: fmtMoney(s.outstandingPrincipal) },
         ],
-        columns: [
-          { key: 'loanCode', label: 'Loan ID' },
-          { key: 'customerName', label: 'Customer Name' },
-          { key: 'loanType', label: 'Loan Type' },
-          { key: 'loanAmount', label: 'Loan Amount' },
-          { key: 'disbursedDate', label: 'Disbursed Date' },
-          { key: 'loanStatus', label: 'Loan Status' },
-          { key: 'outstandingBalance', label: 'Outstanding Balance' },
+        columns,
+        rows,
+        sections: [
+          {
+            sectionTitle: 'DETAILED LOAN REGISTER',
+            countLabel: `Total Loans in Scope: ${rows.length}`,
+            columns,
+            rows,
+            emptyMessage: 'No loan records match the selected reporting criteria.',
+            totalsRow:
+              rows.length > 0
+                ? {
+                    totalLabel: `Portfolio Totals (${rows.length} ${rows.length === 1 ? 'Loan' : 'Loans'})`,
+                    loanAmountFormatted: fmtMoney(totalLoanPrincipal),
+                    outstandingBalanceFormatted: fmtMoney(totalOutstanding),
+                    disbursedAmountFormatted: fmtMoney(totalDisbursed),
+                  }
+                : null,
+          },
         ],
-        rows: result.items.map((r) => ({
-          ...r,
-          disbursedDate: r.disbursedDate || '-',
-        })),
       };
+    }
 
-    case 'collections':
+    case 'collections': {
+      const totalCollectedInRows = result.items.reduce(
+        (acc, r) => acc + Number(r.amountCollected || 0),
+        0
+      );
+      const viewTitleMap = {
+        daily: 'Daily Collection',
+        weekly: 'Weekly Collection',
+        monthly: 'Monthly Collection',
+      };
+      const viewLabel = viewTitleMap[result.viewType] || 'Daily Collection';
+      const columns = [
+        {
+          key: 'paymentDateFormatted',
+          exportKey: 'paymentDateFormatted',
+          excelKey: 'paymentDate',
+          label: 'Payment Date',
+          width: 82,
+          align: 'center',
+        },
+        { key: 'customerName', label: 'Customer Name', width: 145, align: 'left', bold: true },
+        { key: 'loanCode', label: 'Loan ID', width: 82, align: 'left', bold: true },
+        {
+          key: 'installmentLabel',
+          exportKey: 'installmentLabel',
+          excelKey: 'installmentNumber',
+          label: 'Installment Number',
+          width: 76,
+          align: 'center',
+        },
+        {
+          key: 'amountCollectedFormatted',
+          exportKey: 'amountCollectedFormatted',
+          excelKey: 'amountCollected',
+          label: 'Amount Collected',
+          width: 112,
+          align: 'right',
+          bold: true,
+        },
+        { key: 'paymentMethod', label: 'Payment Method', width: 96, align: 'center' },
+        { key: 'collectorName', label: 'Collector', width: 120, align: 'left' },
+      ];
+      const rows = result.items.map((r) => ({
+        ...r,
+        paymentDateFormatted: formatDateDDMMYYYY(r.paymentDate),
+        installmentLabel: `#${r.installmentNumber}`,
+        amountCollectedFormatted: fmtMoney(r.amountCollected),
+      }));
       return {
+        title: 'COLLECTION REPORT',
+        subtitle: `${viewLabel} Repayment Statement`,
+        metaItems,
         summaryPairs: [
           { label: 'Total Due', value: fmtMoney(s.totalDue) },
           { label: 'Total Collected', value: fmtMoney(s.totalCollected) },
           { label: 'Pending Amount', value: fmtMoney(s.pendingAmount) },
-          { label: 'Collection Count', value: s.collectionCount },
+          { label: 'Collection Count', value: String(s.collectionCount ?? 0) },
         ],
-        columns: [
-          { key: 'paymentDate', label: 'Payment Date' },
-          { key: 'customerName', label: 'Customer Name' },
-          { key: 'loanCode', label: 'Loan ID' },
-          { key: 'installmentNumber', label: 'Installment Number' },
-          { key: 'amountCollected', label: 'Amount Collected' },
-          { key: 'paymentMethod', label: 'Payment Method' },
-          { key: 'collectorName', label: 'Collector' },
+        columns,
+        rows,
+        sections: [
+          {
+            sectionTitle: 'COLLECTION TRANSACTIONS',
+            countLabel: `Total Collections in Scope: ${rows.length}`,
+            columns,
+            rows,
+            emptyMessage: 'No collections match the selected filters.',
+            totalsRow:
+              rows.length > 0
+                ? {
+                    totalLabel: `Collection Totals (${rows.length} ${rows.length === 1 ? 'Receipt' : 'Receipts'})`,
+                    amountCollectedFormatted: fmtMoney(totalCollectedInRows),
+                  }
+                : null,
+          },
         ],
-        rows: result.items,
       };
+    }
 
-    case 'pending-overdue':
+    case 'pending-overdue': {
+      const totalOutstandingInRows = result.items.reduce(
+        (acc, r) => acc + Number(r.outstandingAmount || 0),
+        0
+      );
+      const columns = [
+        { key: 'customerName', label: 'Customer Name', width: 130, align: 'left', bold: true },
+        { key: 'mobileNumber', label: 'Mobile Number', width: 88, align: 'center' },
+        { key: 'loanCode', label: 'Loan ID', width: 78, align: 'left', bold: true },
+        {
+          key: 'dueDateFormatted',
+          exportKey: 'dueDateFormatted',
+          excelKey: 'dueDate',
+          label: 'Due Date',
+          width: 78,
+          align: 'center',
+        },
+        { key: 'daysOverdueLabel', label: 'Days Overdue', width: 102, align: 'center', bold: true },
+        {
+          key: 'outstandingAmountFormatted',
+          exportKey: 'outstandingAmountFormatted',
+          excelKey: 'outstandingAmount',
+          label: 'Outstanding Amount',
+          width: 112,
+          align: 'right',
+          bold: true,
+        },
+        { key: 'assignedCollectorName', label: 'Assigned Collector', width: 122, align: 'left' },
+      ];
+      const rows = result.items.map((r) => ({
+        ...r,
+        dueDateFormatted: formatDateDDMMYYYY(r.dueDate),
+        daysOverdueLabel:
+          r.statusKind === 'Overdue' ? `${r.daysOverdue} days (Overdue)` : 'Pending (0)',
+        outstandingAmountFormatted: fmtMoney(r.outstandingAmount),
+      }));
       return {
+        title: 'PENDING & OVERDUE REPORT',
+        subtitle: 'Installment Receivables & Delinquency Aging',
+        metaItems,
         summaryPairs: [
           { label: 'Total Pending Amount', value: fmtMoney(s.totalPendingAmount) },
           { label: 'Total Overdue Amount', value: fmtMoney(s.totalOverdueAmount) },
-          { label: 'Pending Installments', value: s.pendingInstallments },
-          { label: 'Overdue Installments', value: s.overdueInstallments },
+          { label: 'Pending Installments', value: String(s.pendingInstallments ?? 0) },
+          { label: 'Overdue Installments', value: String(s.overdueInstallments ?? 0) },
         ],
-        columns: [
-          { key: 'customerName', label: 'Customer Name' },
-          { key: 'mobileNumber', label: 'Mobile Number' },
-          { key: 'loanCode', label: 'Loan ID' },
-          { key: 'dueDate', label: 'Due Date' },
-          { key: 'daysOverdueLabel', label: 'Days Overdue' },
-          { key: 'outstandingAmount', label: 'Outstanding Amount' },
-          { key: 'assignedCollectorName', label: 'Assigned Collector' },
+        columns,
+        rows,
+        sections: [
+          {
+            sectionTitle: 'PENDING & OVERDUE INSTALLMENTS',
+            countLabel: `Total Installments in Scope: ${rows.length}`,
+            columns,
+            rows,
+            emptyMessage: 'No pending or overdue installments found.',
+            totalsRow:
+              rows.length > 0
+                ? {
+                    totalLabel: `Receivables Totals (${rows.length} ${rows.length === 1 ? 'Installment' : 'Installments'})`,
+                    outstandingAmountFormatted: fmtMoney(totalOutstandingInRows),
+                  }
+                : null,
+          },
         ],
-        rows: result.items.map((r) => ({
-          ...r,
-          daysOverdueLabel:
-            r.statusKind === 'Overdue' ? `${r.daysOverdue} days (Overdue)` : 'Pending (0)',
-        })),
       };
+    }
 
-    case 'income':
+    case 'income': {
+      const totalIncomeInRows = result.items.reduce(
+        (acc, r) => acc + Number(r.amount || 0),
+        0
+      );
+      const columns = [
+        {
+          key: 'dateFormatted',
+          exportKey: 'dateFormatted',
+          excelKey: 'date',
+          label: 'Date',
+          width: 96,
+          align: 'center',
+        },
+        { key: 'category', label: 'Income Category', width: 190, align: 'left', bold: true },
+        {
+          key: 'amountFormatted',
+          exportKey: 'amountFormatted',
+          excelKey: 'amount',
+          label: 'Amount',
+          width: 130,
+          align: 'right',
+          bold: true,
+        },
+        { key: 'paymentMethod', label: 'Payment Method', width: 130, align: 'center' },
+        { key: 'receivedInto', label: 'Received Into', width: 160, align: 'left' },
+      ];
+      const rows = result.items.map((r) => ({
+        ...r,
+        dateFormatted: formatDateDDMMYYYY(r.date),
+        amountFormatted: fmtMoney(r.amount),
+      }));
       return {
+        title: 'INCOME REPORT',
+        subtitle: 'Revenue Breakdown & Receipt Ledger',
+        metaItems,
         summaryPairs: [
           { label: 'Interest Income', value: fmtMoney(s.interestIncome) },
           { label: 'Processing Fee Income', value: fmtMoney(s.processingFeeIncome) },
           { label: 'Other Income', value: fmtMoney(s.otherIncome) },
           { label: 'Total Income', value: fmtMoney(s.totalIncome) },
         ],
-        columns: [
-          { key: 'date', label: 'Date' },
-          { key: 'category', label: 'Income Category' },
-          { key: 'amount', label: 'Amount' },
-          { key: 'paymentMethod', label: 'Payment Method' },
-          { key: 'receivedInto', label: 'Received Into' },
+        columns,
+        rows,
+        sections: [
+          {
+            sectionTitle: 'INCOME LEDGER ENTRIES',
+            countLabel: `Total Entries in Scope: ${rows.length}`,
+            columns,
+            rows,
+            emptyMessage: 'No income records found for the selected filters.',
+            totalsRow:
+              rows.length > 0
+                ? {
+                    totalLabel: `Total Income (${rows.length} ${rows.length === 1 ? 'Entry' : 'Entries'})`,
+                    amountFormatted: fmtMoney(totalIncomeInRows),
+                  }
+                : null,
+          },
         ],
-        rows: result.items,
       };
+    }
 
-    case 'expenses':
+    case 'expenses': {
+      const categoryBreakdown = Array.isArray(result.categoryBreakdown)
+        ? result.categoryBreakdown
+        : [];
+      const totalCategoryAmt = categoryBreakdown.reduce(
+        (acc, r) => acc + Number(r.amount || 0),
+        0
+      );
+      const totalExpenseAmt = result.items.reduce(
+        (acc, r) => acc + Number(r.amount || 0),
+        0
+      );
+      const categoryColumns = [
+        { key: 'category', label: 'Expense Category', width: 340, align: 'left', bold: true },
+        { key: 'count', label: 'Entries', width: 140, align: 'center' },
+        {
+          key: 'amountFormatted',
+          exportKey: 'amountFormatted',
+          excelKey: 'amount',
+          label: 'Total Amount',
+          width: 220,
+          align: 'right',
+          bold: true,
+        },
+      ];
+      const categoryRows = categoryBreakdown.map((r) => ({
+        ...r,
+        amountFormatted: fmtMoney(r.amount),
+      }));
+      const columns = [
+        {
+          key: 'dateFormatted',
+          exportKey: 'dateFormatted',
+          excelKey: 'date',
+          label: 'Date',
+          width: 96,
+          align: 'center',
+        },
+        { key: 'category', label: 'Expense Category', width: 190, align: 'left', bold: true },
+        {
+          key: 'amountFormatted',
+          exportKey: 'amountFormatted',
+          excelKey: 'amount',
+          label: 'Amount',
+          width: 130,
+          align: 'right',
+          bold: true,
+        },
+        { key: 'paymentMethod', label: 'Payment Method', width: 130, align: 'center' },
+        { key: 'paidFrom', label: 'Paid From', width: 160, align: 'left' },
+      ];
+      const rows = result.items.map((r) => ({
+        ...r,
+        dateFormatted: formatDateDDMMYYYY(r.date),
+        amountFormatted: fmtMoney(r.amount),
+      }));
       return {
+        title: 'EXPENSE REPORT',
+        subtitle: 'Operating Disbursement & Category Breakdown',
+        metaItems,
         summaryPairs: [
           { label: 'Total Expenses', value: fmtMoney(s.totalExpenses) },
-          { label: 'Entries Count', value: s.entriesCount },
+          { label: 'Filtered Entries', value: String(s.entriesCount ?? 0) },
+          { label: 'Categories', value: String(s.categoryCount ?? categoryBreakdown.length) },
         ],
-        columns: [
-          { key: 'date', label: 'Date' },
-          { key: 'category', label: 'Expense Category' },
-          { key: 'amount', label: 'Amount' },
-          { key: 'paymentMethod', label: 'Payment Method' },
-          { key: 'paidFrom', label: 'Paid From' },
+        columns,
+        rows,
+        sections: [
+          {
+            sectionTitle: 'CATEGORY-WISE EXPENSES',
+            countLabel: `Total Categories: ${categoryRows.length}`,
+            columns: categoryColumns,
+            rows: categoryRows,
+            emptyMessage: 'No category expenses recorded for the selected period.',
+            totalsRow:
+              categoryRows.length > 0
+                ? {
+                    totalLabel: `Category Totals (${categoryRows.length})`,
+                    amountFormatted: fmtMoney(totalCategoryAmt),
+                  }
+                : null,
+          },
+          {
+            sectionTitle: 'EXPENSE RECORDS',
+            countLabel: `Total Entries in Scope: ${rows.length}`,
+            columns,
+            rows,
+            emptyMessage: 'No expense entries match the selected filters.',
+            totalsRow:
+              rows.length > 0
+                ? {
+                    totalLabel: `Total Expenses (${rows.length} ${rows.length === 1 ? 'Entry' : 'Entries'})`,
+                    amountFormatted: fmtMoney(totalExpenseAmt),
+                  }
+                : null,
+          },
         ],
-        rows: result.items,
       };
+    }
 
-    case 'profit-loss':
+    case 'profit-loss': {
+      const sumInterest = result.items.reduce((a, r) => a + Number(r.interestIncome || 0), 0);
+      const sumFees = result.items.reduce((a, r) => a + Number(r.processingFeeIncome || 0), 0);
+      const sumOther = result.items.reduce((a, r) => a + Number(r.otherIncome || 0), 0);
+      const sumInc = result.items.reduce((a, r) => a + Number(r.totalIncome || 0), 0);
+      const sumExp = result.items.reduce((a, r) => a + Number(r.totalExpenses || 0), 0);
+      const sumNet = result.items.reduce((a, r) => a + Number(r.netProfitLoss || 0), 0);
+      const columns = [
+        { key: 'monthLabel', label: 'Month', width: 105, align: 'left', bold: true },
+        {
+          key: 'interestIncomeFormatted',
+          exportKey: 'interestIncomeFormatted',
+          excelKey: 'interestIncome',
+          label: 'Interest Income',
+          width: 105,
+          align: 'right',
+        },
+        {
+          key: 'processingFeeIncomeFormatted',
+          exportKey: 'processingFeeIncomeFormatted',
+          excelKey: 'processingFeeIncome',
+          label: 'Processing Fees',
+          width: 105,
+          align: 'right',
+        },
+        {
+          key: 'otherIncomeFormatted',
+          exportKey: 'otherIncomeFormatted',
+          excelKey: 'otherIncome',
+          label: 'Other Income',
+          width: 105,
+          align: 'right',
+        },
+        {
+          key: 'totalIncomeFormatted',
+          exportKey: 'totalIncomeFormatted',
+          excelKey: 'totalIncome',
+          label: 'Total Income',
+          width: 110,
+          align: 'right',
+          bold: true,
+        },
+        {
+          key: 'totalExpensesFormatted',
+          exportKey: 'totalExpensesFormatted',
+          excelKey: 'totalExpenses',
+          label: 'Total Expenses',
+          width: 110,
+          align: 'right',
+        },
+        {
+          key: 'netProfitLossFormatted',
+          exportKey: 'netProfitLossFormatted',
+          excelKey: 'netProfitLoss',
+          label: 'Net Profit / Loss',
+          width: 120,
+          align: 'right',
+          bold: true,
+        },
+      ];
+      const rows = result.items.map((r) => ({
+        ...r,
+        interestIncomeFormatted: fmtMoney(r.interestIncome),
+        processingFeeIncomeFormatted: fmtMoney(r.processingFeeIncome),
+        otherIncomeFormatted: fmtMoney(r.otherIncome),
+        totalIncomeFormatted: fmtMoney(r.totalIncome),
+        totalExpensesFormatted: fmtMoney(r.totalExpenses),
+        netProfitLossFormatted: fmtMoney(r.netProfitLoss),
+      }));
       return {
+        title: 'PROFIT & LOSS REPORT',
+        subtitle: 'Monthly Revenue, Expense & Net Income Statement',
+        metaItems,
         summaryPairs: [
           { label: 'Total Interest Income', value: fmtMoney(s.totalInterestIncome) },
           { label: 'Processing Fee Income', value: fmtMoney(s.processingFeeIncome) },
@@ -458,58 +974,268 @@ function buildExportDescriptor(reportKey, result) {
           { label: 'Total Expenses', value: fmtMoney(s.totalExpenses) },
           { label: 'Net Profit / Loss', value: fmtMoney(s.netProfitLoss) },
         ],
-        columns: [
-          { key: 'monthLabel', label: 'Month' },
-          { key: 'interestIncome', label: 'Interest Income' },
-          { key: 'processingFeeIncome', label: 'Processing Fees' },
-          { key: 'otherIncome', label: 'Other Income' },
-          { key: 'totalIncome', label: 'Total Income' },
-          { key: 'totalExpenses', label: 'Total Expenses' },
-          { key: 'netProfitLoss', label: 'Net Profit / Loss' },
+        columns,
+        rows,
+        sections: [
+          {
+            sectionTitle: 'MONTHLY BREAKDOWN',
+            countLabel: `Months in Scope: ${rows.length}`,
+            columns,
+            rows,
+            emptyMessage: 'No income or expense entries recorded for the selected period.',
+            totalsRow:
+              rows.length > 0
+                ? {
+                    totalLabel: `Period Totals (${rows.length} ${rows.length === 1 ? 'Month' : 'Months'})`,
+                    interestIncomeFormatted: fmtMoney(sumInterest),
+                    processingFeeIncomeFormatted: fmtMoney(sumFees),
+                    otherIncomeFormatted: fmtMoney(sumOther),
+                    totalIncomeFormatted: fmtMoney(sumInc),
+                    totalExpensesFormatted: fmtMoney(sumExp),
+                    netProfitLossFormatted: fmtMoney(sumNet),
+                  }
+                : null,
+          },
         ],
-        rows: result.items,
       };
+    }
 
-    case 'customers':
+    case 'customers': {
+      const sumLoans = result.items.reduce((a, r) => a + Number(r.totalLoans || 0), 0);
+      const sumBorrowed = result.items.reduce((a, r) => a + Number(r.totalBorrowed || 0), 0);
+      const sumOutstanding = result.items.reduce(
+        (a, r) => a + Number(r.outstandingBalance || 0),
+        0
+      );
+      const columns = [
+        { key: 'customerName', label: 'Customer Name', width: 170, align: 'left', bold: true },
+        { key: 'mobileNumber', label: 'Mobile Number', width: 100, align: 'center' },
+        { key: 'totalLoans', label: 'Total Loans', width: 85, align: 'center' },
+        {
+          key: 'totalBorrowedFormatted',
+          exportKey: 'totalBorrowedFormatted',
+          excelKey: 'totalBorrowed',
+          label: 'Total Borrowed',
+          width: 130,
+          align: 'right',
+          bold: true,
+        },
+        {
+          key: 'outstandingBalanceFormatted',
+          exportKey: 'outstandingBalanceFormatted',
+          excelKey: 'outstandingBalance',
+          label: 'Outstanding Balance',
+          width: 135,
+          align: 'right',
+          bold: true,
+        },
+        { key: 'customerStatus', label: 'Customer Status', width: 95, align: 'center', bold: true },
+      ];
+      const rows = result.items.map((r) => ({
+        ...r,
+        totalBorrowedFormatted: fmtMoney(r.totalBorrowed),
+        outstandingBalanceFormatted: fmtMoney(r.outstandingBalance),
+      }));
       return {
+        title: 'CUSTOMER REPORT',
+        subtitle: 'Borrower Portfolio & Exposure Summary',
+        metaItems,
         summaryPairs: [
-          { label: 'Total Customers', value: s.totalCustomers },
-          { label: 'Active Borrowers', value: s.activeBorrowers },
-          { label: 'Customers with Active Loans', value: s.customersWithActiveLoans },
-          { label: 'Customers with Closed Loans', value: s.customersWithClosedLoans },
+          { label: 'Total Customers', value: String(s.totalCustomers ?? 0) },
+          { label: 'Active Borrowers', value: String(s.activeBorrowers ?? 0) },
+          {
+            label: 'Customers with Active Loans',
+            value: String(s.customersWithActiveLoans ?? 0),
+          },
+          {
+            label: 'Customers with Closed Loans',
+            value: String(s.customersWithClosedLoans ?? 0),
+          },
         ],
-        columns: [
-          { key: 'customerName', label: 'Customer Name' },
-          { key: 'mobileNumber', label: 'Mobile Number' },
-          { key: 'totalLoans', label: 'Total Loans' },
-          { key: 'totalBorrowed', label: 'Total Borrowed' },
-          { key: 'outstandingBalance', label: 'Outstanding Balance' },
-          { key: 'customerStatus', label: 'Customer Status' },
+        columns,
+        rows,
+        sections: [
+          {
+            sectionTitle: 'CUSTOMER PORTFOLIO REGISTER',
+            countLabel: `Total Customers in Scope: ${rows.length}`,
+            columns,
+            rows,
+            emptyMessage: 'No customer records found for the selected filters.',
+            totalsRow:
+              rows.length > 0
+                ? {
+                    totalLabel: `Portfolio Totals (${rows.length} ${rows.length === 1 ? 'Customer' : 'Customers'})`,
+                    totalLoans: String(sumLoans),
+                    totalBorrowedFormatted: fmtMoney(sumBorrowed),
+                    outstandingBalanceFormatted: fmtMoney(sumOutstanding),
+                  }
+                : null,
+          },
         ],
-        rows: result.items,
       };
+    }
 
-    case 'collector-performance':
+    case 'collector-performance': {
+      const sumCust = result.items.reduce((a, r) => a + Number(r.assignedCustomers || 0), 0);
+      const sumLoans = result.items.reduce(
+        (a, r) => a + Number(r.assignedActiveLoans || 0),
+        0
+      );
+      const sumDue = result.items.reduce((a, r) => a + Number(r.totalAmountDue || 0), 0);
+      const sumCol = result.items.reduce(
+        (a, r) => a + Number(r.totalAmountCollected || 0),
+        0
+      );
+      const sumPending = result.items.reduce(
+        (a, r) => a + Number(r.pendingCollection || 0),
+        0
+      );
+      const sumOverdue = result.items.reduce(
+        (a, r) => a + Number(r.overdueCollection || 0),
+        0
+      );
+      const columns = [
+        { key: 'collectorName', label: 'Collector Name', width: 135, align: 'left', bold: true },
+        { key: 'assignedCustomers', label: 'Assigned Customers', width: 82, align: 'center' },
+        { key: 'assignedActiveLoans', label: 'Assigned Active Loans', width: 84, align: 'center' },
+        {
+          key: 'totalAmountDueFormatted',
+          exportKey: 'totalAmountDueFormatted',
+          excelKey: 'totalAmountDue',
+          label: 'Total Amount Due',
+          width: 112,
+          align: 'right',
+        },
+        {
+          key: 'totalAmountCollectedFormatted',
+          exportKey: 'totalAmountCollectedFormatted',
+          excelKey: 'totalAmountCollected',
+          label: 'Total Amount Collected',
+          width: 116,
+          align: 'right',
+          bold: true,
+        },
+        {
+          key: 'pendingCollectionFormatted',
+          exportKey: 'pendingCollectionFormatted',
+          excelKey: 'pendingCollection',
+          label: 'Pending Collection',
+          width: 108,
+          align: 'right',
+        },
+        {
+          key: 'overdueCollectionFormatted',
+          exportKey: 'overdueCollectionFormatted',
+          excelKey: 'overdueCollection',
+          label: 'Overdue Collection',
+          width: 108,
+          align: 'right',
+        },
+      ];
+      const rows = result.items.map((r) => ({
+        ...r,
+        totalAmountDueFormatted: fmtMoney(r.totalAmountDue),
+        totalAmountCollectedFormatted: fmtMoney(r.totalAmountCollected),
+        pendingCollectionFormatted: fmtMoney(r.pendingCollection),
+        overdueCollectionFormatted: fmtMoney(r.overdueCollection),
+      }));
+
+      const sections = [
+        {
+          sectionTitle: 'COLLECTOR PERFORMANCE SUMMARY',
+          countLabel: `Total Collectors in Scope: ${rows.length}`,
+          columns,
+          rows,
+          emptyMessage: 'No collector records found.',
+          totalsRow:
+            rows.length > 0
+              ? {
+                  totalLabel: `Team Totals (${rows.length} ${rows.length === 1 ? 'Collector' : 'Collectors'})`,
+                  assignedCustomers: String(sumCust),
+                  assignedActiveLoans: String(sumLoans),
+                  totalAmountDueFormatted: fmtMoney(sumDue),
+                  totalAmountCollectedFormatted: fmtMoney(sumCol),
+                  pendingCollectionFormatted: fmtMoney(sumPending),
+                  overdueCollectionFormatted: fmtMoney(sumOverdue),
+                }
+              : null,
+        },
+      ];
+
+      if (result.selectedCollectorId && Array.isArray(result.detailRecords)) {
+        const detailSum = result.detailRecords.reduce(
+          (a, r) => a + Number(r.amountCollected || 0),
+          0
+        );
+        const detailColumns = [
+          {
+            key: 'paymentDateFormatted',
+            exportKey: 'paymentDateFormatted',
+            excelKey: 'paymentDate',
+            label: 'Payment Date',
+            width: 96,
+            align: 'center',
+          },
+          { key: 'customerName', label: 'Customer Name', width: 170, align: 'left', bold: true },
+          { key: 'loanCode', label: 'Loan ID', width: 105, align: 'left', bold: true },
+          {
+            key: 'installmentLabel',
+            exportKey: 'installmentLabel',
+            excelKey: 'installmentNumber',
+            label: 'Installment Number',
+            width: 96,
+            align: 'center',
+          },
+          {
+            key: 'amountCollectedFormatted',
+            exportKey: 'amountCollectedFormatted',
+            excelKey: 'amountCollected',
+            label: 'Amount Collected',
+            width: 145,
+            align: 'right',
+            bold: true,
+          },
+          { key: 'paymentMethod', label: 'Payment Method', width: 120, align: 'center' },
+        ];
+        const detailRows = result.detailRecords.map((r) => ({
+          ...r,
+          paymentDateFormatted: formatDateDDMMYYYY(r.paymentDate),
+          installmentLabel: `#${r.installmentNumber}`,
+          amountCollectedFormatted: fmtMoney(r.amountCollected),
+        }));
+        sections.push({
+          sectionTitle: 'DETAILED COLLECTION RECORDS',
+          countLabel: `Total Receipts: ${detailRows.length}`,
+          columns: detailColumns,
+          rows: detailRows,
+          emptyMessage: 'No collection records for this collector in the selected period.',
+          totalsRow:
+            detailRows.length > 0
+              ? {
+                  totalLabel: `Collector Receipt Totals (${detailRows.length})`,
+                  amountCollectedFormatted: fmtMoney(detailSum),
+                }
+              : null,
+        });
+      }
+
       return {
+        title: 'COLLECTOR PERFORMANCE REPORT',
+        subtitle: 'Field Collection Efficiency & Portfolio Summary',
+        metaItems,
         summaryPairs: [
-          { label: 'Collectors', value: s.totalCollectors },
-          { label: 'Assigned Customers', value: s.assignedCustomers },
-          { label: 'Total Due', value: fmtMoney(s.totalAmountDue) },
-          { label: 'Total Collected', value: fmtMoney(s.totalAmountCollected) },
+          { label: 'Assigned Customers', value: String(s.assignedCustomers ?? 0) },
+          { label: 'Assigned Active Loans', value: String(s.assignedActiveLoans ?? 0) },
+          { label: 'Total Amount Due', value: fmtMoney(s.totalAmountDue) },
+          { label: 'Total Amount Collected', value: fmtMoney(s.totalAmountCollected) },
           { label: 'Pending Collection', value: fmtMoney(s.pendingCollection) },
           { label: 'Overdue Collection', value: fmtMoney(s.overdueCollection) },
         ],
-        columns: [
-          { key: 'collectorName', label: 'Collector Name' },
-          { key: 'assignedCustomers', label: 'Assigned Customers' },
-          { key: 'assignedActiveLoans', label: 'Assigned Active Loans' },
-          { key: 'totalAmountDue', label: 'Total Amount Due' },
-          { key: 'totalAmountCollected', label: 'Total Amount Collected' },
-          { key: 'pendingCollection', label: 'Pending Collection' },
-          { key: 'overdueCollection', label: 'Overdue Collection' },
-        ],
-        rows: result.items,
+        columns,
+        rows,
+        sections,
       };
+    }
 
     default:
       throw new AppError('Unsupported report export.', 400);
@@ -522,27 +1248,22 @@ async function exportReport(reportKey, format = 'excel', query = {}, auth) {
     throw new AppError('Export format must be excel or pdf.', 400);
   }
 
-  const companyId = normalizeCompanyId(auth?.companyId);
-  const [result, company] = await Promise.all([
-    getReport(reportKey, query, auth, { forExport: true }),
-    companyId
-      ? companyModel.findCompanyById(companyId)
-      : companyModel.findPrimaryCompany(),
-  ]);
+  const result = await getReport(reportKey, query, auth, { forExport: true });
 
-  const descriptor = buildExportDescriptor(reportKey, result);
-  const companyName = company?.company_name || 'Loan Pro Management';
-  const generatedAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
-  const dateLabel =
-    result.dateRange.dateFrom || result.dateRange.dateTo
-      ? `${result.dateRange.dateFrom || '...'} to ${result.dateRange.dateTo || '...'}`
-      : 'All Dates';
-  const filterParts = [`Period: ${dateLabel}`];
-  if (query.status && query.status !== 'all') filterParts.push(`Status: ${query.status}`);
-  if (query.statusType && query.statusType !== 'all')
-    filterParts.push(`Installment Type: ${query.statusType}`);
-  if (query.category && query.category !== 'all')
-    filterParts.push(`Category: ${query.category}`);
+  const descriptor = buildExportDescriptor(reportKey, result, query);
+  const companyProfile = result.companyProfile || {
+    companyName: 'Loan Pro Management',
+    branchName: '',
+    address: '',
+    mobileNumber: '',
+    email: '',
+    logoDataUrl: '',
+  };
+  const companyName = companyProfile.companyName || 'Loan Pro Management';
+  const generatedAt = result.generatedAt || formatGeneratedTimestamp();
+  const filterSummary = descriptor.metaItems
+    .map((item) => `${item.label}: ${item.value}`)
+    .join(' | ');
 
   const baseName = `${reportKey}-report-${getTodayYmd()}`;
 
@@ -550,8 +1271,9 @@ async function exportReport(reportKey, format = 'excel', query = {}, auth) {
     const buffer = buildExcelXml({
       title: result.report.title,
       companyName,
+      branchName: companyProfile.branchName || '',
       generatedAt,
-      filterSummary: filterParts.join(' | '),
+      filterSummary,
       summaryPairs: descriptor.summaryPairs,
       columns: descriptor.columns,
       rows: descriptor.rows,
@@ -564,13 +1286,17 @@ async function exportReport(reportKey, format = 'excel', query = {}, auth) {
   }
 
   const buffer = buildPdfBuffer({
-    title: result.report.title,
+    title: descriptor.title,
+    subtitle: descriptor.subtitle,
+    companyProfile,
     companyName,
     generatedAt,
-    filterSummary: filterParts.join(' | '),
+    filterSummary,
+    metaItems: descriptor.metaItems,
     summaryPairs: descriptor.summaryPairs,
     columns: descriptor.columns,
     rows: descriptor.rows,
+    sections: descriptor.sections,
   });
   return {
     filename: `${baseName}.pdf`,

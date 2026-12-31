@@ -32,6 +32,28 @@ async function findCompanyById(companyId, conn = pool) {
   return rows[0] || null;
 }
 
+async function findPrimaryCompanyWithLogo(conn = pool) {
+  const [rows] = await conn.query(
+    `SELECT id, company_name, branch_name, mobile_number, email, address, logo_data, logo_mime_type, is_setup_completed
+     FROM companies
+     ORDER BY id ASC
+     LIMIT 1`
+  );
+  return rows[0] || null;
+}
+
+async function findCompanyWithLogo(companyId, conn = pool) {
+  if (!companyId) return null;
+  const [rows] = await conn.query(
+    `SELECT id, company_name, branch_name, mobile_number, email, address, logo_data, logo_mime_type, is_setup_completed
+     FROM companies
+     WHERE id = ?
+     LIMIT 1`,
+    [companyId]
+  );
+  return rows[0] || null;
+}
+
 async function listCompanies(conn = pool) {
   const [rows] = await conn.query(
     `SELECT id, company_name, branch_name, mobile_number, email, address,
@@ -122,6 +144,8 @@ async function createCompany(
 module.exports = {
   findPrimaryCompany,
   findCompanyById,
+  findPrimaryCompanyWithLogo,
+  findCompanyWithLogo,
   listCompanies,
   createCompany,
   setPrimaryAdminUserId,

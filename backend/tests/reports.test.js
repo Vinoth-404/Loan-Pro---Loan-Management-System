@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const bcrypt = require('bcrypt');
 const mysql = require('mysql2/promise');
+const { PDFDocument } = require('pdf-lib');
 
 require('dotenv').config();
 process.env.DB_NAME = 'loan_pro_test';
@@ -807,4 +808,396 @@ test('3. Reports enforce loan-level assignment, preserve historical snapshots on
   ).json();
   assert.equal(loanRepColB.summary.totalLoans, 3);
   assert.ok(loanRepColB.items.some((r) => r.loanCode === loan4Code));
+});
+
+test('4. Unified corporate PDF export covers all 8 reports, multi-page pagination, missing-logo fallback, and strict tenant isolation', async () => {
+  const { buildCorporatePdfBuffer } = require('../src/utils/reportExporter');
+
+  // Attach branch name, email, and valid PNG logo to Company 1
+  const [[company1Row]] = await dbConn.query(
+    'SELECT id FROM companies ORDER BY id ASC LIMIT 1'
+  );
+  const company1Id = company1Row.id;
+  const pngDataUrl = `data:image/png;base64,${SAMPLE_PNG_BASE64}`;
+  await dbConn.query(
+    `UPDATE companies
+     SET branch_name = 'Anna Nagar Branch',
+         email = 'audit@reportsfinance.example',
+         logo_data = ?,
+         logo_mime_type = 'image/png'
+     WHERE id = ?`,
+    [pngDataUrl, company1Id]
+  );
+
+  // Verify ALL 8 reports return companyProfile + generatedAt AND export corporate A4 landscape PDFs
+  const allReportKeys = [
+    'loans',
+    'collections',
+    'pending-overdue',
+    'collector-performance',
+    'income',
+    'expenses',
+    'profit-loss',
+    'customers',
+  ];
+
+  for (const key of allReportKeys) {
+    const querySuffix =
+      key === 'collector-performance' ? `?collectorId=${collectorAId}` : '';
+
+    const jsonRes = await fetch(`${baseUrl}/reports/${key}${querySuffix}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(jsonRes.status, 200, `Report ${key} JSON failed`);
+    const jsonBody = await jsonRes.json();
+    assert.equal(jsonBody.companyProfile.companyName, 'Reports Test Finance');
+    assert.equal(jsonBody.companyProfile.branchName, 'Anna Nagar Branch');
+    assert.equal(jsonBody.companyProfile.email, 'audit@reportsfinance.example');
+    assert.equal(jsonBody.companyProfile.logoDataUrl, pngDataUrl);
+    assert.match(jsonBody.generatedAt, /^\d{2}-\d{2}-\d{4}, \d{2}:\d{2}$/);
+
+    const pdfRes = await fetch(
+      `${baseUrl}/reports/${key}/export?format=pdf${querySuffix ? `&collectorId=${collectorAId}` : ''}`,
+      { headers: { Authorization: `Bearer ${managerToken}` } }
+    );
+    assert.equal(pdfRes.status, 200, `Manager PDF export failed for ${key}`);
+    assert.equal(pdfRes.headers.get('content-type'), 'application/pdf');
+    const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+    const pdfLatin1 = pdfBuf.toString('latin1');
+    assert.equal(pdfBuf.subarray(0, 8).toString('ascii'), '%PDF-1.4');
+    assert.ok(pdfLatin1.includes('%%EOF'));
+
+    const parsedDoc = await PDFDocument.load(pdfBuf);
+    assert.ok(parsedDoc.getPageCount() >= 1, `${key} PDF must have pages`);
+    const firstPageSize = parsedDoc.getPage(0).getSize();
+    assert.ok(
+      firstPageSize.width > firstPageSize.height && firstPageSize.width > 840,
+      `${key} PDF must be A4 landscape`
+    );
+
+    assert.ok(
+      pdfLatin1.includes('Reports Test Finance'),
+      `${key} PDF must include company name`
+    );
+    assert.ok(
+      pdfLatin1.includes('Anna Nagar Branch'),
+      `${key} PDF must include branch name`
+    );
+    assert.ok(
+      pdfLatin1.includes('audit@reportsfinance.example'),
+      `${key} PDF must include contact email`
+    );
+    assert.ok(
+      pdfLatin1.includes('/Subtype /Image'),
+      `${key} PDF must embed company PNG logo`
+    );
+    assert.match(
+      pdfLatin1,
+      /\/F3 [\d.]+ Tf/,
+      `${key} PDF must render Type3 Rupee glyph`
+    );
+    assert.ok(
+      pdfLatin1.includes('<72> <20B9>'),
+      `${key} PDF must include ToUnicode Rupee CMap`
+    );
+    assert.ok(
+      pdfLatin1.includes('Confidential'),
+      `${key} PDF must include corporate confidentiality footer`
+    );
+    assert.ok(
+      pdfLatin1.includes('Page 1 of '),
+      `${key} PDF must include Page X of Y numbering`
+    );
+  }
+
+  // Multi-page corporate PDF pagination check (35 rows -> multiple pages with repeated header)
+  const manyRows = Array.from({ length: 35 }, (_, idx) => ({
+    loanCode: `LN-PAGE-${String(idx + 1).padStart(3, '0')}`,
+    customerName: `Borrower Number ${idx + 1} Long Address Verification`,
+    loanType: 'Business Loan',
+    loanAmount: '₹1,25,000.00',
+    disbursedDate: '15-03-2026',
+    loanStatus: 'Active',
+    outstandingBalance: '₹95,000.00',
+  }));
+  const multiPageBuf = buildCorporatePdfBuffer({
+    companyProfile: {
+      companyName: 'Reports Test Finance',
+      branchName: 'Anna Nagar Branch',
+      address: '10 Anna Salai, Chennai',
+      mobileNumber: '9876540000',
+      email: 'audit@reportsfinance.example',
+      logoDataUrl: pngDataUrl,
+    },
+    title: 'LOAN PORTFOLIO REPORT',
+    subtitle: 'Portfolio Exposure & Principal Statement',
+    generatedAt: '31-12-2026, 12:00',
+    metaItems: [{ label: 'Reporting Period', value: 'All Dates' }],
+    summaryPairs: [
+      ['Total Loans', '35'],
+      ['Active Loans', '35'],
+      ['Disbursed Amount', '₹43,75,000.00'],
+    ],
+    sectionTitle: 'DETAILED LOAN REGISTER',
+    columns: [
+      { key: 'loanCode', label: 'Loan ID', width: 12, align: 'left' },
+      { key: 'customerName', label: 'Customer Name', width: 22, align: 'left' },
+      { key: 'loanType', label: 'Loan Type', width: 14, align: 'left' },
+      { key: 'loanAmount', label: 'Loan Amount', width: 15, align: 'right' },
+      { key: 'disbursedDate', label: 'Disbursed Date', width: 12, align: 'center' },
+      { key: 'loanStatus', label: 'Loan Status', width: 10, align: 'center' },
+      {
+        key: 'outstandingBalance',
+        label: 'Outstanding Balance',
+        width: 15,
+        align: 'right',
+      },
+    ],
+    rows: manyRows,
+    totalsRow: {
+      totalLabel: 'Totals (35 Loans)',
+      loanAmount: '₹43,75,000.00',
+      outstandingBalance: '₹33,25,000.00',
+    },
+  });
+  const multiDoc = await PDFDocument.load(multiPageBuf);
+  assert.ok(
+    multiDoc.getPageCount() >= 2,
+    `Expected multi-page PDF, got ${multiDoc.getPageCount()} pages`
+  );
+  const multiText = multiPageBuf.toString('latin1');
+  assert.ok(multiText.includes(`Page 1 of ${multiDoc.getPageCount()}`));
+  assert.ok(multiText.includes(`Page 2 of ${multiDoc.getPageCount()}`));
+  assert.ok(multiText.includes(`Continuation \\(Page 2 of ${multiDoc.getPageCount()}\\)`));
+
+  // Register Company 2 WITHOUT logo/email/branch & verify zero cross-tenant branding leak + graceful no-logo fallback
+  const reg2Res = await fetch(`${baseUrl}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      companyName: 'Zenith Capital Guild',
+      companyMobile: '9888877766',
+      companyAddress: '42 MG Road, Bengaluru',
+      fullName: 'Zenith Owner',
+      username: 'zenith_admin',
+      mobileNumber: '9888877767',
+      password: 'Strong@123',
+    }),
+  });
+  assert.equal(reg2Res.status, 201);
+  const company2AdminToken = (await loginAs('zenith_admin')).accessToken;
+
+  const co2LoanRes = await fetch(`${baseUrl}/reports/loans`, {
+    headers: { Authorization: `Bearer ${company2AdminToken}` },
+  });
+  assert.equal(co2LoanRes.status, 200);
+  const co2LoanJson = await co2LoanRes.json();
+  assert.equal(co2LoanJson.companyProfile.companyName, 'Zenith Capital Guild');
+  assert.equal(co2LoanJson.companyProfile.logoDataUrl, '');
+
+  // Export PDF for empty report on Company 2 without logo
+  const co2PdfRes = await fetch(`${baseUrl}/reports/loans/export?format=pdf`, {
+    headers: { Authorization: `Bearer ${company2AdminToken}` },
+  });
+  assert.equal(co2PdfRes.status, 200);
+  const co2PdfBuf = Buffer.from(await co2PdfRes.arrayBuffer());
+  const co2PdfDoc = await PDFDocument.load(co2PdfBuf);
+  assert.equal(co2PdfDoc.getPageCount(), 1);
+  const co2PdfLatin1 = co2PdfBuf.toString('latin1');
+  assert.ok(co2PdfLatin1.includes('Zenith Capital Guild'));
+  assert.ok(co2PdfLatin1.includes('9888877767'));
+  assert.ok(!co2PdfLatin1.includes('/Subtype /Image'));
+  assert.ok(!co2PdfLatin1.includes('Reports Test Finance'));
+  assert.ok(!co2PdfLatin1.includes('Anna Nagar Branch'));
+  assert.ok(!co2PdfLatin1.includes('CrackOne Technologies'));
+});
+
+test('5. PDF pagination prevents overflow across large summaries, un-fittable first rows, oversized single rows, and orphan totals', async () => {
+  const { buildCorporatePdfBuffer } = require('../src/utils/reportExporter');
+
+  function extractPageStreamsInOrder(pdfBuf) {
+    const raw = pdfBuf.toString('latin1');
+    const objMap = new Map();
+    const objRegex = /(\d+) 0 obj\n([\s\S]*?)\nendobj/g;
+    let m;
+    while ((m = objRegex.exec(raw)) !== null) {
+      objMap.set(Number(m[1]), m[2]);
+    }
+    const pages = [];
+    for (const body of objMap.values()) {
+      const pageMatch = body.match(/\/Type \/Page\b[\s\S]*?\/Contents (\d+) 0 R/);
+      if (pageMatch) {
+        const contentObj = objMap.get(Number(pageMatch[1])) || '';
+        const streamMatch = contentObj.match(/stream\n([\s\S]*?)\nendstream/);
+        pages.push(streamMatch ? streamMatch[1] : '');
+      }
+    }
+    return pages;
+  }
+
+  function assertNoBodyOverflow(pageStreams, footerNotice) {
+    for (let idx = 0; idx < pageStreams.length; idx += 1) {
+      const stream = pageStreams[idx];
+      // Split out footer draw ops (the final thin divider near y=38 and text at y=26)
+      const footerMarkerIdx = stream.indexOf(footerNotice.slice(0, 16));
+      const bodyPart = footerMarkerIdx > 0 ? stream.slice(0, footerMarkerIdx) : stream;
+
+      const rectMatches = [...bodyPart.matchAll(/([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) re [fS]/g)];
+      for (const rm of rectMatches) {
+        const bottomY = Number(rm[2]);
+        assert.ok(
+          bottomY >= 47.5,
+          `Page ${idx + 1} rectangle overflowed below body boundary: bottomY=${bottomY}`
+        );
+      }
+
+      const tdMatches = [...bodyPart.matchAll(/([\d.-]+) ([\d.-]+) Td /g)];
+      for (const tm of tdMatches) {
+        const textY = Number(tm[2]);
+        assert.ok(
+          textY >= 47.5 && textY <= 575,
+          `Page ${idx + 1} text baseline out of bounds: y=${textY}`
+        );
+      }
+    }
+  }
+
+  const baseCompany = {
+    companyName: 'Pagination Guard Corp',
+    branchName: 'Central Corporate Vault Office',
+    address:
+      'Floor 14, Prestige Financial Towers, No. 180 Mount Road, Chennai, Tamil Nadu 600002',
+    mobileNumber: '+91 98400 99999',
+    email: 'compliance@paginationguard.example',
+  };
+  const cols = [
+    { key: 'code', label: 'Ref ID', width: 14, align: 'left' },
+    { key: 'notes', label: 'Description & Remarks', width: 64, align: 'left' },
+    { key: 'amount', label: 'Amount', width: 22, align: 'right' },
+  ];
+  const footerNotice =
+    'Confidential — For Authorized Financial & Internal Management Use Only';
+
+  // 1 & 2. Large masthead + large Executive Summary (12 rows = 312pt summary block) so first row (~90pt) cannot fit on Page 1
+  const largeSummary = Array.from({ length: 36 }, (_, idx) => [
+    `KPI Metric ${idx + 1}`,
+    `₹${((idx + 1) * 1000).toLocaleString('en-IN')}.00`,
+  ]);
+  const longFirstRow = {
+    code: 'ROW-FIRST-01',
+    notes: Array.from(
+      { length: 42 },
+      (_, i) => `Segment_${i + 1}_Verification_Text`
+    ).join(' '),
+    amount: '₹1,25,000.00',
+  };
+
+  const bufFirstRowPush = buildCorporatePdfBuffer({
+    companyProfile: baseCompany,
+    title: 'LARGE SUMMARY OVERFLOW CHECK',
+    subtitle: 'First Row Pushed To Fresh Page',
+    generatedAt: '31-12-2026, 12:40',
+    metaItems: [{ label: 'Reporting Period', value: '01-01-2026 to 31-12-2026' }],
+    summaryPairs: largeSummary,
+    sectionTitle: 'AUDIT REGISTER',
+    columns: cols,
+    rows: [longFirstRow],
+    totalsRow: { totalLabel: 'Grand Total (1 Row)', amount: '₹1,25,000.00' },
+  });
+  const doc1 = await PDFDocument.load(bufFirstRowPush);
+  assert.equal(doc1.getPageCount(), 2);
+  const streams1 = extractPageStreamsInOrder(bufFirstRowPush);
+  assertNoBodyOverflow(streams1, footerNotice);
+  assert.ok(streams1[0].includes('EXECUTIVE SUMMARY'));
+  assert.ok(!streams1[0].includes('ROW-FIRST-01'));
+  assert.ok(streams1[0].includes('Page 1 of 2'));
+  assert.ok(streams1[1].includes('Continuation \\(Page 2 of 2\\)'));
+  assert.ok(streams1[1].includes('Description & Remarks'));
+  assert.ok(streams1[1].includes('ROW-FIRST-01'));
+  assert.ok(streams1[1].includes('Grand Total \\(1 Row\\)'));
+  assert.ok(streams1[1].includes('Page 2 of 2'));
+
+  // 3. Unusually tall single row (> 1 full A4 landscape page height) -> cleanly slices across continuation pages without clipping
+  const giantSingleRow = {
+    code: 'TALL-ROW-01',
+    notes: Array.from(
+      { length: 85 },
+      (_, i) => `OversizedLine_${String(i + 1).padStart(3, '0')}`
+    ).join('\n'),
+    amount: '₹9,99,999.00',
+  };
+  const bufGiantRow = buildCorporatePdfBuffer({
+    companyProfile: baseCompany,
+    title: 'OVERSIZED SINGLE ROW CHECK',
+    subtitle: 'Safe Multi-Page Slicing Without Clipping',
+    generatedAt: '31-12-2026, 12:40',
+    metaItems: [{ label: 'Reporting Period', value: 'All Dates' }],
+    summaryPairs: [
+      ['Total Records', '1'],
+      ['Total Exposure', '₹9,99,999.00'],
+      ['Status', 'Active'],
+    ],
+    sectionTitle: 'DETAILED NOTES',
+    columns: cols,
+    rows: [giantSingleRow],
+    totalsRow: { totalLabel: 'Total Oversized', amount: '₹9,99,999.00' },
+  });
+  const docGiant = await PDFDocument.load(bufGiantRow);
+  assert.ok(
+    docGiant.getPageCount() >= 2,
+    `Oversized row must span >= 2 pages, got ${docGiant.getPageCount()}`
+  );
+  const streamsGiant = extractPageStreamsInOrder(bufGiantRow);
+  assertNoBodyOverflow(streamsGiant, footerNotice);
+  const combinedGiantText = streamsGiant.join('\n');
+  assert.ok(combinedGiantText.includes('OversizedLine_001'));
+  assert.ok(combinedGiantText.includes('OversizedLine_085'));
+  assert.ok(combinedGiantText.includes('Total Oversized'));
+  for (let p = 0; p < streamsGiant.length; p += 1) {
+    assert.ok(
+      streamsGiant[p].includes(`Page ${p + 1} of ${streamsGiant.length}`)
+    );
+    if (p > 0) {
+      assert.ok(
+        streamsGiant[p].includes(
+          `Continuation \\(Page ${p + 1} of ${streamsGiant.length}\\)`
+        )
+      );
+      assert.ok(streamsGiant[p].includes('Description & Remarks'));
+    }
+  }
+
+  // 4 & 5. Totals row moving cleanly to a separate page when last data row leaves < 22pt above BOTTOM_LIMIT
+  const tightFitRow = {
+    code: 'TIGHT-ROW-34',
+    notes: Array.from({ length: 34 }, (_, idx) => `LedgerLine_${idx + 1}`).join('\n'),
+    amount: '₹16,000.00',
+  };
+  const bufOrphanTotals = buildCorporatePdfBuffer({
+    companyProfile: baseCompany,
+    title: 'ORPHAN TOTALS PAGINATION CHECK',
+    subtitle: 'Totals Move To Continuation Page When Full',
+    generatedAt: '31-12-2026, 12:40',
+    metaItems: [{ label: 'Reporting Period', value: 'All Dates' }],
+    summaryPairs: [
+      ['Entries', '1'],
+      ['Total Amount', '₹16,000.00'],
+      ['Currency', 'INR'],
+    ],
+    sectionTitle: 'LEDGER ENTRIES',
+    columns: cols,
+    rows: [tightFitRow],
+    totalsRow: { totalLabel: 'Ledger Grand Total', amount: '₹16,000.00' },
+  });
+  const docTotals = await PDFDocument.load(bufOrphanTotals);
+  assert.equal(docTotals.getPageCount(), 2);
+  const streamsTotals = extractPageStreamsInOrder(bufOrphanTotals);
+  assertNoBodyOverflow(streamsTotals, footerNotice);
+  assert.ok(streamsTotals[0].includes('TIGHT-ROW-34'));
+  assert.ok(!streamsTotals[0].includes('Ledger Grand Total'));
+  assert.ok(streamsTotals[0].includes('Page 1 of 2'));
+  assert.ok(streamsTotals[1].includes('Continuation \\(Page 2 of 2\\)'));
+  assert.ok(streamsTotals[1].includes('Description & Remarks'));
+  assert.ok(streamsTotals[1].includes('Ledger Grand Total'));
+  assert.ok(streamsTotals[1].includes('Page 2 of 2'));
 });

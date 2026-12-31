@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import ReportPrintDocument from '../../components/reports/ReportPrintDocument'
 import {
   ReportDateFilterControls,
   ReportEqualTable,
@@ -6,8 +7,9 @@ import {
   ReportPageShell,
 } from '../../components/reports/ReportShell'
 import { APP_UI } from '../../components/ui/layoutTokens'
-import { useReportData } from '../../hooks/useReportData'
+import { useReportData, useReportPrint } from '../../hooks/useReportData'
 import { formatLoanDate, INR_FORMATTER } from '../../utils/loanFormat'
+import { buildReportPrintProps } from '../../utils/reportPrintConfig'
 
 const LOAN_STATUS_OPTIONS = [
   'Draft',
@@ -29,6 +31,16 @@ export default function LoanReportPage() {
   const [status, setStatus] = useState('all')
   const [page, setPage] = useState(1)
 
+  const reportParams = {
+    preset,
+    dateFrom: preset === 'custom' ? dateFrom : '',
+    dateTo: preset === 'custom' ? dateTo : '',
+    loanTypeId,
+    status,
+    page,
+    limit: 20,
+  }
+
   const {
     data,
     isLoading,
@@ -37,14 +49,12 @@ export default function LoanReportPage() {
     exportError,
     retry,
     handleExport,
-  } = useReportData('loans', {
-    preset,
-    dateFrom: preset === 'custom' ? dateFrom : '',
-    dateTo: preset === 'custom' ? dateTo : '',
-    loanTypeId,
-    status,
-    page,
-    limit: 20,
+  } = useReportData('loans', reportParams)
+
+  const { printData, isPreparingPrint, handlePrint } = useReportPrint({
+    reportKey: 'loans',
+    params: reportParams,
+    data,
   })
 
   const summary = data?.summary || {}
@@ -107,6 +117,11 @@ export default function LoanReportPage() {
     },
   ]
 
+  const printProps = buildReportPrintProps('loans', printData, {
+    loanTypeId,
+    status,
+  })
+
   return (
     <ReportPageShell
       title="Loan Reports"
@@ -114,6 +129,9 @@ export default function LoanReportPage() {
       canExport={canExport}
       exportingFormat={exportingFormat}
       onExport={handleExport}
+      onPrint={handlePrint}
+      isPreparingPrint={isPreparingPrint}
+      printContent={<ReportPrintDocument {...printProps} />}
       errorMessage={errorMessage}
       exportError={exportError}
       filterBar={

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import ReportPrintDocument from '../../components/reports/ReportPrintDocument'
 import {
   ReportDateFilterControls,
   ReportEqualTable,
@@ -7,8 +8,9 @@ import {
 } from '../../components/reports/ReportShell'
 import { APP_UI } from '../../components/ui/layoutTokens'
 import { useAuth } from '../../hooks/useAuth'
-import { useReportData } from '../../hooks/useReportData'
+import { useReportData, useReportPrint } from '../../hooks/useReportData'
 import { formatLoanDate, INR_FORMATTER } from '../../utils/loanFormat'
+import { buildReportPrintProps } from '../../utils/reportPrintConfig'
 
 export default function PendingOverdueReportPage() {
   const { user } = useAuth()
@@ -21,6 +23,16 @@ export default function PendingOverdueReportPage() {
   const [collectorId, setCollectorId] = useState('all')
   const [page, setPage] = useState(1)
 
+  const reportParams = {
+    preset,
+    dateFrom: preset === 'custom' ? dateFrom : '',
+    dateTo: preset === 'custom' ? dateTo : '',
+    statusType,
+    collectorId,
+    page,
+    limit: 20,
+  }
+
   const {
     data,
     isLoading,
@@ -29,14 +41,12 @@ export default function PendingOverdueReportPage() {
     exportError,
     retry,
     handleExport,
-  } = useReportData('pending-overdue', {
-    preset,
-    dateFrom: preset === 'custom' ? dateFrom : '',
-    dateTo: preset === 'custom' ? dateTo : '',
-    statusType,
-    collectorId,
-    page,
-    limit: 20,
+  } = useReportData('pending-overdue', reportParams)
+
+  const { printData, isPreparingPrint, handlePrint } = useReportPrint({
+    reportKey: 'pending-overdue',
+    params: reportParams,
+    data,
   })
 
   const summary = data?.summary || {}
@@ -106,6 +116,11 @@ export default function PendingOverdueReportPage() {
     { key: 'assignedCollectorName', label: 'Assigned Collector' },
   ]
 
+  const printProps = buildReportPrintProps('pending-overdue', printData, {
+    statusType,
+    collectorId,
+  })
+
   return (
     <ReportPageShell
       title="Pending & Overdue Reports"
@@ -113,6 +128,9 @@ export default function PendingOverdueReportPage() {
       canExport={canExport}
       exportingFormat={exportingFormat}
       onExport={handleExport}
+      onPrint={handlePrint}
+      isPreparingPrint={isPreparingPrint}
+      printContent={<ReportPrintDocument {...printProps} />}
       errorMessage={errorMessage}
       exportError={exportError}
       filterBar={

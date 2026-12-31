@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import ReportPrintDocument from '../../components/reports/ReportPrintDocument'
 import {
   ReportDateFilterControls,
   ReportEqualTable,
@@ -7,8 +8,9 @@ import {
 } from '../../components/reports/ReportShell'
 import { APP_UI } from '../../components/ui/layoutTokens'
 import { useAuth } from '../../hooks/useAuth'
-import { useReportData } from '../../hooks/useReportData'
+import { useReportData, useReportPrint } from '../../hooks/useReportData'
 import { formatLoanDate, INR_FORMATTER } from '../../utils/loanFormat'
+import { buildReportPrintProps } from '../../utils/reportPrintConfig'
 
 const COLLECTION_VIEWS = [
   { key: 'daily', label: 'Daily Collection', defaultPreset: 'today' },
@@ -28,15 +30,7 @@ export default function CollectionReportPage() {
   const [paymentMethodId, setPaymentMethodId] = useState('all')
   const [page, setPage] = useState(1)
 
-  const {
-    data,
-    isLoading,
-    errorMessage,
-    exportingFormat,
-    exportError,
-    retry,
-    handleExport,
-  } = useReportData('collections', {
+  const reportParams = {
     viewType,
     preset,
     dateFrom: preset === 'custom' ? dateFrom : '',
@@ -45,6 +39,22 @@ export default function CollectionReportPage() {
     paymentMethodId,
     page,
     limit: 20,
+  }
+
+  const {
+    data,
+    isLoading,
+    errorMessage,
+    exportingFormat,
+    exportError,
+    retry,
+    handleExport,
+  } = useReportData('collections', reportParams)
+
+  const { printData, isPreparingPrint, handlePrint } = useReportPrint({
+    reportKey: 'collections',
+    params: reportParams,
+    data,
   })
 
   const summary = data?.summary || {}
@@ -107,6 +117,12 @@ export default function CollectionReportPage() {
     COLLECTION_VIEWS.find((v) => v.key === viewType)?.label ||
     'Daily Collection'
 
+  const printProps = buildReportPrintProps('collections', printData, {
+    viewType,
+    collectorId,
+    paymentMethodId,
+  })
+
   return (
     <ReportPageShell
       title={`Collection Reports — ${activeViewLabel}`}
@@ -114,6 +130,9 @@ export default function CollectionReportPage() {
       canExport={canExport}
       exportingFormat={exportingFormat}
       onExport={handleExport}
+      onPrint={handlePrint}
+      isPreparingPrint={isPreparingPrint}
+      printContent={<ReportPrintDocument {...printProps} />}
       errorMessage={errorMessage}
       exportError={exportError}
       topTabs={

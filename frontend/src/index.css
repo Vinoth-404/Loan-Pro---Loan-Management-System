@@ -314,15 +314,58 @@
   }
 }
 
+@page loan-portfolio-landscape {
+  size: A4 landscape;
+  margin: 10mm 10mm 14mm 10mm;
+
+  @bottom-left {
+    content: "Confidential — For Authorized Financial & Internal Management Use Only";
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+    font-size: 7.5pt;
+    color: #64748b;
+  }
+
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+    font-size: 7.5pt;
+    font-weight: 600;
+    color: #17253b;
+  }
+}
+
 @media print {
-  body * {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    color-scheme: light !important;
+  }
+
+  .lp-app-canvas,
+  .lp-app-canvas > div,
+  .lp-app-canvas main {
+    display: block !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  body:has(#printable-payment-receipt) * {
     visibility: hidden;
   }
 
-  #printable-payment-receipt,
-  #printable-payment-receipt *,
-  #printable-report-area,
-  #printable-report-area * {
+  body:has(#printable-payment-receipt) #printable-payment-receipt,
+  body:has(#printable-payment-receipt) #printable-payment-receipt * {
     visibility: visible;
   }
 
@@ -336,13 +379,67 @@
   }
 
   #printable-report-area {
-    position: absolute;
-    left: 0;
-    top: 0;
+    position: static;
     width: 100%;
     margin: 0;
-    padding: 16px;
+    padding: 0;
     background: #ffffff !important;
-    color: #111111 !important;
+    color: #111827 !important;
+    overflow: visible !important;
+  }
+
+  .loan-portfolio-print-sheet {
+    page: loan-portfolio-landscape;
+    width: 100%;
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+
+  :where(.dark, [data-theme="dark"]) .loan-portfolio-print-sheet .bg-white,
+  :where(.dark, [data-theme="dark"]) #printable-payment-receipt .bg-white {
+    background-color: #ffffff !important;
+  }
+
+  :where(.dark, [data-theme="dark"]) .loan-portfolio-print-sheet .bg-\[\#FAFAFA\] {
+    background-color: #fafafa !important;
+  }
+
+  :where(.dark, [data-theme="dark"]) .loan-portfolio-print-sheet .text-\[\#4B5563\] {
+    color: #4b5563 !important;
+  }
+
+  :where(.dark, [data-theme="dark"]) .loan-portfolio-print-sheet .text-\[\#111827\],
+  :where(.dark, [data-theme="dark"]) .loan-portfolio-print-sheet .text-\[\#111111\] {
+    color: #111827 !important;
+  }
+
+  .print-masthead-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .print-masthead-table > thead {
+    display: table-header-group;
+  }
+
+  .print-register-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+
+  .print-register-table thead {
+    display: table-header-group;
+  }
+
+  .print-register-table tr,
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-section-heading {
+    break-after: avoid;
+    page-break-after: avoid;
   }
 }

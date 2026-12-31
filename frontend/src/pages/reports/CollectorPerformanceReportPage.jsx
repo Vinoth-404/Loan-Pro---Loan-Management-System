@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import ReportPrintDocument from '../../components/reports/ReportPrintDocument'
 import {
   ReportDateFilterControls,
   ReportEqualTable,
@@ -7,8 +8,9 @@ import {
 } from '../../components/reports/ReportShell'
 import { APP_UI } from '../../components/ui/layoutTokens'
 import { useAuth } from '../../hooks/useAuth'
-import { useReportData } from '../../hooks/useReportData'
+import { useReportData, useReportPrint } from '../../hooks/useReportData'
 import { formatLoanDate, INR_FORMATTER } from '../../utils/loanFormat'
+import { buildReportPrintProps } from '../../utils/reportPrintConfig'
 
 export default function CollectorPerformanceReportPage() {
   const { user } = useAuth()
@@ -20,6 +22,15 @@ export default function CollectorPerformanceReportPage() {
   const [collectorId, setCollectorId] = useState('all')
   const [page, setPage] = useState(1)
 
+  const reportParams = {
+    preset,
+    dateFrom: preset === 'custom' ? dateFrom : '',
+    dateTo: preset === 'custom' ? dateTo : '',
+    collectorId,
+    page,
+    limit: 20,
+  }
+
   const {
     data,
     isLoading,
@@ -28,13 +39,12 @@ export default function CollectorPerformanceReportPage() {
     exportError,
     retry,
     handleExport,
-  } = useReportData('collector-performance', {
-    preset,
-    dateFrom: preset === 'custom' ? dateFrom : '',
-    dateTo: preset === 'custom' ? dateTo : '',
-    collectorId,
-    page,
-    limit: 20,
+  } = useReportData('collector-performance', reportParams)
+
+  const { printData, isPreparingPrint, handlePrint } = useReportPrint({
+    reportKey: 'collector-performance',
+    params: reportParams,
+    data,
   })
 
   const summary = data?.summary || {}
@@ -143,6 +153,10 @@ export default function CollectorPerformanceReportPage() {
     { key: 'paymentMethod', label: 'Payment Method' },
   ]
 
+  const printProps = buildReportPrintProps('collector-performance', printData, {
+    collectorId,
+  })
+
   return (
     <ReportPageShell
       title="Collector Performance Reports"
@@ -150,6 +164,9 @@ export default function CollectorPerformanceReportPage() {
       canExport={canExport}
       exportingFormat={exportingFormat}
       onExport={handleExport}
+      onPrint={handlePrint}
+      isPreparingPrint={isPreparingPrint}
+      printContent={<ReportPrintDocument {...printProps} />}
       errorMessage={errorMessage}
       exportError={exportError}
       filterBar={

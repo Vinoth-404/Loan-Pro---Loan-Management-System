@@ -35,6 +35,9 @@ export function ReportPageShell({
   canExport = false,
   exportingFormat = '',
   onExport,
+  onPrint = null,
+  isPreparingPrint = false,
+  printContent = null,
   errorMessage = '',
   exportError = '',
   filterBar = null,
@@ -50,7 +53,7 @@ export function ReportPageShell({
 
   return (
     <AdminLayout title={title}>
-      <div className={APP_UI.pageContainer}>
+      <div className={`${APP_UI.pageContainer} print:block print:max-w-none print:gap-0`}>
         {/* Navigation & Export Toolbar */}
         <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 print:hidden">
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
@@ -69,7 +72,7 @@ export function ReportPageShell({
               <>
                 <button
                   type="button"
-                  disabled={Boolean(exportingFormat)}
+                  disabled={Boolean(exportingFormat) || isPreparingPrint}
                   onClick={() => onExport?.('excel')}
                   className={APP_UI.btnSecondary}
                 >
@@ -89,7 +92,7 @@ export function ReportPageShell({
 
                 <button
                   type="button"
-                  disabled={Boolean(exportingFormat)}
+                  disabled={Boolean(exportingFormat) || isPreparingPrint}
                   onClick={() => onExport?.('pdf')}
                   className={APP_UI.btnSecondary}
                 >
@@ -108,11 +111,19 @@ export function ReportPageShell({
 
             <button
               type="button"
-              onClick={() => window.print()}
+              disabled={isPreparingPrint}
+              onClick={() => (onPrint ? onPrint() : window.print())}
               className={APP_UI.btnPrimary}
             >
-              <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Print Report</span>
+              {isPreparingPrint ? (
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{isPreparingPrint ? 'Preparing Print...' : 'Print Report'}</span>
             </button>
           </div>
         </div>
@@ -120,33 +131,46 @@ export function ReportPageShell({
         {topTabs ? <div className="print:hidden">{topTabs}</div> : null}
 
         {exportError ? (
-          <StatusBanner
-            tone="error"
-            title="Export failed"
-            message={exportError}
-          />
+          <div className="print:hidden">
+            <StatusBanner
+              tone="error"
+              title="Export failed"
+              message={exportError}
+            />
+          </div>
         ) : null}
 
         {errorMessage ? (
-          <StatusBanner
-            tone="error"
-            title="Report loading error"
-            message={errorMessage}
-          />
+          <div className="print:hidden">
+            <StatusBanner
+              tone="error"
+              title="Report loading error"
+              message={errorMessage}
+            />
+          </div>
         ) : null}
 
         {filterBar ? (
           <div className={`${APP_UI.filterBar} print:hidden`}>{filterBar}</div>
         ) : null}
 
-        <div id="printable-report-area" className="flex flex-col gap-5">
-          <div className="hidden border-b border-[#E5E7EB] pb-3 print:block">
-            <h1 className="text-lg font-semibold text-[#111111]">{title}</h1>
-            <p className="mt-0.5 text-xs text-[#6B7280]">
-              Period: {periodLabel}
-            </p>
-          </div>
-          {children}
+        <div id="printable-report-area" className="flex flex-col gap-5 print:block print:gap-0">
+          {printContent ? (
+            <>
+              <div className="flex flex-col gap-5 print:hidden">{children}</div>
+              <div className="hidden print:block">{printContent}</div>
+            </>
+          ) : (
+            <>
+              <div className="hidden border-b border-[#E5E7EB] pb-3 print:block">
+                <h1 className="text-lg font-semibold text-[#111111]">{title}</h1>
+                <p className="mt-0.5 text-xs text-[#6B7280]">
+                  Period: {periodLabel}
+                </p>
+              </div>
+              {children}
+            </>
+          )}
         </div>
       </div>
     </AdminLayout>

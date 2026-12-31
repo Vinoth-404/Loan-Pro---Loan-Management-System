@@ -1,17 +1,25 @@
 import { useState } from 'react'
+import ReportPrintDocument from '../../components/reports/ReportPrintDocument'
 import {
   ReportDateFilterControls,
   ReportEqualTable,
   ReportMetricGrid,
   ReportPageShell,
 } from '../../components/reports/ReportShell'
-import { useReportData } from '../../hooks/useReportData'
+import { useReportData, useReportPrint } from '../../hooks/useReportData'
 import { INR_FORMATTER } from '../../utils/loanFormat'
+import { buildReportPrintProps } from '../../utils/reportPrintConfig'
 
 export default function ProfitLossReportPage() {
   const [preset, setPreset] = useState('all')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
+
+  const reportParams = {
+    preset,
+    dateFrom: preset === 'custom' ? dateFrom : '',
+    dateTo: preset === 'custom' ? dateTo : '',
+  }
 
   const {
     data,
@@ -21,10 +29,12 @@ export default function ProfitLossReportPage() {
     exportError,
     retry,
     handleExport,
-  } = useReportData('profit-loss', {
-    preset,
-    dateFrom: preset === 'custom' ? dateFrom : '',
-    dateTo: preset === 'custom' ? dateTo : '',
+  } = useReportData('profit-loss', reportParams)
+
+  const { printData, isPreparingPrint, handlePrint } = useReportPrint({
+    reportKey: 'profit-loss',
+    params: reportParams,
+    data,
   })
 
   const summary = data?.summary || {}
@@ -97,6 +107,8 @@ export default function ProfitLossReportPage() {
     },
   ]
 
+  const printProps = buildReportPrintProps('profit-loss', printData)
+
   return (
     <ReportPageShell
       title="Profit & Loss Reports"
@@ -104,6 +116,9 @@ export default function ProfitLossReportPage() {
       canExport={canExport}
       exportingFormat={exportingFormat}
       onExport={handleExport}
+      onPrint={handlePrint}
+      isPreparingPrint={isPreparingPrint}
+      printContent={<ReportPrintDocument {...printProps} />}
       errorMessage={errorMessage}
       exportError={exportError}
       filterBar={

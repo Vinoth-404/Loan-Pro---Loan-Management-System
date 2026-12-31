@@ -123,6 +123,37 @@ export function formatLoanDate(value) {
   }
 }
 
+export function formatReportInr(value) {
+  return `₹${Number(value || 0).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`
+}
+
+export function formatReportDateDDMMYYYY(value) {
+  const date = parseDateSafe(value)
+  if (!date) return '—'
+  const dd = String(date.getDate()).padStart(2, '0')
+  const mm = String(date.getMonth() + 1).padStart(2, '0')
+  const yyyy = String(date.getFullYear())
+  return `${dd}-${mm}-${yyyy}`
+}
+
+export function formatReportDateTimeDDMMYYYY(value) {
+  if (!value) return '—'
+  if (/^\d{2}-\d{2}-\d{4},\s*\d{2}:\d{2}$/.test(String(value).trim())) {
+    return String(value).trim()
+  }
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return String(value)
+  const dd = String(date.getDate()).padStart(2, '0')
+  const mm = String(date.getMonth() + 1).padStart(2, '0')
+  const yyyy = String(date.getFullYear())
+  const hh = String(date.getHours()).padStart(2, '0')
+  const min = String(date.getMinutes()).padStart(2, '0')
+  return `${dd}-${mm}-${yyyy}, ${hh}:${min}`
+}
+
 export function formatLoanDateTime(value) {
   if (!value) return '—'
   const date = new Date(value)
