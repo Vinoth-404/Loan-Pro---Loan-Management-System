@@ -110,9 +110,12 @@ function isAuthLifecycleUrl(url = '') {
   )
 }
 
+export const DEFAULT_API_TIMEOUT_MS = 15000
+export const AUTH_LOGIN_TIMEOUT_MS = 20000
+
 const api = axios.create({
   baseURL: import.meta.env?.VITE_API_BASE_URL || 'http://localhost:5000/api',
-  timeout: 15000,
+  timeout: DEFAULT_API_TIMEOUT_MS,
   withCredentials: true,
   headers: {
     'Content-Type': 'application/json',

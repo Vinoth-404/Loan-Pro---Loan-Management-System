@@ -9,6 +9,7 @@ export function useAuthForm(initialValues, validators) {
   const [errors, setErrors] = useState({})
   const [touched, setTouched] = useState({})
   const fieldRefs = useRef({})
+  const valuesRef = useRef(initialValues)
 
   const registerRef = (field) => (el) => {
     fieldRefs.current[field] = el
@@ -21,13 +22,14 @@ export function useAuthForm(initialValues, validators) {
 
   const handleChange = (field) => (eventOrValue) => {
     const nextValue =
-      typeof eventOrValue === 'string'
+      typeof eventOrValue === 'string' || typeof eventOrValue === 'boolean'
         ? eventOrValue
-        : eventOrValue.target.type === 'checkbox'
-          ? eventOrValue.target.checked
-          : eventOrValue.target.value
+        : eventOrValue?.target?.type === 'checkbox'
+          ? Boolean(eventOrValue.target.checked)
+          : eventOrValue?.target?.value ?? ''
 
-    const nextValues = { ...values, [field]: nextValue }
+    const nextValues = { ...valuesRef.current, [field]: nextValue }
+    valuesRef.current = nextValues
     setValues(nextValues)
 
     setErrors((prev) => {
@@ -43,13 +45,13 @@ export function useAuthForm(initialValues, validators) {
 
   const handleBlur = (field) => () => {
     setTouched((prev) => ({ ...prev, [field]: true }))
-    const error = runValidator(field, values)
+    const error = runValidator(field, valuesRef.current)
     setErrors((prev) => ({ ...prev, [field]: error }))
   }
 
   const validateSingle = (field) => {
     setTouched((prev) => ({ ...prev, [field]: true }))
-    const error = runValidator(field, values)
+    const error = runValidator(field, valuesRef.current)
     setErrors((prev) => ({ ...prev, [field]: error }))
     if (error && fieldRefs.current[field]) {
       fieldRefs.current[field].focus()
@@ -58,13 +60,14 @@ export function useAuthForm(initialValues, validators) {
   }
 
   const validateAll = (fieldsOrder) => {
+    const currentValues = valuesRef.current
     const nextErrors = {}
     const nextTouched = {}
     let firstInvalidField = null
 
     for (const field of fieldsOrder) {
       nextTouched[field] = true
-      const error = runValidator(field, values)
+      const error = runValidator(field, currentValues)
       if (error) {
         nextErrors[field] = error
         if (!firstInvalidField) {

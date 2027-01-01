@@ -294,8 +294,36 @@ async function getRolePermissions(roleName, conn = pool, companyId = null) {
 }
 
 async function getGrantedPermissionKeys(roleName, conn = pool, companyId = null) {
-  const rows = await getRolePermissions(roleName, conn, companyId);
-  return rows.filter((row) => row.isGranted).map((row) => row.permissionKey);
+  if (roleName === 'Admin') {
+    return PERMISSION_DEFINITIONS.map((p) => p.permissionKey);
+  }
+  if (roleName === 'Customer') {
+    return Array.from(CUSTOMER_OWN_DATA_PERMISSIONS);
+  }
+
+  const cid = normalizeCompanyId(companyId);
+  const [rows] = cid
+    ? await conn.query(
+        `SELECT p.permission_key
+         FROM permissions p
+         LEFT JOIN company_role_permissions crp
+           ON crp.permission_id = p.id AND crp.role_name = ? AND crp.company_id = ?
+         LEFT JOIN role_permissions rp
+           ON rp.permission_id = p.id AND rp.role_name = ?
+         WHERE COALESCE(crp.is_granted, rp.is_granted, 0) = 1
+         ORDER BY p.display_order ASC`,
+        [roleName, cid, roleName]
+      )
+    : await conn.query(
+        `SELECT p.permission_key
+         FROM permissions p
+         INNER JOIN role_permissions rp
+           ON rp.permission_id = p.id AND rp.role_name = ? AND rp.is_granted = 1
+         ORDER BY p.display_order ASC`,
+        [roleName]
+      );
+
+  return rows.map((row) => row.permission_key);
 }
 
 async function hasRolePermission(roleName, permissionKey, conn = pool, companyId = null) {

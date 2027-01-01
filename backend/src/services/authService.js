@@ -52,14 +52,11 @@ async function buildUserResponse(user, conn = pool) {
       effectiveCompanyId = Number(companies[0].id);
     }
   }
-  const perms = await rolePermissionModel.getRolePermissions(
+  const rawPermissions = await rolePermissionModel.getGrantedPermissionKeys(
     user.role,
     conn,
     effectiveCompanyId
   );
-  const rawPermissions = perms
-    .filter((p) => p.isGranted)
-    .map((p) => p.permissionKey);
   const permissions =
     user.role === 'Manager'
       ? rawPermissions.filter((key) => !key.startsWith('master_data.'))
@@ -273,35 +270,41 @@ async function issueSessionTokens(user, { rememberMe, userAgent, ipAddress }, co
 }
 
 async function assertCompanyActiveForUser(user, conn = pool) {
-  let company = null;
+  let companyStatus = user.company_status;
   if (user.company_id) {
-    company = await companyModel.findCompanyById(Number(user.company_id), conn);
+    if (companyStatus === undefined) {
+      const company = await companyModel.findCompanyById(
+        Number(user.company_id),
+        conn
+      );
+      companyStatus = company?.status || null;
+    }
   } else {
     const companies = await companyModel.listCompanies(conn);
     if (companies.length === 1) {
-      company = companies[0];
+      companyStatus = companies[0]?.status || null;
     }
   }
-  if (!company) return;
-  if (company.status === 'Suspended') {
+  if (!companyStatus) return;
+  if (companyStatus === 'Suspended') {
     throw new AppError(
       'Your company account is currently suspended. Please contact platform support.',
       403
     );
   }
-  if (company.status === 'Archived') {
+  if (companyStatus === 'Archived') {
     throw new AppError(
       'Your company account has been archived and is no longer active.',
       403
     );
   }
-  if (company.status === 'Closed') {
+  if (companyStatus === 'Closed') {
     throw new AppError(
       'Your company account has been closed. Access to this workspace is disabled.',
       403
     );
   }
-  if (company.status === 'Permanently Deleted') {
+  if (companyStatus === 'Permanently Deleted') {
     throw new AppError(
       'Your company account has been permanently deleted.',
       403
@@ -351,41 +354,61 @@ async function loginUser({
 
   await assertCompanyActiveForUser(user);
 
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
+  if (user.role === 'Customer') {
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
 
-    if (user.role === 'Customer') {
-      await userModel.clearCustomerForcePasswordChange(user.id, conn);
+      if (user.force_password_change) {
+        await userModel.clearCustomerForcePasswordChange(user.id, conn);
+      }
       await customerModel.deletePendingCredentialByUserId(user.id, conn);
+      await userModel.updateLastLogin(user.id, conn);
+
+      const updatedUser = { ...user, force_password_change: 0 };
+      const tokens = await issueSessionTokens(
+        updatedUser,
+        {
+          rememberMe: Boolean(rememberMe),
+          userAgent,
+          ipAddress,
+        },
+        conn
+      );
+      const safeUser = await buildUserResponse(updatedUser, conn);
+
+      await conn.commit();
+
+      return {
+        ...tokens,
+        user: safeUser,
+      };
+    } catch (error) {
+      await conn.rollback().catch(() => {});
+      throw error;
+    } finally {
+      conn.release();
     }
+  }
 
-    await userModel.updateLastLogin(user.id, conn);
-
-    const updatedUser = (await userModel.findUserById(user.id, conn)) || user;
-    const tokens = await issueSessionTokens(
-      updatedUser,
+  const [, tokens, safeUser] = await Promise.all([
+    userModel.updateLastLogin(user.id, pool),
+    issueSessionTokens(
+      user,
       {
         rememberMe: Boolean(rememberMe),
         userAgent,
         ipAddress,
       },
-      conn
-    );
-    const safeUser = await buildUserResponse(updatedUser, conn);
+      pool
+    ),
+    buildUserResponse(user, pool),
+  ]);
 
-    await conn.commit();
-
-    return {
-      ...tokens,
-      user: safeUser,
-    };
-  } catch (error) {
-    await conn.rollback().catch(() => {});
-    throw error;
-  } finally {
-    conn.release();
-  }
+  return {
+    ...tokens,
+    user: safeUser,
+  };
 }
 
 async function refreshSession({ rawRefreshToken, userAgent, ipAddress }) {

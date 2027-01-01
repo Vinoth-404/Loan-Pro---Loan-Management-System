@@ -1,7 +1,7 @@
 import api from './api'
 
 export async function getSetupStatus(signal) {
-  const { data } = await api.get('/setup/status', { signal })
+  const { data } = await api.get('/setup/status', { signal, timeout: 10000 })
   return data
 }
 

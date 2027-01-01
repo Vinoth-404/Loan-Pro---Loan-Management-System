@@ -589,3 +589,85 @@ test('5. Token version increment invalidates refresh sessions, and Closed / Perm
     [companyAId]
   );
 });
+
+test('6. Concurrent logins across all 5 roles preserve refresh persistence, invalid rejection, and tenant isolation', async () => {
+  const loginPost = async (
+    endpoint,
+    identifier,
+    password = 'StrongPassword@123',
+    cookieName = REFRESH_COOKIE_NAME
+  ) => {
+    const res = await fetch(`${baseUrl}${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier, password }),
+    });
+    return {
+      status: res.status,
+      body: await res.json(),
+      cookie: extractCookieValue(res.headers.getSetCookie(), cookieName),
+    };
+  };
+
+  const [adminU, adminMob, mgr, col, cust, sa] = await Promise.all([
+    loginPost('/auth/login', 'sess_admin_a'),
+    loginPost('/auth/login', '9876540011'),
+    loginPost('/auth/login', 'sess_mgr_a'),
+    loginPost('/auth/login', 'sess_col_a'),
+    loginPost('/auth/login', '9876540015'),
+    loginPost(
+      '/super-admin/auth/login',
+      'sess_sa',
+      'StrongPassword@123',
+      SA_REFRESH_COOKIE_NAME
+    ),
+  ]);
+
+  assert.equal(adminU.status, 200);
+  assert.equal(adminMob.status, 200);
+  assert.equal(mgr.status, 200);
+  assert.equal(col.status, 200);
+  assert.equal(cust.status, 200);
+  assert.equal(sa.status, 200);
+
+  assert.equal(adminU.body.user.role, 'Admin');
+  assert.equal(mgr.body.user.role, 'Manager');
+  assert.equal(col.body.user.role, 'Collector');
+  assert.equal(cust.body.user.role, 'Customer');
+  assert.equal(cust.body.user.forcePasswordChange, false);
+  assert.equal(sa.body.user.role, 'Super Admin');
+
+  // Verify refresh persistence independently across concurrent sessions
+  const [r1, r2, r3, r4] = await Promise.all([
+    fetch(`${baseUrl}/auth/refresh`, { method: 'POST', headers: { Cookie: `${REFRESH_COOKIE_NAME}=${adminU.cookie}` } }),
+    fetch(`${baseUrl}/auth/refresh`, { method: 'POST', headers: { Cookie: `${REFRESH_COOKIE_NAME}=${adminMob.cookie}` } }),
+    fetch(`${baseUrl}/auth/refresh`, { method: 'POST', headers: { Cookie: `${REFRESH_COOKIE_NAME}=${cust.cookie}` } }),
+    fetch(`${baseUrl}/super-admin/auth/refresh`, { method: 'POST', headers: { Cookie: `${SA_REFRESH_COOKIE_NAME}=${sa.cookie}` } }),
+  ]);
+  assert.equal(r1.status, 200);
+  assert.equal(r2.status, 200);
+  assert.equal(r3.status, 200);
+  assert.equal(r4.status, 200);
+
+  // Invalid credentials rejected cleanly
+  const badLogin = await loginPost('/auth/login', 'sess_admin_a', 'WrongPassword@999');
+  assert.equal(badLogin.status, 401);
+
+  // Cross-company tenant isolation preserved (ensure Company B is Active first since Test 3 suspended it)
+  await dbConn.query(
+    `UPDATE companies SET status = 'Active', suspended_at = NULL WHERE id = ?`,
+    [companyBId]
+  );
+  const adminB = await loginPost('/auth/login', 'sess_admin_b');
+  assert.equal(adminB.status, 200);
+  assert.notEqual(adminB.body.user.companyId, adminU.body.user.companyId);
+  const custsB = await (
+    await fetch(`${baseUrl}/customers`, {
+      headers: { Authorization: `Bearer ${adminB.body.accessToken}` },
+    })
+  ).json();
+  assert.equal(
+    custsB.items.some((c) => c.customerCode === 'CUST-SA01'),
+    false
+  );
+});

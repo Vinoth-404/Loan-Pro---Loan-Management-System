@@ -7,6 +7,7 @@ import superAdminApi, {
   performSuperAdminTokenRefresh,
   setSuperAdminAccessToken,
   setSuperAdminSessionScope,
+  SUPER_ADMIN_LOGIN_TIMEOUT_MS,
 } from './superAdminApi.js'
 import {
   buildCacheKey,
@@ -39,11 +40,15 @@ export async function loginSuperAdmin({
   clearCacheNamespace('platform')
   markSuperAdminSessionHint(false)
 
-  const { data } = await superAdminApi.post('/super-admin/auth/login', {
-    identifier: identifier ?? username,
-    password,
-    rememberMe,
-  })
+  const { data } = await superAdminApi.post(
+    '/super-admin/auth/login',
+    {
+      identifier: identifier ?? username,
+      password,
+      rememberMe,
+    },
+    { timeout: SUPER_ADMIN_LOGIN_TIMEOUT_MS },
+  )
   setSuperAdminSessionScope(data.user)
   setSuperAdminAccessToken(data.accessToken)
   markSuperAdminSessionHint(true)

@@ -11,22 +11,35 @@ async function findAdminExists({ forUpdate = false } = {}, conn = pool) {
 async function findUserByIdentifier(identifier, normalizedMobile, conn = pool) {
   if (normalizedMobile) {
     const [rows] = await conn.query(
-      `SELECT id, company_id, staff_code, full_name, username, mobile_number, email,
-              password_hash, role, status, force_password_change, last_password_reset_at, token_version
-       FROM users
-       WHERE username = ? OR mobile_number = ?
-       ORDER BY CASE WHEN username = ? THEN 0 ELSE 1 END, id ASC
+      `(SELECT u.id, u.company_id, u.staff_code, u.full_name, u.username, u.mobile_number, u.email,
+               u.password_hash, u.role, u.status, u.force_password_change, u.last_password_reset_at, u.token_version,
+               c.status AS company_status, 0 AS match_priority
+        FROM users u
+        LEFT JOIN companies c ON c.id = u.company_id
+        WHERE u.username = ?
+        LIMIT 1)
+       UNION ALL
+       (SELECT u.id, u.company_id, u.staff_code, u.full_name, u.username, u.mobile_number, u.email,
+               u.password_hash, u.role, u.status, u.force_password_change, u.last_password_reset_at, u.token_version,
+               c.status AS company_status, 1 AS match_priority
+        FROM users u
+        LEFT JOIN companies c ON c.id = u.company_id
+        WHERE u.mobile_number = ?
+        LIMIT 1)
+       ORDER BY match_priority ASC, id ASC
        LIMIT 1`,
-      [identifier, normalizedMobile, identifier]
+      [identifier, normalizedMobile]
     );
     return rows[0] || null;
   }
 
   const [rows] = await conn.query(
-    `SELECT id, company_id, staff_code, full_name, username, mobile_number, email,
-            password_hash, role, status, force_password_change, last_password_reset_at, token_version
-     FROM users
-     WHERE username = ?
+    `SELECT u.id, u.company_id, u.staff_code, u.full_name, u.username, u.mobile_number, u.email,
+            u.password_hash, u.role, u.status, u.force_password_change, u.last_password_reset_at, u.token_version,
+            c.status AS company_status
+     FROM users u
+     LEFT JOIN companies c ON c.id = u.company_id
+     WHERE u.username = ?
      LIMIT 1`,
     [identifier]
   );

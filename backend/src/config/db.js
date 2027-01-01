@@ -39,7 +39,7 @@ const pool = mysql.createPool({
   waitForConnections: true,
   connectionLimit: env.db.connectionLimit,
   maxIdle: env.db.connectionLimit,
-  idleTimeout: 60000,
+  idleTimeout: 300000,
   queueLimit: 0,
   enableKeepAlive: true,
   keepAliveInitialDelay: 0,

@@ -104,12 +104,14 @@ async function loginSuperAdmin({
     throw new AppError('Super Admin account is inactive.', 403);
   }
 
-  await superAdminModel.updateSuperAdminLastLogin(sa.id);
-  const tokens = await issueSuperAdminTokens(sa, {
-    rememberMe: Boolean(rememberMe),
-    userAgent,
-    ipAddress,
-  });
+  const [, tokens] = await Promise.all([
+    superAdminModel.updateSuperAdminLastLogin(sa.id),
+    issueSuperAdminTokens(sa, {
+      rememberMe: Boolean(rememberMe),
+      userAgent,
+      ipAddress,
+    }),
+  ]);
 
   return {
     ...tokens,

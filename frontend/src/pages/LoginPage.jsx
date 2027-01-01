@@ -15,6 +15,7 @@ import {
   validateRequired,
 } from '../utils/authValidation'
 import { getPortalHomePath } from '../utils/portalPaths'
+import { prefetchRouteByPath } from '../utils/routeLoaders'
 
 const LOGIN_VALIDATORS = {
   username: (value) => validateAccountIdentifier(value),
@@ -89,8 +90,10 @@ export default function LoginPage() {
         password: values.password,
         rememberMe: values.savePassword,
       })
+      const targetPath = getPortalHomePath(data.user)
+      prefetchRouteByPath(targetPath)
       setAuthenticatedUser(data.user)
-      navigate(getPortalHomePath(data.user), { replace: true })
+      navigate(targetPath, { replace: true })
     } catch (error) {
       setApiError(
         extractApiError(

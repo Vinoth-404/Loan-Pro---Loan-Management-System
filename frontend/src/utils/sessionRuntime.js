@@ -160,7 +160,11 @@ export function classifyApiError(
     return 'No internet connection. Please check your network and try again.'
   }
 
-  if (error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT') {
+  if (
+    error?.code === 'ECONNABORTED' ||
+    error?.code === 'ETIMEDOUT' ||
+    /timeout/i.test(String(error?.message || ''))
+  ) {
     return 'Request timed out while waiting for the server. Please try again.'
   }
 

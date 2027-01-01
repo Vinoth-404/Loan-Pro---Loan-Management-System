@@ -1,5 +1,6 @@
 import api, {
   advanceTenantSession,
+  AUTH_LOGIN_TIMEOUT_MS,
   broadcastTenantAuthEvent,
   clearAccessToken,
   hasSessionHint,
@@ -18,11 +19,15 @@ export async function login({ identifier, password, rememberMe = false }) {
   clearCacheNamespace('tenant')
   markSessionHint(false)
 
-  const { data } = await api.post('/auth/login', {
-    identifier,
-    password,
-    rememberMe,
-  })
+  const { data } = await api.post(
+    '/auth/login',
+    {
+      identifier,
+      password,
+      rememberMe,
+    },
+    { timeout: AUTH_LOGIN_TIMEOUT_MS },
+  )
   setTenantSessionScope(data.user)
   setAccessToken(data.accessToken)
   markSessionHint(true)

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Loader2, Shield } from 'lucide-react'
 import AuthLayout from '../../components/auth/AuthLayout'
@@ -7,13 +7,16 @@ import PasswordField from '../../components/ui/PasswordField'
 import StatusBanner from '../../components/ui/StatusBanner'
 import { useAuthForm } from '../../hooks/useAuthForm'
 import { useSuperAdminAuth } from '../../hooks/useSuperAdminAuth'
-import { extractSuperAdminApiError } from '../../services/superAdminApi'
+import superAdminApi, {
+  extractSuperAdminApiError,
+} from '../../services/superAdminApi'
 import { loginSuperAdmin } from '../../services/superAdminService'
 import {
   detectAccountIdentifierType,
   normalizeIndianMobile,
   validateRequired,
 } from '../../utils/authValidation'
+import { prefetchRouteByPath } from '../../utils/routeLoaders'
 
 function validateSuperAdminIdentifier(value) {
   const required = validateRequired(value, 'Username or mobile number')
@@ -69,6 +72,19 @@ export default function SuperAdminLoginPage() {
     SA_LOGIN_VALIDATORS
   )
 
+  useEffect(() => {
+    if (superAdmin) return undefined
+
+    const controller = new AbortController()
+    superAdminApi
+      .get('/health', { signal: controller.signal, timeout: 10000 })
+      .catch(() => {
+        // Silent background wake-up for cold instances; never blocks manual login
+      })
+
+    return () => controller.abort()
+  }, [superAdmin])
+
   if (superAdmin) {
     return <Navigate to="/super-admin/dashboard" replace />
   }
@@ -90,6 +106,7 @@ export default function SuperAdminLoginPage() {
         password: values.password,
         rememberMe: values.rememberMe,
       })
+      prefetchRouteByPath('/super-admin/dashboard')
       setAuthenticatedSuperAdmin(data.user)
       navigate('/super-admin/dashboard', { replace: true })
     } catch (error) {

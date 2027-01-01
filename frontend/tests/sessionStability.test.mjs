@@ -912,3 +912,49 @@ test('11. M3: Wrong-password 401 on /settings/security/change-password skips ref
   assert.equal(getAccessToken(), freshToken)
   unsub()
 })
+
+test('12. Login request applies bounded timeout, surfaces timeout error clearly, and wires dashboard chunk prefetch', async () => {
+  ensureMockBrowserStorage()
+  const fs = await import('node:fs/promises')
+  const { classifyApiError } = await import('../src/utils/sessionRuntime.js')
+  const { default: api, AUTH_LOGIN_TIMEOUT_MS } = await import('../src/services/api.js')
+  const { SUPER_ADMIN_LOGIN_TIMEOUT_MS } = await import('../src/services/superAdminApi.js')
+  const { login } = await import('../src/services/authService.js')
+
+  assert.equal(typeof AUTH_LOGIN_TIMEOUT_MS, 'number')
+  assert.ok(AUTH_LOGIN_TIMEOUT_MS >= 10000 && AUTH_LOGIN_TIMEOUT_MS <= 30000)
+  assert.equal(typeof SUPER_ADMIN_LOGIN_TIMEOUT_MS, 'number')
+  assert.ok(SUPER_ADMIN_LOGIN_TIMEOUT_MS >= 10000 && SUPER_ADMIN_LOGIN_TIMEOUT_MS <= 30000)
+
+  assert.match(
+    classifyApiError({ code: 'ECONNABORTED', message: 'timeout of 20000ms exceeded' }),
+    /timed out/i
+  )
+  assert.match(
+    classifyApiError({ message: 'timeout exceeded' }),
+    /timed out/i
+  )
+
+  let capturedTimeout = null
+  api.defaults.adapter = async (config) => {
+    capturedTimeout = config.timeout
+    return {
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config,
+      data: {
+        accessToken: makeFakeJwt(900),
+        user: { id: 1, companyId: 2, role: 'Admin', permissions: [] },
+      },
+    }
+  }
+  await login({ identifier: 'admin', password: 'Strong@123' })
+  assert.equal(capturedTimeout, AUTH_LOGIN_TIMEOUT_MS)
+
+  const loginPageSrc = await fs.readFile('src/pages/LoginPage.jsx', 'utf8')
+  const saLoginPageSrc = await fs.readFile('src/pages/superAdmin/SuperAdminLoginPage.jsx', 'utf8')
+  assert.ok(loginPageSrc.includes('prefetchRouteByPath'))
+  assert.ok(saLoginPageSrc.includes('prefetchRouteByPath'))
+  assert.ok(saLoginPageSrc.includes('/health'))
+})
