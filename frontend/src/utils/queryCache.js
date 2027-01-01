@@ -61,13 +61,22 @@ export function buildCacheKey(prefix, params) {
 export function invalidateCachePrefixes(namespace, prefixes = []) {
   const ns = getNs(namespace)
   const list = Array.isArray(prefixes) ? prefixes : [prefixes]
+  const matchesPrefix = (key) =>
+    list.some(
+      (p) =>
+        key === p ||
+        key.startsWith(`${p}:`) ||
+        key.startsWith(`${p}?`) ||
+        key.startsWith(`${p}/`)
+    )
+
   for (const key of Array.from(ns.entries.keys())) {
-    if (list.some((p) => key === p || key.startsWith(`${p}?`) || key.startsWith(`${p}/`))) {
+    if (matchesPrefix(key)) {
       ns.entries.delete(key)
     }
   }
   for (const key of Array.from(ns.inFlight.keys())) {
-    if (list.some((p) => key === p || key.startsWith(`${p}?`) || key.startsWith(`${p}/`))) {
+    if (matchesPrefix(key)) {
       ns.inFlight.delete(key)
     }
   }

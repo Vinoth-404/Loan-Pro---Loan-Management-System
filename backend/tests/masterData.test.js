@@ -374,3 +374,109 @@ test('all 6 categories support simplified { name, description } add/edit while p
   assert.equal(updatedDaily.code, 'DAILY');
   assert.equal(updatedDaily.intervalDays, 1);
 });
+
+test('all 6 categories update summary counts cleanly on create, reject failed creates cleanly, and isolate tenants', async () => {
+  const beforeSummary = await fetch(`${baseUrl}/master-data/categories`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  }).then((r) => r.json());
+  const beforeCounts = Object.fromEntries(
+    beforeSummary.categories.map((c) => [c.key, c.totalCount])
+  );
+
+  // Failed creations (invalid short name, duplicate code/name, invalid FK) must not mutate counts
+  const badShort = await fetch(`${baseUrl}/master-data/document-types`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ name: 'A' }),
+  });
+  assert.equal(badShort.status, 400);
+
+  const badFk = await fetch(`${baseUrl}/master-data/loan-types`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ name: 'Invalid FK Loan', defaultInterestTypeId: 999999 }),
+  });
+  assert.equal(badFk.status, 400);
+
+  const afterFailedSummary = await fetch(`${baseUrl}/master-data/categories`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  }).then((r) => r.json());
+  for (const cat of afterFailedSummary.categories) {
+    assert.equal(cat.totalCount, beforeCounts[cat.key]);
+  }
+
+  // Successful UI-shaped { name } creation across all 6 categories updates counts & list immediately
+  const categoriesToCreate = [
+    ['loan-types', 'Emergency Loan'],
+    ['interest-types', 'Simple Daily'],
+    ['repayment-frequencies', 'Quarterly'],
+    ['payment-methods', 'IMPS Transfer'],
+    ['document-types', 'Voter ID'],
+    ['expense-categories', 'Internet Bill'],
+  ];
+
+  for (const [categoryKey, recordName] of categoriesToCreate) {
+    const postRes = await fetch(`${baseUrl}/master-data/${categoryKey}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ name: recordName }),
+    });
+    assert.equal(postRes.status, 201, `POST ${categoryKey} failed`);
+    const postBody = await postRes.json();
+    assert.ok(postBody.item?.id);
+    assert.equal(postBody.item.name, recordName);
+
+    const listRes = await fetch(
+      `${baseUrl}/master-data/${categoryKey}?page=1&limit=25`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    ).then((r) => r.json());
+    assert.ok(
+      listRes.items.some((r) => r.id === postBody.item.id && r.name === recordName),
+      `${recordName} missing from ${categoryKey} list`
+    );
+  }
+
+  const afterSummary = await fetch(`${baseUrl}/master-data/categories`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  }).then((r) => r.json());
+  for (const cat of afterSummary.categories) {
+    assert.equal(cat.totalCount, beforeCounts[cat.key] + 1);
+  }
+
+  // Tenant isolation: Company 2 Admin sees only its own counts (0 for loan-types/doc-types/expense-categories)
+  const reg2 = await fetch(`${baseUrl}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      companyName: 'Second Master Guild',
+      fullName: 'Second Admin',
+      username: 'master_co2_admin',
+      mobile: '9876548899',
+      password: 'Strong@123',
+      confirmPassword: 'Strong@123',
+    }),
+  });
+  assert.equal(reg2.status, 201);
+  const co2Login = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identifier: 'master_co2_admin', password: 'Strong@123' }),
+  }).then((r) => r.json());
+
+  const co2Categories = await fetch(`${baseUrl}/master-data/categories`, {
+    headers: { Authorization: `Bearer ${co2Login.accessToken}` },
+  }).then((r) => r.json());
+  const co2ByKey = Object.fromEntries(co2Categories.categories.map((c) => [c.key, c]));
+  assert.equal(co2ByKey['loan-types'].totalCount, 0);
+  assert.equal(co2ByKey['document-types'].totalCount, 0);
+  assert.equal(co2ByKey['expense-categories'].totalCount, 0);
+});

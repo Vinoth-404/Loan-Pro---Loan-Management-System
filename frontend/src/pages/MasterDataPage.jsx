@@ -103,9 +103,9 @@ export default function MasterDataPage() {
     return () => clearTimeout(timer)
   }, [searchInput])
 
-  const loadCategoriesSummary = useCallback(async (signal) => {
+  const loadCategoriesSummary = useCallback(async (signal, options = {}) => {
     try {
-      const list = await getMasterCategories(signal)
+      const list = await getMasterCategories(signal, options)
       setCategories(list)
     } catch {
       // Keep fallback labels if summary refresh fails silently
@@ -113,17 +113,25 @@ export default function MasterDataPage() {
   }, [])
 
   const loadRecords = useCallback(
-    async (signal) => {
+    async (signal, options = {}, paramOverrides = {}) => {
       try {
         const data = await listMasterRecords(
           activeCategoryKey,
           {
-            search: debouncedSearch,
-            status: statusFilter,
-            page,
+            search:
+              paramOverrides.search !== undefined
+                ? paramOverrides.search
+                : debouncedSearch,
+            status:
+              paramOverrides.status !== undefined
+                ? paramOverrides.status
+                : statusFilter,
+            page:
+              paramOverrides.page !== undefined ? paramOverrides.page : page,
             limit: 25,
           },
-          signal
+          signal,
+          options
         )
         setRecords(data.items || [])
         setPagination(
@@ -243,10 +251,28 @@ export default function MasterDataPage() {
   const handleSaveModal = async (payload) => {
     if (modalState.mode === 'edit' && modalState.record) {
       await updateMasterRecord(activeCategoryKey, modalState.record.id, payload)
-    } else {
-      await createMasterRecord(activeCategoryKey, payload)
+      await Promise.all([
+        loadRecords(undefined, { forceRefresh: true }),
+        loadCategoriesSummary(undefined, { forceRefresh: true }),
+      ])
+      return
     }
-    await Promise.all([loadRecords(), loadCategoriesSummary()])
+
+    await createMasterRecord(activeCategoryKey, payload)
+    const nextStatus = statusFilter === 'inactive' ? 'all' : statusFilter
+    if (searchInput) setSearchInput('')
+    if (debouncedSearch) setDebouncedSearch('')
+    if (statusFilter === 'inactive') setStatusFilter('all')
+    if (page !== 1) setPage(1)
+
+    await Promise.all([
+      loadRecords(
+        undefined,
+        { forceRefresh: true },
+        { search: '', status: nextStatus, page: 1 }
+      ),
+      loadCategoriesSummary(undefined, { forceRefresh: true }),
+    ])
   }
 
   const handleToggleStatus = async (record) => {
@@ -259,7 +285,10 @@ export default function MasterDataPage() {
         record.id,
         !record.isActive
       )
-      await Promise.all([loadRecords(), loadCategoriesSummary()])
+      await Promise.all([
+        loadRecords(undefined, { forceRefresh: true }),
+        loadCategoriesSummary(undefined, { forceRefresh: true }),
+      ])
     } catch (error) {
       setErrorMessage(
         extractApiError(error, 'Unable to update record status.')
